@@ -59,6 +59,9 @@ struct App {
     convite: Option<String>,
     /// Link de amigo sendo digitado.
     convidado: String,
+    /// O nome que a sala já conhece, para avisar só quando a edição termina.
+    nome_avisado: String,
+    editando_nome: bool,
     link_ruim: bool,
     /// O que aconteceu ao salvar o registro.
     registro_salvo: Option<String>,
@@ -168,6 +171,7 @@ impl eframe::App for App {
 impl App {
     fn novo(cfg: Config, porta: u16, tx: Sender<Evento>, painel: Arc<Mutex<Painel>>) -> Self {
         Self {
+            nome_avisado: cfg.nome.clone(),
             cfg,
             porta,
             tx,
@@ -183,6 +187,7 @@ impl App {
             convites: std::sync::mpsc::channel().1,
             convite: None,
             convidado: String::new(),
+            editando_nome: false,
             link_ruim: false,
             registro_salvo: None,
             pintor: Default::default(),
@@ -274,6 +279,7 @@ impl App {
 
     fn desenhar(&mut self, ui: &mut Ui) {
         let p = self.painel.lock().unwrap().clone();
+        self.editando_nome = false;
         self.receber_convites(ui, &p);
         self.lembrar_nomes(&p);
         let vendo: Vec<&Transmissao> = p.transmissoes.iter().filter(|t| t.vendo).collect();
@@ -303,6 +309,11 @@ impl App {
             self.lateral(ui, area.with_max_x(x), larga, &p);
             self.barra(ui, area.with_min_x(x).with_min_y(y), &p);
             self.conteudo(ui, area.with_min_x(x).with_max_y(y), &p, &vendo);
+        }
+        if !self.editando_nome && self.cfg.nome != self.nome_avisado {
+            self.nome_avisado = self.cfg.nome.clone();
+            self.salvar();
+            let _ = self.tx.send(Evento::Nome(self.cfg.nome.clone()));
         }
         self.seletor(ui, &p);
         self.convite_pendente(ui, &p);
@@ -351,6 +362,8 @@ impl App {
             }
             ui.add_space(14.0);
             ui.spacing_mut().item_spacing.y = 8.0;
+            self.meu_nome(ui, larga);
+            ui.add_space(6.0);
             if larga {
                 ui.label(fraco(match (p.sinal_ok, p.pessoas.len()) {
                     (false, _) if p.visita.is_some() => "Entrando…".to_string(),
@@ -384,6 +397,28 @@ impl App {
                 }
             });
         });
+    }
+
+    /// Como os amigos nos veem. Na lateral estreita, abre ao clicar na inicial.
+    fn meu_nome(&mut self, ui: &mut Ui, larga: bool) {
+        if larga {
+            ui.label(fraco("Seu nome"));
+            self.campo_do_nome(ui, f32::INFINITY);
+            return;
+        }
+        let r = lamina(ui, &self.cfg.nome, false).interact(egui::Sense::click()).on_hover_text("Seu nome").on_hover_cursor(egui::CursorIcon::PointingHand);
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Mudar o seu nome"));
+        foco(ui, &r);
+        egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.label("Seu nome");
+            self.campo_do_nome(ui, 180.0);
+        });
+    }
+
+    fn campo_do_nome(&mut self, ui: &mut Ui, largura: f32) {
+        let r = ui.add(egui::TextEdit::singleline(&mut self.cfg.nome).char_limit(24).hint_text("Como quer aparecer?").desired_width(largura));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Seu nome"));
+        self.editando_nome = r.has_focus();
     }
 
     /// O que estamos transmitindo e as ações da sala, sempre à mão.

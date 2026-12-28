@@ -64,6 +64,26 @@ fn entra_na_sala_do_link_colado_e_a_guarda() {
 }
 
 #[test]
+fn nome_se_muda_na_lateral_e_a_sala_so_ouve_no_fim() {
+    let (a, rx) = app(Painel::default());
+    let mut h = janela([1120.0, 720.0], a);
+    let campo = |h: &Harness<'static, App>| h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Seu nome").rect().center();
+    let onde = campo(&h);
+    h.hover_at(onde);
+    h.drag_at(onde);
+    h.drop_at(onde);
+    h.run_steps(2);
+    h.event(egui::Event::Text("Bia".into()));
+    h.run_steps(2);
+    assert!(h.state().cfg.nome.contains("Bia") && rx.try_recv().is_err());
+    clicar(&mut h, "Ajustes");
+    let nome = h.state().cfg.nome.clone();
+    assert!(matches!(rx.try_recv(), Ok(Evento::Nome(n)) if n == nome));
+    assert!(rx.try_recv().is_err());
+    campo(&h); // continua à mão em qualquer página
+}
+
+#[test]
 fn link_errado_explica_e_nao_sai_da_pagina() {
     let (mut a, rx) = app(Painel::default());
     (a.convidado, a.pagina) = ("https://exemplo.com".into(), Pagina::Entrar);

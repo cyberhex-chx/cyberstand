@@ -233,7 +233,7 @@ class Fonte {
     this.faixa.oninput = () => { this.mudo = false; this.aplicarVolume(); guardado('volume:' + this.quem, this.faixa.value); };
     q('.controle').ondblclick = () => { this.faixa.value = 100; this.faixa.oninput(); };
     q('.mudo').onclick = () => { this.mudo = !this.mudo; this.aplicarVolume(); };
-    q('.fechar').onclick = () => this.ver(false);
+    q('.fechar').onclick = () => { dispensou = true; this.ver(false); };
     q('.ampliar').onclick = () => this.ampliar();
     q('.cheia').onclick = () => alternar(e);
     this.v.ondblclick = () => alternar(e);
@@ -382,11 +382,12 @@ async function tratar(m) {
   else if (m.t === 'ice') { if (f) await f.gelo(m); return; }
   desenhar();
 }
-let decide;
+// Parou de assistir por vontade própria: nada mais abre sozinho.
+let decide, dispensou = false;
 /* Com uma só transmissão na sala não há o que escolher. */
 function escolherUnica() {
   const noAr = [...fontes.values()].filter(f => f.app);
-  if (noAr.length === 1 && [...fontes.values()].every(f => f.quero === undefined)) noAr[0].ver(true);
+  if (!dispensou && noAr.length === 1 && [...fontes.values()].every(f => f.quero === undefined)) noAr[0].ver(true);
 }
 const saudades = new Set(), lotadas = new Set();
 let pessoas = 0;
@@ -395,7 +396,7 @@ function botoes(alvo, lista) {
   alvo.replaceChildren(...lista.map(f => {
     const b = document.createElement('button'), s = document.createElement('span'), n = document.createElement('b'), a = document.createElement('small');
     n.textContent = f.quem || f.app; a.textContent = lotadas.has(f.id) ? 'lugares ocupados' : f.quem ? f.app : '';
-    s.append(n, a); b.append(s, 'Assistir'); b.onclick = () => { lotadas.delete(f.id); f.ver(true); };
+    s.append(n, a); b.append(s, 'Assistir'); b.onclick = () => { dispensou = false; lotadas.delete(f.id); f.ver(true); };
     return b;
   }));
   alvo.hidden = !lista.length;

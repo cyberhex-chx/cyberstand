@@ -83,16 +83,6 @@ impl App {
 
     pub(super) fn pagina_ajustes(&mut self, ui: &mut Ui, p: &Painel) {
         self.titulo(ui, "Ajustes", "");
-        secao(ui, "Perfil", |ui| {
-            linha(ui, "Seu nome na sala", "É como seus amigos veem você.", |ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut self.cfg.nome).char_limit(24).hint_text("Alguém").desired_width(150.0));
-                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Seu nome na sala"));
-                if r.lost_focus() {
-                    self.salvar();
-                    let _ = self.tx.send(Evento::Nome(self.cfg.nome.clone()));
-                }
-            });
-        });
         secao(ui, "Transmissão", |ui| {
             let n = p.pessoas.iter().filter(|x| x.assistindo).count().max(1) as u32;
             ui.vertical(|ui| {

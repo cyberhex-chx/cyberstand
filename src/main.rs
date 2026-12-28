@@ -5,6 +5,7 @@ mod atualizar;
 mod config;
 mod convite;
 mod discord;
+mod endereco;
 mod espectador;
 mod palco;
 mod plataforma;

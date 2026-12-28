@@ -334,6 +334,7 @@ impl Sala {
     pub fn abrir(cfg: Config, avisar: Arc<dyn Fn() + Send + Sync>) -> Result<Self> {
         let (tx, rx) = channel();
         let painel = Arc::new(Mutex::new(Painel::default()));
+        crate::endereco::vigiar(&cfg.stun);
         let sinal = ligar_sinal(&cfg.segredo, &cfg.brokers, 0, &tx)?;
         let (t, p) = (tx.clone(), painel.clone());
         let fio = std::thread::Builder::new().name("sala".into()).spawn(move || Motor::novo(cfg, sinal, t, p, avisar).rodar(rx))?;
@@ -369,6 +370,9 @@ struct Motor {
     entrada: u64,
     visita: Option<String>,
     outros: HashMap<String, Outro>,
+    /// Parou de assistir por vontade própria: nada mais abre sozinho nesta sala.
+    /// Fica aqui porque quem transmite pode sumir e voltar como outra pessoa.
+    dispensou: bool,
     sessoes: u64,
     ultimo_oi: Instant,
     avisar: Arc<dyn Fn() + Send + Sync>,
@@ -398,6 +402,7 @@ impl Motor {
             entrada: 0,
             visita: None,
             outros: HashMap::new(),
+            dispensou: false,
             sessoes: 0,
             ultimo_oi: Instant::now(),
             avisar,
@@ -469,7 +474,7 @@ impl Motor {
                         o.ligada = true;
                         o.problema = None;
                     }
-                    Pc::Failed => self.receber_de_novo(&de, "a rede de um de vocês bloqueia a conexão direta; tentando de novo".into()),
+                    Pc::Failed => self.receber_de_novo(&de, "a rede de um de vocês bloqueia a conexão direta".into()),
                     _ => {}
                 }
                 self.mostrar_transmissoes();
@@ -490,6 +495,7 @@ impl Motor {
                 }
             }
             Evento::Assistir(de, sim) => {
+                self.dispensou = !sim;
                 anotar!("{} de ver {}", if sim { "escolheu" } else { "parou" }, curto(&de));
                 if let Some(o) = self.outros.get_mut(&de) {
                     o.escolha = Some(sim);
@@ -586,7 +592,7 @@ impl Motor {
         let app = self.painel.lock().unwrap().no_ar.as_ref().map(|j| j.nome().to_string());
         self.falar(
             para,
-            json!({"t": "sala", "v": 3, "quem": self.nome(), "no_ar": app, "gente": self.presentes.len(), "stun": self.cfg.stun, "turn": self.cfg.turn}),
+            json!({"t": "sala", "v": 3, "quem": self.nome(), "no_ar": app, "gente": self.presentes.len(), "stun": crate::endereco::stun(&self.cfg.stun), "turn": self.cfg.turn}),
         );
     }
 
@@ -636,6 +642,7 @@ impl Motor {
         self.visita = (segredo != self.cfg.segredo).then_some(segredo);
         self.presentes.clear();
         self.outros.clear();
+        self.dispensou = false;
         self.atualizar_plateia();
         let mut p = self.painel.lock().unwrap();
         p.visita = self.visita.clone();
@@ -809,7 +816,7 @@ impl Motor {
         let no_ar: Vec<String> = self.outros.iter().filter(|(_, o)| o.no_ar.is_some()).map(|(i, _)| i.clone()).collect();
         // Um instante para as outras transmissões da sala também se apresentarem.
         let nada_escolhido = self.outros.values().all(|o| o.escolha.is_none() && o.chegou.elapsed() > Duration::from_secs(1));
-        if let ([unica], true, true) = (no_ar.as_slice(), nada_escolhido, self.captura.is_none()) {
+        if let ([unica], true, true) = (no_ar.as_slice(), nada_escolhido && !self.dispensou, self.captura.is_none()) {
             self.outros.get_mut(unica).unwrap().escolha = Some(true);
             self.oi();
             self.mostrar_transmissoes();
@@ -1009,8 +1016,51 @@ impl Motor {
 
 #[cfg(test)]
 mod testes {
-    use super::{em_tempo_corrido, Regulador};
+    use super::*;
 
+    fn motor() -> (Motor, Receiver<Evento>) {
+        gst::init().unwrap();
+        let (tx, rx) = channel();
+        let cfg = Config { stun: String::new(), brokers: vec![], ..Default::default() };
+        let sinal = ligar_sinal(&crate::config::novo_segredo(), &[], 0, &tx).unwrap();
+        (Motor::novo(cfg, sinal, tx, Default::default(), Arc::new(|| {})), rx)
+    }
+
+    /// Alguém transmitindo que chegou há tempo bastante para o app decidir.
+    fn no_ar(m: &mut Motor, id: &str) {
+        m.de_quem_transmite(json!({"t": "sala", "de": id, "quem": "", "no_ar": "Elden Ring"}));
+        m.outros.get_mut(id).unwrap().chegou = Instant::now() - Duration::from_secs(5);
+        m.escolher_a_unica();
+    }
+
+    #[test]
+    fn quem_parou_de_assistir_nao_volta_sozinho() {
+        let (mut m, _rx) = motor();
+        no_ar(&mut m, "a");
+        assert_eq!(m.outros["a"].escolha, Some(true), "a única transmissão abre sozinha ao entrar");
+        m.tratar(Evento::Assistir("a".into(), false));
+        // Quem transmite some por um tempo e volta, ou reabre o app.
+        for id in ["a", "b"] {
+            m.outros.clear();
+            no_ar(&mut m, id);
+            assert_eq!(m.outros[id].escolha, None);
+        }
+        // Escolher de novo vale como mudar de ideia.
+        m.tratar(Evento::Assistir("b".into(), true));
+        m.outros.clear();
+        no_ar(&mut m, "b");
+        assert_eq!(m.outros["b"].escolha, Some(true));
+    }
+
+    #[test]
+    fn nome_novo_troca_o_antigo_na_hora() {
+        let (mut m, _rx) = motor();
+        for n in ["Bia", "Beatriz"] {
+            m.de_quem_assiste(json!({"t": "oi", "d": "x", "nome": n, "ver": []}));
+            m.de_quem_transmite(json!({"t": "sala", "de": "x", "quem": n, "no_ar": "Elden Ring"}));
+            assert_eq!((m.presentes["x"].nome.as_str(), m.outros["x"].nome.as_str()), (n, n));
+        }
+    }
 
     #[test]
     fn tempo_corrido_desfaz_o_deslocamento_do_encoder() {

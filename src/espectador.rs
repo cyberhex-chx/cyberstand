@@ -53,7 +53,7 @@ impl Espectador {
         let src = |n| pipeline.by_name(n).unwrap().downcast::<gst_app::AppSrc>().unwrap();
         let (video, audio) = (src("v"), src("a"));
         if !stun.is_empty() {
-            webrtc.set_property("stun-server", format!("stun://{stun}"));
+            webrtc.set_property("stun-server", format!("stun://{}", crate::endereco::stun(stun)));
         }
         if !turn.is_empty() {
             webrtc.set_property("turn-server", turn);

@@ -8,12 +8,12 @@
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Copiar link da sala".
 
 **Novidades**
-- Interface nova: a sala, entrar em outra sala e os ajustes têm lugar próprio, e os controles da transmissão ficam sempre à mão.
-- Escolha o que transmitir vendo miniaturas das janelas e dos monitores.
-- Registro do app: se algo falhar, vá em Ajustes, "Algo deu errado?", e mande o arquivo para quem cuida do app. Ele sai sem links de sala, nomes, endereços IP ou títulos de janelas.
-- Salas recentes: volte à sala de um amigo sem procurar o link.
+- Seu nome agora fica na lateral, à mão em qualquer página, e os amigos veem a mudança na hora. Antes, ela às vezes só aparecia ao sair e voltar para a sala.
+- Quem para de assistir não volta sozinho para a transmissão.
+- Mais chance de conectar: se o servidor que informa o seu endereço público não responder, o app usa outro.
+- O registro do app agora diz se a sua rede ajuda ou atrapalha a conexão direta, sem mostrar endereços.
 
-Quem tem a 0.4 recebe esta versão sozinho.
+Quem tem a 0.4 ou a 0.5 recebe esta versão sozinho.
 
 Quem entra na sala pode ver o seu endereço IP, porque a conexão é direta.
 

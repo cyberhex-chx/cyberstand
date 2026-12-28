@@ -69,7 +69,7 @@ impl Recepcao {
         // Folga para reordenar e pedir de novo o que se perdeu no caminho.
         let webrtc = gst::ElementFactory::make("webrtcbin").property_from_str("bundle-policy", "max-bundle").property("latency", 60u32).build()?;
         if !stun.is_empty() {
-            webrtc.set_property("stun-server", format!("stun://{stun}"));
+            webrtc.set_property("stun-server", format!("stun://{}", crate::endereco::stun(stun)));
         }
         if !turn.is_empty() {
             webrtc.set_property("turn-server", turn);
