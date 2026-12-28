@@ -55,7 +55,10 @@ video{width:100%;height:100%;object-fit:contain;display:block}
 #barra button{background:#3a3344}#barra button:hover{background:var(--roxo)}
 #app{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #numeros{color:#d2cdd9;font-variant-numeric:tabular-nums;font-size:.875rem;margin-right:auto}
-input[type=range]{width:7rem;accent-color:var(--lilas)}
+input[type=range]{width:9rem;accent-color:var(--lilas)}
+#controle{display:flex;align-items:center;gap:.6rem}
+#nivel{min-width:3.2em;text-align:right;color:#d2cdd9;font-variant-numeric:tabular-nums;font-size:.875rem}
+.reforco #nivel{color:var(--lilas);font-weight:700}
 #som{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:1.15rem;padding:.9rem 1.8rem}
 @media(max-width:720px),(max-aspect-ratio:1/1){
   #mago{right:-14vw;bottom:auto;top:4.2rem;height:min(48vh,92vw)}
@@ -63,7 +66,7 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
 }
 @media(max-height:520px){#mago{opacity:.35}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
-@media(max-width:640px){#numeros,#volume{display:none}#app{margin-right:auto}}
+@media(max-width:640px){#numeros{display:none}input[type=range]{width:6rem}#app{margin-right:auto}}
 </style>
 </head>
 <body>
@@ -86,7 +89,8 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
   <button id="som" hidden>Ativar som</button>
   <div id="barra">
     <span id="app"></span><span id="numeros"></span>
-    <input id="volume" type="range" min="0" max="1" step="0.02" value="1" aria-label="Volume">
+    <label id="controle"><span id="nivel">100%</span><input id="volume" type="range" min="0" max="300" step="5" value="100" list="marcas" aria-label="Volume"></label>
+    <datalist id="marcas"><option value="100"></option></datalist>
     <button id="cheia">Tela cheia</button>
   </div>
 </div>
@@ -229,12 +233,44 @@ async function atender(sdp) {
 }
 async function tocar() {
   const v = $('v');
-  try { v.muted = false; await v.play(); $('som').hidden = true; }
+  try { v.muted = false; await v.play(); $('som').hidden = true; aplicarVolume(); }
   catch { v.muted = true; $('som').hidden = false; v.play().catch(() => {}); }
 }
 
 $('som').onclick = tocar;
-$('volume').oninput = e => { $('v').volume = e.target.value; };
+
+/* O <video> só vai até 100%. Acima disso o som passa por um amplificador do
+   Web Audio, com um limitador no fim para não estourar nos picos do jogo. */
+let som = null;
+function amplificador(ctx, origem) {
+  const ganho = ctx.createGain(), teto = ctx.createDynamicsCompressor();
+  const saida = ctx.createGain(), limite = -3, razao = 20;
+  teto.threshold.value = limite; teto.knee.value = 0; teto.ratio.value = razao; teto.attack.value = 0.002; teto.release.value = 0.15;
+  // O compressor soma por conta própria 60% da redução máxima (regra da
+  // especificação do Web Audio); descontamos para 100% soar como 100%.
+  saida.gain.value = 10 ** (limite * (1 - 1 / razao) * 0.6 / 20);
+  origem.connect(ganho).connect(teto).connect(saida).connect(ctx.destination);
+  return {ctx, ganho, saida, origem};
+}
+function aplicarVolume() {
+  const n = +$('volume').value, v = $('v');
+  $('nivel').textContent = n + '%'; $('tela').classList.toggle('reforco', n > 100);
+  if (n <= 100 && !som) { v.volume = n / 100; return; }
+  const midia = v.srcObject;
+  if (!midia || !midia.getAudioTracks().length || !$('som').hidden) return;
+  // Uma vez ligado, o amplificador continua: trocar de caminho daria estalo.
+  if (!som || som.midia !== midia) {
+    const ctx = som ? som.ctx : new AudioContext({latencyHint: 'interactive'});
+    if (som) { som.origem.disconnect(); som.saida.disconnect(); }
+    som = {...amplificador(ctx, ctx.createMediaStreamSource(midia)), midia};
+  }
+  som.ganho.gain.setTargetAtTime(n / 100, som.ctx.currentTime, 0.02);
+  som.ctx.resume().then(() => { v.muted = true; }).catch(() => {});
+}
+$('volume').oninput = () => { aplicarVolume(); try { localStorage.volume = $('volume').value; } catch {} };
+$('controle').ondblclick = () => { $('volume').value = 100; $('volume').oninput(); };
+try { if (localStorage.volume) $('volume').value = localStorage.volume; } catch {}
+aplicarVolume();
 const alternar = () => document.fullscreenElement ? document.exitFullscreen() : $('tela').requestFullscreen();
 $('cheia').onclick = alternar; $('v').ondblclick = alternar;
 let ocio; const mexeu = () => { $('tela').classList.remove('quieto'); clearTimeout(ocio); ocio = setTimeout(() => $('tela').classList.add('quieto'), 2500); };
