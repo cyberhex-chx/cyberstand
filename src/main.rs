@@ -81,10 +81,10 @@ fn executar() -> Result<()> {
             let alvo = args.get(1).ok_or_else(|| anyhow!("uso: --transmitir <app ou título>"))?.to_lowercase();
             let cfg = Config::carregar()?;
             let porta = servir_pagina()?;
-            let teste = (alvo == plataforma::TESTE).then(plataforma::Janela::de_teste);
-            let j = teste
+            // O teste não captura nada, então roda até sem sessão gráfica.
+            let opcoes = if alvo == plataforma::TESTE { vec![plataforma::Janela::de_teste()] } else { plataforma::listar()? };
+            let j = opcoes
                 .into_iter()
-                .chain(plataforma::listar()?)
                 .find(|j| j.id.to_lowercase() == alvo || j.app.to_lowercase().contains(&alvo) || j.titulo.to_lowercase().contains(&alvo))
                 .ok_or_else(|| anyhow!("nenhuma janela com \"{alvo}\""))?;
             println!("{}", cfg.link(porta));
