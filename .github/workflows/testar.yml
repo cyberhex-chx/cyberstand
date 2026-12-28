@@ -157,7 +157,6 @@ jobs:
         run: |
           . testes/esperar.sh
           # Câmera virtual do próprio Linux, para passar pelo caminho de verdade.
-          sudo apt-get install -y -qq --no-install-recommends linux-modules-extra-$(uname -r) > /dev/null
           sudo modprobe vivid n_devs=1 node_types=0x1
           ate 10 "câmera ligada" test -e /dev/video0
           sudo chmod a+rw /dev/video0
