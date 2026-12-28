@@ -11,7 +11,7 @@ use gst::prelude::*;
 use gst_webrtc::*;
 use serde_json::json;
 use std::sync::{
-    atomic::{AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     mpsc::Sender,
     Arc, Mutex,
 };
@@ -121,9 +121,7 @@ impl Recepcao {
                 gst::MessageView::Error(e) => {
                     let origem = m.src().map(|s| s.name().to_string()).unwrap_or_default();
                     crate::anotar!("assistindo: {origem}: {} ({:?})", e.error(), e.debug());
-                    if let Some(i) = origem.strip_prefix("dec").and_then(|i| i.parse::<usize>().ok()) {
-                        REPROVADOS.fetch_max(i + 1, Ordering::Relaxed);
-                    }
+                    reprovar(m);
                     let _ = t.send(Evento::FalhaAoReceber(eu.clone(), sessao, e.error().to_string()));
                 }
                 _ => {}
@@ -169,11 +167,31 @@ fn ligar(p: &gst::Pipeline, pad: &gst::Pad, imagem: &Arc<Imagem>, ganho: &Mutex<
     let caps = pad.current_caps().unwrap_or_else(|| pad.query_caps(None));
     let tipo = caps.structure(0).and_then(|s| s.get::<String>("media").ok()).unwrap_or_default();
     let bin = if tipo == "video" {
+        caminho_da_tela("rtph264depay request-keyframe=true wait-for-keyframe=true ! ", imagem, avisar)?
+    } else {
+        gst::parse::bin_from_description(
+            &format!(
+                "rtpopusdepay ! opusdec plc=true ! audioconvert ! audioresample ! volume name=volume volume={} ! \
+                 audioconvert ! rglimiter ! audioconvert ! audioresample ! {}",
+                *ganho.lock().unwrap(),
+                saida_de_som()
+            ),
+            true,
+        )?
+    };
+    p.add(&bin)?;
+    bin.sync_state_with_parent()?;
+    pad.link(&bin.static_pad("sink").unwrap())?;
+    Ok(())
+}
+
+/// Decodifica H.264 e deixa cada quadro pronto para ser desenhado.
+fn caminho_da_tela(antes: &str, imagem: &Arc<Imagem>, avisar: &Arc<dyn Fn() + Send + Sync>) -> Result<gst::Bin> {
         let (i, d) = decodificador()?;
         crate::anotar!("decodificando com {d}");
         let bin = gst::parse::bin_from_description(
             &format!(
-                "rtph264depay request-keyframe=true wait-for-keyframe=true ! h264parse ! {d} name=dec{i} ! \
+                "{antes}h264parse ! {d} name=dec{i} ! \
                  queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! videoconvert ! \
                  video/x-raw,format=NV12 ! appsink name=tela sync=false max-buffers=1 drop=true"
             ),
@@ -195,22 +213,74 @@ fn ligar(p: &gst::Pipeline, pad: &gst::Pad, imagem: &Arc<Imagem>, ganho: &Mutex<
                 })
                 .build(),
         );
-        bin
-    } else {
-        gst::parse::bin_from_description(
-            &format!(
-                "rtpopusdepay ! opusdec plc=true ! audioconvert ! audioresample ! volume name=volume volume={} ! \
-                 audioconvert ! rglimiter ! audioconvert ! audioresample ! {}",
-                *ganho.lock().unwrap(),
-                saida_de_som()
-            ),
-            true,
-        )?
-    };
-    p.add(&bin)?;
-    bin.sync_state_with_parent()?;
-    pad.link(&bin.static_pad("sink").unwrap())?;
-    Ok(())
+    Ok(bin)
+}
+
+/// A nossa própria transmissão, decodificada do mesmo vídeo que vai para os
+/// amigos. Não tem som, que voltaria como eco.
+pub struct Espelho {
+    pipeline: gst::Pipeline,
+    video: gst_app::AppSrc,
+    sincronizado: AtomicBool,
+    pub imagem: Arc<Imagem>,
+}
+
+impl Espelho {
+    /// `falhou` recebe `None` quando vale tentar de novo com outro decodificador.
+    pub fn novo(avisar: &Arc<dyn Fn() + Send + Sync>, falhou: impl Fn(Option<String>) + Send + Sync + 'static) -> Result<Arc<Self>> {
+        let pipeline = gst::Pipeline::new();
+        let imagem = Arc::new(Imagem::default());
+        let video = gst_app::AppSrc::builder().is_live(true).format(gst::Format::Time).build();
+        let bin = caminho_da_tela("", &imagem, avisar)?;
+        pipeline.add_many([video.upcast_ref::<gst::Element>(), bin.upcast_ref()])?;
+        video.link(&bin)?;
+        pipeline.bus().unwrap().set_sync_handler(move |_, m| {
+            if let gst::MessageView::Error(e) = m.view() {
+                crate::anotar!("própria tela: {} ({:?})", e.error(), e.debug());
+                falhou((!reprovar(m)).then(|| e.error().to_string()));
+            }
+            gst::BusSyncReply::Drop
+        });
+        pipeline.set_state(gst::State::Playing)?;
+        Ok(Arc::new(Self { pipeline, video, sincronizado: AtomicBool::new(false), imagem }))
+    }
+
+    /// Devolve falso enquanto espera um quadro-chave para começar.
+    pub fn enviar(&self, s: &gst::Sample) -> bool {
+        // Se a decodificação não acompanha, é melhor pular até o próximo
+        // quadro-chave do que acumular atraso e memória.
+        if self.video.property::<u64>("current-level-buffers") > 30 {
+            self.sincronizado.store(false, Ordering::Relaxed);
+        }
+        if s.buffer().is_some_and(|b| !b.flags().contains(gst::BufferFlags::DELTA_UNIT)) {
+            self.sincronizado.store(true, Ordering::Relaxed);
+        }
+        let pronto = self.sincronizado.load(Ordering::Relaxed);
+        if pronto {
+            let _ = self.video.push_sample(s);
+        }
+        pronto
+    }
+}
+
+impl Drop for Espelho {
+    fn drop(&mut self) {
+        // Pode ser solto na thread da captura, que não deve esperar.
+        let p = self.pipeline.clone();
+        std::thread::spawn(move || {
+            let _ = p.set_state(gst::State::Null);
+        });
+    }
+}
+
+/// Se o erro veio de um decodificador, não o usa mais neste computador.
+fn reprovar(m: &gst::Message) -> bool {
+    let origem = m.src().map(|s| s.name().to_string()).unwrap_or_default();
+    let i = origem.strip_prefix("dec").and_then(|i| i.parse::<usize>().ok());
+    if let Some(i) = i {
+        REPROVADOS.fetch_max(i + 1, Ordering::Relaxed);
+    }
+    i.is_some()
 }
 
 impl Drop for Recepcao {

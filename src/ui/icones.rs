@@ -20,6 +20,7 @@ pub enum Icone {
     Cheia,
     SoVideo,
     Voltar,
+    Olho,
 }
 
 pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
@@ -111,6 +112,13 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
             quadro(3.0, 5.0, 21.0, 19.0);
             linha(&[(9.0, 5.0), (9.0, 19.0)]);
             linha(&[(16.5, 9.5), (14.0, 12.0), (16.5, 14.5)]);
+        }
+        Icone::Olho => {
+            // Duas curvas que se encontram nos cantos, e a pupila.
+            for s in [-1.0, 1.0] {
+                p.add(Shape::line((0..=16).map(|i| i as f32 / 16.0).map(|t| em(2.5 + 19.0 * t, 12.0 + s * 6.5 * (t * std::f32::consts::PI).sin())).collect(), traco));
+            }
+            p.circle_filled(em(12.0, 12.0), 2.8 * k, cor);
         }
         Icone::Voltar => {
             linha(&[(20.0, 12.0), (4.5, 12.0)]);

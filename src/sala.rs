@@ -11,7 +11,7 @@
 use crate::{
     anotar,
     registro::{curto, rota},
-    assistir::{Imagem, Recepcao},
+    assistir::{Espelho, Imagem, Recepcao},
     config::{Broker, Config},
     espectador::{Espectador, Medicao},
     plataforma::{self, Janela, Qualidade},
@@ -51,6 +51,10 @@ pub enum Evento {
     /// Entra na sala de um link; `None` volta para a própria.
     Entrar(Option<String>),
     Assistir(String, bool),
+    /// Ver ou não a nossa própria transmissão.
+    VerMinha(bool),
+    /// `None` quando vale tentar com outro decodificador.
+    MinhaFalhou(u64, Option<String>),
     /// Volume de uma transmissão; 1.0 é o original.
     Volume(String, f64),
     Mudo(String, bool),
@@ -83,6 +87,8 @@ pub struct Painel {
     /// Segredo da sala de um amigo em que estamos; vazio na própria sala.
     pub visita: Option<String>,
     pub transmissoes: Vec<Transmissao>,
+    /// A nossa própria, enquanto quisermos vê-la.
+    pub minha: Option<Transmissao>,
     pub no_ar: Option<Janela>,
     pub com_audio: bool,
     pub pessoas: Vec<Pessoa>,
@@ -158,10 +164,13 @@ const AUSENCIA: Duration = Duration::from_secs(35);
 /// Teto de pessoas na sala; o de conexões por transmissão está nos ajustes.
 const PRESENTES_MAX: usize = 64;
 
+/// Identifica a nossa própria transmissão na tela.
+pub const MINHA: &str = "minha";
 /// Como aparece quem não escreveu o nome.
 const SEM_NOME: &str = "Alguém";
 
 type Plateia = Arc<RwLock<Vec<Arc<Espectador>>>>;
+type Reflexo = Arc<RwLock<Option<Arc<Espelho>>>>;
 
 struct Captura {
     pipeline: gst::Pipeline,
@@ -174,7 +183,7 @@ struct Captura {
 }
 
 impl Captura {
-    fn nova(j: &Janela, q: Qualidade, n: u64, relogio: &gst::Clock, base: gst::ClockTime, plateia: &Plateia, tx: &Sender<Evento>) -> Result<(Self, bool)> {
+    fn nova(j: &Janela, q: Qualidade, n: u64, relogio: &gst::Clock, base: gst::ClockTime, plateia: &Plateia, reflexo: &Reflexo, tx: &Sender<Evento>) -> Result<(Self, bool)> {
         let pipeline = gst::Pipeline::new();
         pipeline.use_clock(Some(relogio));
         pipeline.set_start_time(gst::ClockTime::NONE);
@@ -193,7 +202,7 @@ impl Captura {
         };
         let encoder = vb.by_name("enc");
         let parse = gst::ElementFactory::make("h264parse").build()?;
-        let (pl, qd, t) = (plateia.clone(), quadros.clone(), tx.clone());
+        let (pl, rf, qd, t) = (plateia.clone(), reflexo.clone(), quadros.clone(), tx.clone());
         let saida = gst_app::AppSink::builder()
             .sync(false)
             .caps(&gst::Caps::builder("video/x-h264").field("stream-format", "byte-stream").field("alignment", "au").build())
@@ -206,6 +215,9 @@ impl Captura {
                         let mut falta = false;
                         for e in pl.read().unwrap().iter() {
                             falta |= !e.enviar_video(&s);
+                        }
+                        if let Some(e) = &*rf.read().unwrap() {
+                            falta |= !e.enviar(&s);
                         }
                         if falta {
                             let _ = t.send(Evento::QuadroChave);
@@ -381,6 +393,8 @@ struct Motor {
     painel: Arc<Mutex<Painel>>,
     presentes: HashMap<String, Presente>,
     plateia: Plateia,
+    reflexo: Reflexo,
+    ver_minha: bool,
     captura: Option<Captura>,
     regulador: Regulador,
     geracao: u64,
@@ -411,6 +425,8 @@ impl Motor {
             painel,
             presentes: HashMap::new(),
             plateia: Default::default(),
+            reflexo: Default::default(),
+            ver_minha: false,
             captura: None,
             geracao: 0,
             relogio,
@@ -508,6 +524,20 @@ impl Motor {
                 self.oi();
                 self.mostrar_transmissoes();
             }
+            Evento::VerMinha(sim) => {
+                self.ver_minha = sim;
+                self.refletir();
+            }
+            Evento::MinhaFalhou(n, motivo) if n == self.geracao && self.ver_minha => match motivo {
+                None => self.refletir(),
+                Some(x) => {
+                    *self.reflexo.write().unwrap() = None;
+                    if let Some(m) = &mut self.painel.lock().unwrap().minha {
+                        m.problema = Some(x);
+                    }
+                }
+            },
+            Evento::MinhaFalhou(..) => {}
             Evento::Volume(de, v) => {
                 if let Some(o) = self.outros.get_mut(&de) {
                     o.volume = v.clamp(0.0, 3.0);
@@ -556,7 +586,7 @@ impl Motor {
         self.captura = None;
         self.geracao += 1;
         self.regulador = Regulador::novo(q.kbps);
-        let r = Captura::nova(&j, q, self.geracao, &self.relogio, self.base, &self.plateia, &self.tx);
+        let r = Captura::nova(&j, q, self.geracao, &self.relogio, self.base, &self.plateia, &self.reflexo, &self.tx);
         let mut p = self.painel.lock().unwrap();
         match r {
             Ok((c, com_audio)) => {
@@ -574,6 +604,7 @@ impl Motor {
             }
         }
         drop(p);
+        self.refletir();
         self.anunciar("");
         for id in self.presentes.keys().cloned().collect::<Vec<_>>() {
             self.atender(&id);
@@ -584,7 +615,31 @@ impl Motor {
         anotar!("transmissão parada");
         self.captura = None;
         self.painel.lock().unwrap().no_ar = None;
+        self.refletir();
         self.anunciar("");
+    }
+
+    /// Liga ou desliga a nossa própria imagem na tela, conforme a escolha.
+    fn refletir(&mut self) {
+        let app = self.painel.lock().unwrap().no_ar.as_ref().map(|j| j.nome().to_string());
+        *self.reflexo.write().unwrap() = None;
+        let minha = app.filter(|_| self.ver_minha && self.captura.is_some()).map(|app| {
+            let (t, n) = (self.tx.clone(), self.geracao);
+            let e = Espelho::novo(&self.avisar, move |motivo| {
+                let _ = t.send(Evento::MinhaFalhou(n, motivo));
+            });
+            let mut minha = Transmissao { id: MINHA.into(), quem: "Você".into(), app, vendo: true, ligada: true, ..Default::default() };
+            match e {
+                Ok(e) => {
+                    minha.imagem = Some(e.imagem.clone());
+                    *self.reflexo.write().unwrap() = Some(e);
+                }
+                Err(e) => minha.problema = Some(format!("{e:#}")),
+            }
+            minha
+        });
+        self.painel.lock().unwrap().minha = minha;
+        (self.avisar)();
     }
 
     /// Só o nome do app vai para a sala; o título da janela pode ser íntimo.
@@ -1050,6 +1105,29 @@ mod testes {
         m.outros.clear();
         no_ar(&mut m, "b");
         assert_eq!(m.outros["b"].escolha, Some(true));
+    }
+
+    #[test]
+    fn quem_transmite_ve_a_propria_imagem_so_quando_quer() {
+        let (mut m, rx) = motor();
+        let q = Qualidade { altura_max: 480, fps: 30, kbps: 1500 };
+        m.tratar(Evento::Transmitir(Janela { id: plataforma::TESTE.into(), app: "Teste".into(), ..Default::default() }, q));
+        assert!(m.captura.is_some() && m.painel.lock().unwrap().minha.is_none(), "desligada, não gasta nada");
+        m.tratar(Evento::VerMinha(true));
+        let comeco = Instant::now();
+        let quadros = |m: &Motor| m.painel.lock().unwrap().minha.as_ref().and_then(|t| t.imagem.as_ref()).map_or(0, |i| i.numero.load(Ordering::Relaxed));
+        while quadros(&m) < 20 && comeco.elapsed() < Duration::from_secs(20) {
+            if let Ok(e) = rx.recv_timeout(Duration::from_millis(20)) {
+                let chave = matches!(e, Evento::QuadroChave);
+                m.tratar(e);
+                if let (true, Some(c)) = (chave, &m.captura) {
+                    c.pedir_chave();
+                }
+            }
+        }
+        assert!(quadros(&m) >= 20, "{:?}", m.painel.lock().unwrap().minha);
+        m.tratar(Evento::Parar);
+        assert!(m.painel.lock().unwrap().minha.is_none() && m.reflexo.read().unwrap().is_none());
     }
 
     #[test]

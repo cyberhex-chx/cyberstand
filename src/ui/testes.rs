@@ -84,6 +84,21 @@ fn nome_se_muda_na_lateral_e_a_sala_so_ouve_no_fim() {
 }
 
 #[test]
+fn quem_transmite_liga_e_desliga_a_propria_imagem() {
+    let no_ar = Painel { no_ar: Some(Janela { id: "1".into(), app: "Jogo".into(), ..Default::default() }), sinal_ok: true, ..Default::default() };
+    let (mut a, rx) = app(no_ar.clone());
+    a.pagina = Pagina::Ajustes;
+    let mut h = janela([1120.0, 720.0], a);
+    clicar(&mut h, "Ver a minha transmissão");
+    assert!(matches!(rx.try_recv(), Ok(Evento::VerMinha(true))) && h.state().pagina == Pagina::Sala);
+    h.state().painel.lock().unwrap().minha = Some(fonte(MINHA, "Você", true));
+    h.run_steps(4);
+    clicar(&mut h, "Parar de ver");
+    assert!(matches!(rx.try_recv(), Ok(Evento::VerMinha(false))));
+    assert!(h.query_by_label("Silenciar").is_none(), "a própria transmissão não tem som para regular");
+}
+
+#[test]
 fn link_errado_explica_e_nao_sai_da_pagina() {
     let (mut a, rx) = app(Painel::default());
     (a.convidado, a.pagina) = ("https://exemplo.com".into(), Pagina::Entrar);
@@ -238,6 +253,7 @@ fn imagens() {
         ("entrar", visita, Entrar, false, g),
         ("ajustes", parado.clone(), Ajustes, false, [1120.0, 1240.0]),
         ("faixas", Painel { aviso: Some("falha na captura: a janela foi fechada".into()), ..parado.clone() }, Sala, false, g),
+        ("minha", Painel { minha: Some(Transmissao { ligada: true, ..fonte(MINHA, "Você", true) }), ..ao_vivo.clone() }, Sala, false, g),
         ("p-sala", ao_vivo, Sala, false, p),
         ("p-janelas", parado.clone(), Sala, true, p),
         ("p-vendo", vendo, Sala, false, p),

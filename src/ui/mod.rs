@@ -14,7 +14,7 @@ use crate::{
     discord,
     palco::{self, Pintor},
     plataforma::{Janela, Qualidade},
-    sala::{Evento, Painel, Sala, Transmissao},
+    sala::{Evento, Painel, Sala, Transmissao, MINHA},
 };
 use anyhow::{anyhow, Result};
 use eframe::egui::{self, vec2, Align2, Color32, Frame, Margin, Rect, Sense, Ui};
@@ -161,7 +161,7 @@ impl eframe::App for App {
         self.desenhar(ui);
         if let Some(gl) = quadro.gl() {
             let p = self.painel.lock().unwrap();
-            let vivas: Vec<&str> = p.transmissoes.iter().filter(|t| t.imagem.is_some()).map(|t| t.id.as_str()).collect();
+            let vivas: Vec<&str> = p.transmissoes.iter().chain(&p.minha).filter(|t| t.imagem.is_some()).map(|t| t.id.as_str()).collect();
             palco::limpar(gl, &self.pintor, &vivas);
         }
         ui.ctx().request_repaint_after(Duration::from_millis(500));
@@ -282,7 +282,7 @@ impl App {
         self.editando_nome = false;
         self.receber_convites(ui, &p);
         self.lembrar_nomes(&p);
-        let vendo: Vec<&Transmissao> = p.transmissoes.iter().filter(|t| t.vendo).collect();
+        let vendo: Vec<&Transmissao> = p.transmissoes.iter().filter(|t| t.vendo).chain(&p.minha).collect();
         self.ampliada.take_if(|a| !vendo.iter().any(|t| t.id == *a));
         if vendo.is_empty() == self.assistia {
             self.assistia = !vendo.is_empty();
@@ -435,6 +435,10 @@ impl App {
                     self.abrir_seletor(p);
                 }
                 self.convidar(ui, p, estreita);
+                let vejo = p.minha.is_some();
+                if so_icone(ui, Icone::Olho, if vejo { "Esconder a minha transmissão" } else { "Ver a minha transmissão" }, vejo).clicked() {
+                    self.ver_minha(!vejo);
+                }
                 let foto = self.vitrine.lock().unwrap().fotos.get(&atual.id).cloned().flatten();
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if let Some(f) = foto.filter(|_| !estreita) {
@@ -476,6 +480,13 @@ impl App {
             }
             ui.ctx().copy_text(c.link(self.porta));
             self.copiado = Some(Instant::now());
+        }
+    }
+
+    fn ver_minha(&mut self, sim: bool) {
+        let _ = self.tx.send(Evento::VerMinha(sim));
+        if sim {
+            self.pagina = Pagina::Sala;
         }
     }
 
@@ -613,6 +624,12 @@ impl App {
             };
             ui.add(egui::Label::new(forte(t, 27.0)).wrap());
             ui.add(egui::Label::new(egui::RichText::new(x).color(CINZA)).wrap());
+            if no_ar {
+                ui.add_space(8.0);
+                if secundario(ui, Some(Icone::Olho), "Ver o que os amigos veem").clicked() {
+                    self.ver_minha(true);
+                }
+            }
         });
     }
 
@@ -667,7 +684,7 @@ impl App {
     }
 
     fn controles(&mut self, ui: &mut Ui, r: Rect, t: &Transmissao) {
-        let estreita = r.width() < 520.0;
+        let (estreita, minha) = (r.width() < 520.0, t.id == MINHA);
         let altura = if estreita { 84.0 } else { 50.0 };
         let faixa = r.with_min_y(r.bottom() - altura);
         ui.painter().rect_filled(faixa, 0, Color32::from_black_alpha(205));
@@ -684,7 +701,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 if so_icone(ui, Icone::Fechar, "Parar de ver", false).clicked() {
-                    let _ = self.tx.send(Evento::Assistir(t.id.clone(), false));
+                    let _ = self.tx.send(if minha { Evento::VerMinha(false) } else { Evento::Assistir(t.id.clone(), false) });
                 }
                 if so_icone(ui, Icone::Cheia, "Tela cheia (F11 ou dois cliques)", self.tela_cheia).clicked() {
                     self.cheia(ui, !self.tela_cheia);
@@ -696,6 +713,17 @@ impl App {
                 if so_icone(ui, Icone::Ampliar, "Ampliar esta", ampliada).clicked() {
                     self.ampliada = (!ampliada).then(|| t.id.clone());
                 }
+                if !minha {
+                    self.volume(ui, t, estreita);
+                }
+                if !estreita {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), titulo);
+                }
+            });
+        });
+    }
+
+    fn volume(&mut self, ui: &mut Ui, t: &Transmissao, estreita: bool) {
                 ui.add_space(6.0);
                 let mut v = (t.volume * 100.0) as f32;
                 let texto = if t.mudo { "mudo".into() } else { format!("{v:.0}%") };
@@ -713,11 +741,6 @@ impl App {
                 if so_icone(ui, icone, nome, t.mudo).clicked() {
                     let _ = self.tx.send(Evento::Mudo(t.id.clone(), !t.mudo));
                 }
-                if !estreita {
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), titulo);
-                }
-            });
-        });
     }
 }
 
