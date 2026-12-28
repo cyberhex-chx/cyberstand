@@ -66,7 +66,7 @@ fn apresentar(dados: &std::path::Path, app: &str) -> Result<Option<&'static str>
     let alheio = std::fs::read_to_string(pasta.join(principal)).is_ok_and(|t| !t.contains(MARCA));
     let nome = if alheio { so_links } else { principal };
     let icone = dados.join("icons/hicolor/256x256/apps/cyberstand.png");
-    let texto = entrada(app, alheio);
+    let texto = entrada(app, &icone.to_string_lossy(), alheio);
     if icone.exists() && std::fs::read_to_string(pasta.join(nome)).is_ok_and(|t| t == texto) {
         return Ok(None);
     }
@@ -89,9 +89,11 @@ pub fn registrar() -> Result<()> {
 const MARCA: &str = "X-Cyberstand-AppImage=true";
 
 #[cfg(target_os = "linux")]
-fn entrada(app: &str, oculta: bool) -> String {
+fn entrada(app: &str, icone: &str, oculta: bool) -> String {
     let app: String = app.chars().flat_map(|c| if "\"`$\\".contains(c) { vec!['\\', '\\', c] } else if c == '%' { vec!['%', '%'] } else { vec![c] }).collect();
     let base = include_str!("../linux/cyberstand.desktop").replace("Exec=cyberstand %u", &format!("Exec=\"{app}\" %u"));
+    // Caminho completo: quem já estava aberto não enxerga ícone novo pelo nome.
+    let base = base.replace("Icon=cyberstand", &format!("Icon={}", icone.replace('\\', "\\\\")));
     format!("{}\n{MARCA}\n{}", base.trim_end(), if oculta { "NoDisplay=true\n" } else { "" })
 }
 
@@ -127,7 +129,7 @@ mod testes {
     #[cfg(target_os = "linux")]
     #[test]
     fn caminho_estranho_nao_quebra_a_entrada() {
-        assert!(entrada("/a b/100%$x.AppImage", false).contains("Exec=\"/a b/100%%\\\\$x.AppImage\" %u\n"));
+        assert!(entrada("/a b/100%$x.AppImage", "/i.png", false).contains("Exec=\"/a b/100%%\\\\$x.AppImage\" %u\n"));
     }
 
     #[cfg(target_os = "linux")]
@@ -139,6 +141,8 @@ mod testes {
         std::fs::write(a.join("cyberstand-link.desktop"), "velho").unwrap();
         assert_eq!(apresentar(&d, "/x.AppImage").unwrap(), Some("cyberstand.desktop"));
         assert!(d.join("icons/hicolor/256x256/apps/cyberstand.png").exists() && !a.join("cyberstand-link.desktop").exists());
+        let icone = format!("\nIcon={}/icons/hicolor/256x256/apps/cyberstand.png\n", d.display());
+        assert!(std::fs::read_to_string(a.join("cyberstand.desktop")).unwrap().contains(&icone));
         assert_eq!(apresentar(&d, "/x.AppImage").unwrap(), None);
         assert_eq!(apresentar(&d, "/y.AppImage").unwrap(), Some("cyberstand.desktop"), "mudou de lugar");
         std::fs::write(a.join("cyberstand.desktop"), "da pessoa").unwrap();
