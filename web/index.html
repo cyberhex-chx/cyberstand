@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Arquibancada</title>
+<style>
+:root{--noite:#10231f;--grade:#1d3a33;--giz:#e9efe4;--apagado:#8aa69b;--camisa:#ff6b3d;--placar:#ffd24a}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--noite);color:var(--giz);font:16px/1.5 "Segoe UI",system-ui,"Noto Sans",sans-serif;overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{background:var(--camisa);color:#1c0d06;border:0;border-radius:6px;padding:.6rem 1.1rem;font-weight:600;cursor:pointer}
+button:hover{filter:brightness(1.08)}
+:focus-visible{outline:3px solid var(--placar);outline-offset:2px}
+[hidden]{display:none!important}
+#espera{height:100%;display:flex;flex-direction:column;justify-content:space-between;padding:clamp(1.25rem,5vw,4rem)}
+h1{font-size:clamp(2rem,6vw,4.5rem);line-height:1.05;letter-spacing:-.03em;margin:0;max-width:14ch;text-wrap:balance}
+#detalhe{color:var(--apagado);max-width:46ch;margin:.9rem 0 1.4rem}
+form{display:flex;gap:.5rem;flex-wrap:wrap}
+input{background:var(--grade);border:1px solid #35594f;border-radius:6px;padding:.6rem .8rem;width:15rem;max-width:100%}
+#degraus{display:grid;gap:10px;margin:0 calc(-1*clamp(1.25rem,5vw,4rem)) calc(-1*clamp(1.25rem,5vw,4rem))}
+.degrau{display:flex;justify-content:center;gap:clamp(8px,2.2vw,26px);background:var(--grade);padding:12px 0 9px}
+.degrau:nth-child(2){filter:brightness(.86)}.degrau:nth-child(3){filter:brightness(.72)}
+.lugar{width:clamp(20px,4vw,42px);aspect-ratio:1/.8;border-radius:5px 5px 2px 2px;background:#2a4d44;transition:background .4s}
+.lugar.ocupado{background:var(--camisa)}
+#tela{position:fixed;inset:0;background:#000}
+video{width:100%;height:100%;object-fit:contain;display:block}
+#barra{position:absolute;inset:auto 0 0;display:flex;gap:.9rem;align-items:center;padding:2.5rem 1.2rem 1rem;background:linear-gradient(transparent,#000c);transition:opacity .25s}
+.quieto #barra{opacity:0}.quieto{cursor:none}
+#barra button{background:#ffffff1f;color:#fff}#barra button:hover{background:#ffffff38}
+#app{font-weight:600}#numeros{color:#c6d4cd;font-variant-numeric:tabular-nums;font-size:.875rem;margin-right:auto}
+input[type=range]{width:7rem;padding:0;accent-color:var(--camisa)}
+#som{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:1.15rem;padding:.9rem 1.6rem}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(max-width:560px){#numeros,#volume{display:none}#app{margin-right:auto}}
+</style>
+</head>
+<body>
+<main id="espera">
+  <div>
+    <h1 id="titulo">Guarde seu lugar</h1>
+    <p id="detalhe">Diga quem está chegando para entrar na sala.</p>
+    <form id="entrar">
+      <input id="nome" maxlength="24" autocomplete="nickname" placeholder="Seu nome" aria-label="Seu nome" required>
+      <button>Entrar</button>
+    </form>
+  </div>
+  <div id="degraus" aria-hidden="true"></div>
+</main>
+<div id="tela" hidden>
+  <video id="v" playsinline autoplay></video>
+  <button id="som" hidden>Ativar som</button>
+  <div id="barra">
+    <span id="app"></span><span id="numeros"></span>
+    <input id="volume" type="range" min="0" max="1" step="0.02" value="1" aria-label="Volume">
+    <button id="cheia">Tela cheia</button>
+  </div>
+</div>
+<script>
+'use strict';
+const $ = i => document.getElementById(i), enc = new TextEncoder(), dec = new TextDecoder();
+const PADRAO = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const aleatorio = () => [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('');
+
+/* MQTT 3.1.1 sobre WebSocket: só o que a sala usa (QoS 0). */
+class Mqtt {
+  constructor(url, assina, publica, aoLer) { Object.assign(this, {url, assina, publica, aoLer, pronto: false}); this.abrir(); }
+  abrir() {
+    let ws;
+    try { ws = new WebSocket(this.url, 'mqtt'); } catch { return; }
+    this.ws = ws; ws.binaryType = 'arraybuffer';
+    let resto = new Uint8Array(0), ping;
+    ws.onopen = () => this.pacote(0x10, [...this.txt('MQTT'), 4, 2, 0, 30, ...this.txt('arqw' + aleatorio())]);
+    ws.onmessage = e => {
+      const n = new Uint8Array(resto.length + e.data.byteLength);
+      n.set(resto); n.set(new Uint8Array(e.data), resto.length); resto = n;
+      for (;;) {
+        let tam = 0, i = 1, m = 1, b;
+        do { if (i >= resto.length) return; b = resto[i++]; tam += (b & 127) * m; m *= 128; } while (b & 128);
+        if (resto.length < i + tam) return;
+        const tipo = resto[0] >> 4, corpo = resto.slice(i, i + tam);
+        resto = resto.slice(i + tam);
+        if (tipo === 2 && corpo[1] === 0) { this.pacote(0x82, [0, 1, ...this.txt(this.assina), 0]); ping = setInterval(() => this.pacote(0xC0, []), 20000); }
+        else if (tipo === 9) { this.pronto = true; aoConectar(); }
+        else if (tipo === 3) this.aoLer(corpo.slice(2 + (corpo[0] << 8 | corpo[1])));
+      }
+    };
+    ws.onclose = () => { clearInterval(ping); this.pronto = false; setTimeout(() => this.abrir(), 2000); };
+  }
+  txt(s) { const b = enc.encode(s); return [b.length >> 8, b.length & 255, ...b]; }
+  pacote(cab, corpo) {
+    if (this.ws.readyState !== 1) return;
+    const t = []; let n = corpo.length;
+    do { let b = n % 128; n = Math.floor(n / 128); t.push(n ? b | 128 : b); } while (n);
+    const u = new Uint8Array(1 + t.length + corpo.length);
+    u[0] = cab; u.set(t, 1); u.set(corpo, 1 + t.length); this.ws.send(u);
+  }
+  publicar(bytes) { if (this.pronto) { const t = this.txt(this.publica), u = new Uint8Array(t.length + bytes.length); u.set(t); u.set(bytes, t.length); this.pacote(0x30, u); } }
+}
+
+let eu, nome, chave, linhas = [], vistos = [], pc = null, iceEspera = [], naSala = false, ice = [], ultimoSinal = 0;
+
+const partes = location.hash.slice(1).split('&'), segredo = partes[0];
+const brokers = partes.slice(1).filter(p => p.startsWith('b=')).map(p => p.slice(2));
+
+function dizer(t, d) { $('titulo').textContent = t; $('detalhe').textContent = d; }
+function lugares(n) {
+  $('degraus').innerHTML = [8, 10, 12].map(q => '<div class="degrau">' + '<i class="lugar"></i>'.repeat(q) + '</div>').join('');
+  const l = $('degraus').children[0].children;
+  [3, 4, 2, 5, 1, 6, 0, 7].slice(0, n).forEach(i => l[i].classList.add('ocupado'));
+}
+lugares(0);
+
+async function preparar() {
+  const b = Uint8Array.from(atob(segredo.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  const h = async r => new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array([...enc.encode(r), ...b])));
+  chave = await crypto.subtle.importKey('raw', await h('chave:'), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const sala = [...(await h('topico:')).slice(0, 16)].map(x => x.toString(16).padStart(2, '0')).join('');
+  linhas = (brokers.length ? brokers : PADRAO).map(u => new Mqtt(u, `arq1/${sala}/e`, `arq1/${sala}/h`, ler));
+}
+async function enviar(m) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const c = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, chave, enc.encode(JSON.stringify({...m, i: aleatorio(), d: eu}))));
+  const u = new Uint8Array(12 + c.length); u.set(iv); u.set(c, 12);
+  linhas.forEach(l => l.publicar(u));
+}
+let ordem = Promise.resolve();
+function ler(b) {
+  ordem = ordem.then(async () => {
+    let m;
+    try { m = JSON.parse(dec.decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: b.slice(0, 12)}, chave, b.slice(12)))); } catch { return; }
+    if (vistos.includes(m.i) || (m.p && m.p !== eu)) return;
+    vistos.push(m.i); if (vistos.length > 500) vistos.shift();
+    await tratar(m);
+  }).catch(e => console.error(e));
+}
+const oi = () => enviar({t: 'oi', nome});
+function aoConectar() { oi(); }
+
+async function tratar(m) {
+  ultimoSinal = Date.now();
+  if (m.t === 'abriu') { if (!conectado()) recomecar(); }
+  else if (m.t === 'cheia') { naSala = false; dizer('Sala cheia', 'Todos os lugares estão ocupados. Você entra assim que alguém sair.'); }
+  else if (m.t === 'fechou') { naSala = false; desligar(); dizer('A sala fechou', 'Deixe esta página aberta: ela volta sozinha quando a sala reabrir.'); }
+  else if (m.t === 'caiu') recomecar();
+  else if (m.t === 'sala') {
+    naSala = true; lugares(m.gente);
+    ice = m.stun ? [{urls: 'stun:' + m.stun}] : [];
+    const t = /^(turns?):\/\/([^:]*):([^@]*)@(.+)$/.exec(m.turn || '');
+    if (t) ice.push({urls: `${t[1]}:${t[4]}`, username: decodeURIComponent(t[2]), credential: decodeURIComponent(t[3])});
+    $('app').textContent = m.no_ar || '';
+    if (!m.no_ar) { $('tela').hidden = true; dizer('Você está na sala', 'A transmissão aparece aqui assim que começar.'); }
+    else if (conectado()) $('tela').hidden = false;
+    else dizer('Conectando', 'Abrindo a conexão direta com quem está transmitindo.');
+  }
+  else if (m.t === 'oferta') await atender(m.sdp);
+  else if (m.t === 'ice') {
+    const c = {candidate: m.c, sdpMLineIndex: m.m};
+    if (pc && pc.remoteDescription) await pc.addIceCandidate(c).catch(() => {}); else iceEspera.push(c);
+  }
+}
+const conectado = () => pc && pc.connectionState === 'connected';
+function desligar() { if (pc) { pc.onconnectionstatechange = null; pc.close(); pc = null; } iceEspera = []; $('tela').hidden = true; }
+function recomecar() { desligar(); eu = aleatorio(); oi(); }
+
+async function atender(sdp) {
+  const espera = iceEspera; desligar();
+  const p = pc = new RTCPeerConnection({iceServers: ice, bundlePolicy: 'max-bundle'});
+  const midia = new MediaStream(); $('v').srcObject = midia;
+  p.ontrack = e => {
+    midia.addTrack(e.track);
+    // Jogo ao vivo: o menor buffer possível em vez de folga contra oscilações.
+    try { e.receiver.jitterBufferTarget = 0; } catch {}
+    try { e.receiver.playoutDelayHint = 0; } catch {}
+  };
+  p.onicecandidate = e => e.candidate && e.candidate.candidate && enviar({t: 'ice', m: e.candidate.sdpMLineIndex, c: e.candidate.candidate});
+  p.onconnectionstatechange = () => {
+    if (p !== pc) return;
+    if (p.connectionState === 'connected') { $('tela').hidden = false; tocar(); }
+    if (p.connectionState === 'failed') {
+      enviar({t: 'tchau'}); desligar();
+      dizer('Não deu para conectar direto', 'A sua rede ou a de quem transmite bloqueia conexões P2P. Nova tentativa em instantes.');
+      setTimeout(recomecar, 5000);
+    }
+  };
+  await p.setRemoteDescription({type: 'offer', sdp});
+  const r = await p.createAnswer();
+  r.sdp = r.sdp.replace(/(a=fmtp:97 [^\r\n]*)/, (l) => /stereo=1/.test(l) ? l : l + ';stereo=1');
+  await p.setLocalDescription(r);
+  await enviar({t: 'resposta', sdp: p.localDescription.sdp});
+  for (const c of espera.concat(iceEspera)) await p.addIceCandidate(c).catch(() => {});
+  iceEspera = [];
+}
+async function tocar() {
+  const v = $('v');
+  try { v.muted = false; await v.play(); $('som').hidden = true; }
+  catch { v.muted = true; $('som').hidden = false; v.play().catch(() => {}); }
+}
+
+$('som').onclick = tocar;
+$('volume').oninput = e => { $('v').volume = e.target.value; };
+const alternar = () => document.fullscreenElement ? document.exitFullscreen() : $('tela').requestFullscreen();
+$('cheia').onclick = alternar; $('v').ondblclick = alternar;
+let ocio; const mexeu = () => { $('tela').classList.remove('quieto'); clearTimeout(ocio); ocio = setTimeout(() => $('tela').classList.add('quieto'), 2500); };
+addEventListener('pointermove', mexeu); addEventListener('keydown', mexeu);
+addEventListener('pagehide', () => { if (chave) enviar({t: 'tchau'}); });
+addEventListener('hashchange', () => location.reload());
+
+let antes = {};
+async function medir() {
+  if (!conectado()) return null;
+  const r = {};
+  (await pc.getStats()).forEach(s => {
+    if (s.type === 'inbound-rtp' && s.kind === 'video') Object.assign(r, {quadros: s.framesDecoded, bytes: s.bytesReceived, l: s.frameWidth, a: s.frameHeight, atraso: s.jitterBufferDelay, emitidos: s.jitterBufferEmittedCount, perdidos: s.packetsLost, congelou: s.freezeCount, t: s.timestamp, dec: s.totalDecodeTime});
+    if (s.type === 'inbound-rtp' && s.kind === 'audio') Object.assign(r, {audioBytes: s.bytesReceived, energia: s.totalAudioEnergy});
+    if (s.type === 'candidate-pair' && s.nominated && s.currentRoundTripTime != null) r.rtt = s.currentRoundTripTime * 1000;
+  });
+  return r;
+}
+setInterval(async () => {
+  const s = await medir(); if (!s || !s.quadros) return;
+  const dt = (s.t - antes.t) / 1000;
+  if (dt > 0) {
+    const buf = (s.atraso - antes.atraso) / Math.max(1, s.emitidos - antes.emitidos) * 1000;
+    $('numeros').textContent = `${s.l}×${s.a} · ${Math.round((s.quadros - antes.quadros) / dt)} fps · ${((s.bytes - antes.bytes) * 8 / dt / 1e6).toFixed(1)} Mbps · rede ${Math.round((s.rtt || 0) / 2)} ms · buffer ${Math.round(buf)} ms`;
+  }
+  antes = s;
+}, 1000);
+setInterval(() => {
+  if (!chave) return;
+  if (!conectado()) oi();
+  if (!conectado() && Date.now() - ultimoSinal > 12000) dizer('Sala fechada', 'Ninguém está com a sala aberta agora. Deixe esta página aberta: ela entra sozinha.');
+}, 4000);
+
+function entrar(n) { nome = n; try { localStorage.nome = n; } catch {} eu = aleatorio(); $('entrar').hidden = true; dizer('Procurando a sala', 'Só um instante.'); ultimoSinal = Date.now(); preparar().catch(() => dizer('Link incompleto', 'Peça o link de novo para quem está transmitindo.')); }
+$('entrar').onsubmit = e => { e.preventDefault(); const n = $('nome').value.trim(); if (n) entrar(n); };
+try { $('nome').value = localStorage.nome || ''; } catch {}
+if (!segredo) { $('entrar').hidden = true; dizer('Falta o link da sala', 'Abra esta página pelo link que seu amigo mandou.'); }
+else if (!crypto.subtle) { $('entrar').hidden = true; dizer('Página sem HTTPS', 'O navegador só libera a sala em endereços https ou no próprio computador.'); }
+</script>
+</body>
+</html>

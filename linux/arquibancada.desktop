@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Arquibancada
+GenericName=Transmissão de tela
+Comment=Transmite uma janela ou jogo, com o som dele, para os amigos
+Exec=arquibancada
+Icon=arquibancada
+Terminal=false
+Categories=AudioVideo;
+Keywords=stream;transmitir;tela;jogo;p2p;
+StartupWMClass=arquibancada
