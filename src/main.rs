@@ -2,6 +2,8 @@
 
 mod assistir;
 mod atualizar;
+mod avisos;
+mod bandeja;
 mod config;
 mod convite;
 mod discord;

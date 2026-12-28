@@ -56,7 +56,7 @@ fn decodificador() -> Result<(usize, &'static str)> {
 }
 
 /// `CYBERSTAND_SOM` troca a saída de som; os testes usam `fakesink`.
-fn saida_de_som() -> String {
+pub fn saida_de_som() -> String {
     std::env::var("CYBERSTAND_SOM").unwrap_or_else(|_| {
         if cfg!(windows) { "wasapi2sink low-latency=true".into() } else { "pulsesink buffer-time=60000 latency-time=10000".into() }
     })

@@ -14,7 +14,7 @@ use crate::{
     discord,
     palco::{self, Pintor},
     plataforma::{Janela, Qualidade},
-    sala::{Evento, Painel, Sala, Transmissao, MINHA},
+    sala::{Evento, Painel, Pessoa, Sala, Transmissao, MINHA},
 };
 use anyhow::{anyhow, Result};
 use eframe::egui::{self, vec2, Align2, Color32, Frame, Margin, Rect, Sense, Ui};
@@ -115,6 +115,8 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
     let reabrir_app = reabrir.clone();
     let (tx, painel) = (sala.tx.clone(), sala.painel.clone());
     let no_discord = Arc::new(Mutex::new(escolha_do_discord(&cfg, porta)));
+    crate::avisos::LIGADOS.store(cfg.sons, Ordering::Relaxed);
+    let bandeja = crate::bandeja::Bandeja::abrir(sala.painel.clone(), tela.clone(), sala.tx.clone());
     discord::iniciar(no_discord.clone(), sala.painel.clone());
     let app = App {
         atualizacao: atualizador.estado.clone(),
@@ -147,9 +149,49 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
         }),
     )
     .map_err(|e| anyhow!("interface: {e}"))?;
+    drop(bandeja);
     // A janela já fechou e a sala já foi encerrada.
     let pronto = pronto.lock().unwrap().take();
     Atualizador::concluir(pronto, reabrir.load(Ordering::Relaxed))
+}
+
+/// Todos da sala, primeiro quem está ao vivo.
+fn na_sala(p: &Painel) -> Vec<Pessoa> {
+    let ao_vivo = |id: &str| p.transmissoes.iter().any(|t| t.id == id);
+    let mut v = p.pessoas.clone();
+    // Quem transmite pode ter se anunciado e ainda não ter se apresentado.
+    v.extend(p.transmissoes.iter().filter(|t| !p.pessoas.iter().any(|x| x.id == t.id)).map(|t| Pessoa { id: t.id.clone(), nome: t.quem.clone(), ..Default::default() }));
+    v.sort_by_key(|x| !ao_vivo(&x.id));
+    v
+}
+
+/// A pessoa ao vivo é um botão que abre a transmissão dela.
+fn ao_vivo_na_lateral(ui: &mut Ui, larga: bool, x: &Pessoa, a: &Transmissao, detalhe: &str) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(if larga { ui.available_width() } else { 44.0 }, if larga { 48.0 } else { 36.0 }), Sense::click());
+    let nome = format!("{} {}, ao vivo: {}", if a.vendo { "Mostrar" } else { "Assistir" }, x.nome, a.app);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, a.vendo, &nome));
+    let fundo = match (resp.hovered(), a.vendo) {
+        (true, _) => CHUMBO,
+        (_, true) => GRAFITE,
+        _ => CARVAO,
+    };
+    ui.painter().rect_filled(r, CANTO, fundo);
+    let onde = Rect::from_min_size(egui::pos2(r.left() + 4.0, r.center().y - 12.0), vec2(36.0, 24.0));
+    lamina(&mut ui.new_child(egui::UiBuilder::new().max_rect(onde).id_salt(&x.id)), &x.nome, x.assistindo);
+    let ponto = onde.right_top() + vec2(-2.0, 1.0);
+    ui.painter().circle_filled(ponto, 6.5, fundo);
+    ui.painter().circle_filled(ponto, 4.5, AO_VIVO);
+    if larga {
+        let (x0, largura) = (onde.right() + 9.0, r.right() - onde.right() - 15.0);
+        cortado(ui, egui::pos2(x0, r.top() + 4.0), largura, &x.nome, egui::FontId::proportional(15.5), BRANCO);
+        let selo = ui.painter().layout_no_wrap("AO VIVO".into(), fonte_forte(11.5), BRANCO);
+        let fita = Rect::from_min_size(egui::pos2(x0, r.top() + 26.0), selo.size() + vec2(8.0, 2.0));
+        ui.painter().rect_filled(fita, 3, SELO);
+        ui.painter().galley(fita.min + vec2(4.0, 1.0), selo, BRANCO);
+        cortado(ui, egui::pos2(fita.right() + 6.0, r.top() + 25.0), largura - fita.width() - 6.0, &a.app, egui::FontId::proportional(13.5), CINZA);
+    }
+    foco(ui, &resp);
+    resp.on_hover_text(format!("{nome} ({detalhe})")).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn escolha_do_discord(cfg: &Config, porta: u16) -> discord::Escolha {
@@ -364,8 +406,9 @@ impl App {
             ui.spacing_mut().item_spacing.y = 8.0;
             self.meu_nome(ui, larga);
             ui.add_space(6.0);
+            let gente = na_sala(p);
             if larga {
-                ui.label(fraco(match (p.sinal_ok, p.pessoas.len()) {
+                ui.label(fraco(match (p.sinal_ok, gente.len()) {
                     (false, _) if p.visita.is_some() => "Entrando…".to_string(),
                     (false, _) => "Abrindo a sala…".to_string(),
                     (_, 0) => "Só você por enquanto".to_string(),
@@ -373,7 +416,8 @@ impl App {
                 }));
             }
             egui::ScrollArea::vertical().id_salt("pessoas").auto_shrink([false, false]).show(ui, |ui| {
-                for x in &p.pessoas {
+                for x in &gente {
+                    let ao_vivo = p.transmissoes.iter().find(|t| t.id == x.id);
                     let t = if x.assistindo && x.medicao.perda >= 0.01 {
                         format!("vê você, {:.0} ms, perde {:.0}%", x.medicao.rtt_ms, x.medicao.perda * 100.0)
                     } else if x.assistindo {
@@ -382,6 +426,12 @@ impl App {
                         // Pode estar só vendo a transmissão de outra pessoa.
                         "na sala".into()
                     };
+                    if let Some(a) = ao_vivo {
+                        if ao_vivo_na_lateral(ui, larga, x, a, &t).clicked() {
+                            self.abrir_transmissao(a, p);
+                        }
+                        continue;
+                    }
                     ui.horizontal(|ui| {
                         let r = lamina(ui, &x.nome, x.assistindo);
                         if !larga {
@@ -397,6 +447,15 @@ impl App {
                 }
             });
         });
+    }
+
+    fn abrir_transmissao(&mut self, t: &Transmissao, p: &Painel) {
+        self.pagina = Pagina::Sala;
+        // Entre várias já abertas, clicar destaca a da pessoa.
+        self.ampliada = (t.vendo && p.transmissoes.iter().filter(|t| t.vendo).count() > 1).then(|| t.id.clone());
+        if !t.vendo {
+            let _ = self.tx.send(Evento::Assistir(t.id.clone(), true));
+        }
     }
 
     /// Como os amigos nos veem. Na lateral estreita, abre ao clicar na inicial.

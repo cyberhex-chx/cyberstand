@@ -360,14 +360,14 @@ fn com_som() -> std::collections::BTreeSet<u32> {
 enum Som {
     /// Tudo menos um processo e seus filhos. O Windows só aceita um.
     TudoMenos(u32),
-    /// Com o Discord aberto e amigos tocando aqui, são dois a excluir: em vez
-    /// disso somamos os outros programas.
+    /// Com o Discord aberto e o nosso próprio som (amigos ou avisos), são dois a
+    /// excluir: em vez disso somamos os outros programas.
     Soma(std::collections::BTreeSet<u32>),
 }
 
 impl Som {
     fn agora() -> Self {
-        match (raiz_do_discord(), super::ASSISTINDO.load(Ordering::Relaxed)) {
+        match (raiz_do_discord(), super::ASSISTINDO.load(Ordering::Relaxed) || crate::avisos::LIGADOS.load(Ordering::Relaxed)) {
             (Some(_), true) => Self::Soma(com_som()),
             (Some(d), false) => Self::TudoMenos(d),
             // Sem Discord, excluir a nós mesmos equivale a capturar tudo.

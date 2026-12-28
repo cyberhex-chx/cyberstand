@@ -165,6 +165,11 @@ jobs:
           ./cyberstand-linux-x86_64.AppImage --transmitir câmera > cam.log 2>&1 &
           ate 30 "no ar" no_ar cam.log
           node testes/navegador.mjs "$(command -v google-chrome)" "$(link cam.log)" --sem-som
+      - name: Abrir a janela e fechá-la pela bandeja
+        run: |
+          export CYBERSTAND_CONFIG=$RUNNER_TEMP/bandeja.json CYBERSTAND_SOM=fakesink APPIMAGE_EXTRACT_AND_RUN=1
+          (. testes/esperar.sh; ajustes $CYBERSTAND_CONFIG Bandeja)
+          dbus-run-session xvfb-run -a bash testes/bandeja.sh ./cyberstand-linux-x86_64.AppImage || { cat bandeja.log; exit 1; }
       - name: Atualizar o AppImage
         run: |
           . testes/esperar.sh

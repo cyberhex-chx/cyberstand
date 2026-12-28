@@ -132,6 +132,25 @@ impl App {
                 }
             });
         }
+        secao(ui, "Avisos sonoros", |ui| {
+            linha(ui, "Tocar os avisos", "Quando você começa ou encerra a transmissão, quando alguém entra ou sai dela e quando outra pessoa fica ao vivo. Só você os ouve.", |ui| {
+                if chave(ui, &mut self.cfg.sons, "Tocar os avisos").changed() {
+                    crate::avisos::LIGADOS.store(self.cfg.sons, Ordering::Relaxed);
+                    self.salvar();
+                }
+            });
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.label("Ouvir cada um");
+                ui.horizontal_wrapped(|ui| {
+                    for (a, nome) in crate::avisos::TODOS {
+                        if secundario(ui, Some(super::icones::Icone::Som), nome).clicked() {
+                            crate::avisos::ouvir(a);
+                        }
+                    }
+                });
+            });
+        });
         secao(ui, "Atualizações", |ui| {
             linha(ui, "Atualizar sozinho", "Baixa a versão nova e instala quando você fechar o app.", |ui| {
                 if chave(ui, &mut self.cfg.atualizar, "Atualizar sozinho").changed() {

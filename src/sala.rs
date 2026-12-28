@@ -9,6 +9,7 @@
 //! os dois. Uma transmissão que ninguém escolheu não gasta a rede de ninguém.
 
 use crate::{
+    avisos::Aviso,
     anotar,
     registro::{curto, rota},
     assistir::{Espelho, Imagem, Recepcao},
@@ -22,7 +23,7 @@ use gst::prelude::*;
 use gst_webrtc::WebRTCPeerConnectionState as Pc;
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{channel, Receiver, RecvTimeoutError, Sender},
@@ -63,6 +64,7 @@ pub enum Evento {
 
 #[derive(Clone, Default, Debug)]
 pub struct Pessoa {
+    pub id: String,
     pub nome: String,
     pub assistindo: bool,
     pub medicao: Medicao,
@@ -409,6 +411,13 @@ struct Motor {
     quer_chave: bool,
     ultima_chave: Instant,
     ultimo_resumo: Instant,
+    tocar: fn(Aviso),
+    /// Quem já foi anunciado como vendo a nossa transmissão, e quando a viu por último.
+    na_plateia: HashMap<String, Instant>,
+    /// Quem já sabemos que transmite. Sobrevive a uma queda do nosso sinal.
+    ao_vivo: HashSet<String>,
+    /// Quando o sinal desta sala se ligou.
+    na_sala: Option<Instant>,
 }
 
 impl Motor {
@@ -440,6 +449,10 @@ impl Motor {
             quer_chave: false,
             ultima_chave: Instant::now(),
             ultimo_resumo: Instant::now(),
+            tocar: crate::avisos::tocar,
+            na_plateia: HashMap::new(),
+            ao_vivo: HashSet::new(),
+            na_sala: None,
         }
     }
 
@@ -589,7 +602,7 @@ impl Motor {
     }
 
     fn transmitir(&mut self, j: Janela, q: Qualidade) {
-        self.captura = None;
+        let estava = self.captura.take().is_some();
         self.geracao += 1;
         self.regulador = Regulador::novo(q.kbps);
         let r = Captura::nova(&j, q, self.geracao, &self.relogio, self.base, &self.plateia, &self.reflexo, &self.tx);
@@ -610,6 +623,14 @@ impl Motor {
             }
         }
         drop(p);
+        match (estava, self.captura.is_some()) {
+            (false, true) => {
+                self.na_plateia = self.presentes.iter().filter(|(_, p)| p.ligado).map(|(i, _)| (i.clone(), Instant::now())).collect();
+                (self.tocar)(Aviso::Comecei);
+            }
+            (true, false) => (self.tocar)(Aviso::Encerrei),
+            _ => {}
+        }
         self.refletir();
         self.anunciar("");
         for id in self.presentes.keys().cloned().collect::<Vec<_>>() {
@@ -619,7 +640,9 @@ impl Motor {
 
     fn parar(&mut self) {
         anotar!("transmissão parada");
-        self.captura = None;
+        if self.captura.take().is_some() {
+            (self.tocar)(Aviso::Encerrei);
+        }
         self.painel.lock().unwrap().no_ar = None;
         self.refletir();
         self.anunciar("");
@@ -703,6 +726,9 @@ impl Motor {
         self.visita = (segredo != self.cfg.segredo).then_some(segredo);
         self.presentes.clear();
         self.outros.clear();
+        self.na_plateia.clear();
+        self.ao_vivo.clear();
+        self.na_sala = None;
         self.dispensou = false;
         self.atualizar_plateia();
         let mut p = self.painel.lock().unwrap();
@@ -793,12 +819,15 @@ impl Motor {
             "abriu" => self.oi(),
             "fechou" => {
                 self.outros.remove(&id);
+                self.ao_vivo.remove(&id);
             }
             "sala" => {
                 let agora = Instant::now();
                 if !self.outros.contains_key(&id) && self.outros.len() >= PRESENTES_MAX {
                     return;
                 }
+                // Quem já transmitia quando chegamos não está começando agora.
+                let acompanhando = self.outros.contains_key(&id) || self.na_sala.is_some_and(|d| d.elapsed() > Duration::from_secs(5));
                 let o = self.outros.entry(id.clone()).or_insert_with(|| Outro {
                     nome: String::new(),
                     no_ar: None,
@@ -826,6 +855,11 @@ impl Motor {
                 o.no_ar = v["no_ar"].as_str().map(|_| limpo(&v["no_ar"], 60));
                 o.stun = limpo(&v["stun"], 200);
                 o.turn = limpo(&v["turn"], 300);
+                if !no_ar {
+                    self.ao_vivo.remove(&id);
+                } else if self.ao_vivo.insert(id.clone()) && acompanhando {
+                    (self.tocar)(Aviso::AoVivo);
+                }
             }
             "cheia" => {
                 if let Some(o) = self.outros.get_mut(&id) {
@@ -989,6 +1023,27 @@ impl Motor {
         *self.plateia.write().unwrap() = self.presentes.values().filter_map(|p| p.conexao.clone()).collect();
     }
 
+    /// Avisa quando alguém passa a nos ver ou deixa de ver. Uma conexão que cai e
+    /// volta em seguida não conta como saída.
+    fn avisar_plateia(&mut self) {
+        if self.captura.is_none() {
+            return self.na_plateia.clear();
+        }
+        let (mut entrou, antes) = (false, Instant::now());
+        for (id, _) in self.presentes.iter().filter(|(_, p)| p.ligado) {
+            entrou |= self.na_plateia.insert(id.clone(), antes).is_none();
+        }
+        let quantos = self.na_plateia.len();
+        let presentes = &self.presentes;
+        self.na_plateia.retain(|id, visto| presentes.get(id).is_some_and(|p| p.quer && visto.elapsed() < Duration::from_secs(6)));
+        if entrou {
+            (self.tocar)(Aviso::Entrou);
+        }
+        if self.na_plateia.len() < quantos {
+            (self.tocar)(Aviso::Saiu);
+        }
+    }
+
     /// De tempos em tempos, como vai cada conexão.
     fn resumir(&mut self) {
         let segundos = self.ultimo_resumo.elapsed().as_secs_f32();
@@ -1015,6 +1070,9 @@ impl Motor {
     }
 
     fn cada_segundo(&mut self, dt: f32) {
+        if self.na_sala.is_none() && self.sinal.conectados() > 0 {
+            self.na_sala = Some(Instant::now());
+        }
         let sumidos: Vec<String> =
             self.presentes.iter().filter(|(_, p)| (!p.ligado || !p.antigo) && p.visto.elapsed() > AUSENCIA).map(|(i, _)| i.clone()).collect();
         for id in sumidos {
@@ -1052,16 +1110,17 @@ impl Motor {
         }
         let mut pior = 0f64;
         let mut pessoas = vec![];
-        for p in self.presentes.values() {
+        for (id, p) in &self.presentes {
             let mut m = Medicao::default();
             if let Some(c) = p.conexao.as_ref().filter(|_| p.ligado) {
                 m = *c.medicao.lock().unwrap();
                 pior = pior.max(m.perda);
                 c.medir();
             }
-            pessoas.push(Pessoa { nome: p.nome.clone(), assistindo: p.ligado, medicao: m });
+            pessoas.push(Pessoa { id: id.clone(), nome: p.nome.clone(), assistindo: p.ligado, medicao: m });
         }
         pessoas.sort_by(|a, b| a.nome.cmp(&b.nome));
+        self.avisar_plateia();
         let mut painel = self.painel.lock().unwrap();
         painel.pessoas = pessoas;
         painel.sinal_ok = self.sinal.conectados() > 0;
@@ -1134,6 +1193,69 @@ mod testes {
         assert!(quadros(&m) >= 20, "{:?}", m.painel.lock().unwrap().minha);
         m.tratar(Evento::Parar);
         assert!(m.painel.lock().unwrap().minha.is_none() && m.reflexo.read().unwrap().is_none());
+    }
+
+    thread_local!(static TOCADOS: std::cell::RefCell<Vec<Aviso>> = const { std::cell::RefCell::new(vec![]) });
+    fn tocados() -> Vec<Aviso> {
+        TOCADOS.with(|t| t.take())
+    }
+
+    #[test]
+    fn cada_aviso_toca_uma_vez_e_na_hora_certa() {
+        let (mut m, _rx) = motor();
+        m.tocar = |a| TOCADOS.with(|t| t.borrow_mut().push(a));
+        let sala = |m: &mut Motor, id: &str, no_ar: bool| m.de_quem_transmite(json!({"t": "sala", "de": id, "quem": id, "no_ar": no_ar.then_some("Jogo")}));
+        // Já transmitia quando entramos.
+        sala(&mut m, "velha", true);
+        // Já estava na sala e começou agora; anúncios repetidos não contam.
+        sala(&mut m, "bia", false);
+        assert_eq!(tocados(), []);
+        sala(&mut m, "bia", true);
+        sala(&mut m, "bia", true);
+        assert_eq!(tocados(), [Aviso::AoVivo]);
+        // O nosso sinal caiu e todos reaparecem.
+        m.na_sala = Some(Instant::now() - Duration::from_secs(60));
+        m.outros.clear();
+        sala(&mut m, "bia", true);
+        assert_eq!(tocados(), []);
+        // Parou e voltou; e alguém chega transmitindo.
+        sala(&mut m, "bia", false);
+        sala(&mut m, "bia", true);
+        sala(&mut m, "caio", true);
+        assert_eq!(tocados(), [Aviso::AoVivo, Aviso::AoVivo]);
+
+        let q = Qualidade { altura_max: 360, fps: 30, kbps: 1000 };
+        let teste = || Janela { id: plataforma::TESTE.into(), app: "Teste".into(), ..Default::default() };
+        let eu = m.eu.clone();
+        let oi = |m: &mut Motor, ver: &[&str]| m.de_quem_assiste(json!({"t": "oi", "d": "ana", "nome": "Ana", "ver": ver}));
+        m.tratar(Evento::Transmitir(teste(), q));
+        // Trocar o que se transmite não é começar de novo.
+        m.tratar(Evento::Transmitir(teste(), q));
+        assert_eq!(tocados(), [Aviso::Comecei]);
+        oi(&mut m, &[]);
+        m.avisar_plateia();
+        assert_eq!(tocados(), [], "está na sala, mas não assiste");
+        oi(&mut m, &[&eu]);
+        m.presentes.get_mut("ana").unwrap().ligado = true;
+        m.avisar_plateia();
+        m.avisar_plateia();
+        assert_eq!(tocados(), [Aviso::Entrou]);
+        // Uma queda curta passa em silêncio; uma longa é saída.
+        m.presentes.get_mut("ana").unwrap().ligado = false;
+        m.avisar_plateia();
+        assert_eq!(tocados(), []);
+        *m.na_plateia.get_mut("ana").unwrap() = Instant::now() - Duration::from_secs(10);
+        m.avisar_plateia();
+        assert_eq!(tocados(), [Aviso::Saiu]);
+        m.presentes.get_mut("ana").unwrap().ligado = true;
+        m.avisar_plateia();
+        oi(&mut m, &[]);
+        m.avisar_plateia();
+        assert_eq!(tocados(), [Aviso::Entrou, Aviso::Saiu]);
+        m.tratar(Evento::Parar);
+        m.tratar(Evento::Parar);
+        m.avisar_plateia();
+        assert_eq!(tocados(), [Aviso::Encerrei]);
     }
 
     #[test]

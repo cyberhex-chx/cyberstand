@@ -122,6 +122,25 @@ fn camera_aparece_mesmo_sem_janelas_e_so_vai_ao_ar_ao_confirmar() {
 }
 
 #[test]
+fn quem_esta_ao_vivo_aparece_na_lateral_e_abre_com_um_clique() {
+    let p = |id: &str, nome: &str| Pessoa { id: id.into(), nome: nome.into(), ..Default::default() };
+    let painel = Painel { sinal_ok: true, pessoas: vec![p("a", "Ana"), p("b", "Bia")], transmissoes: vec![fonte("b", "Bia", false), fonte("c", "Caio", true), fonte("d", "Duda", true)], ..Default::default() };
+    let nomes: Vec<String> = na_sala(&painel).into_iter().map(|x| x.nome).collect();
+    assert_eq!(nomes, ["Bia", "Caio", "Duda", "Ana"]);
+    for tam in [1120.0, 480.0] {
+        let (mut a, rx) = app(painel.clone());
+        a.pagina = Pagina::Ajustes;
+        let mut h = janela([tam, 720.0], a);
+        assert!(h.query_by_label("Assistir Ana").is_none());
+        clicar(&mut h, "Assistir Bia, ao vivo: Elden Ring");
+        assert!(matches!(rx.try_recv(), Ok(Evento::Assistir(i, true)) if i == "b"));
+        assert_eq!((h.state().pagina, &h.state().ampliada), (Pagina::Sala, &None));
+        clicar(&mut h, "Mostrar Caio, ao vivo: Elden Ring");
+        assert!(rx.try_recv().is_err() && h.state().ampliada.as_deref() == Some("c"));
+    }
+}
+
+#[test]
 fn link_errado_explica_e_nao_sai_da_pagina() {
     let (mut a, rx) = app(Painel::default());
     (a.convidado, a.pagina) = ("https://exemplo.com".into(), Pagina::Entrar);
@@ -251,7 +270,7 @@ fn foto(ctx: &egui::Context, l: usize, a: usize, n: usize) -> egui::TextureHandl
 #[test]
 fn imagens() {
     let Some(pasta) = std::env::var_os("ARQ_IMAGENS") else { return };
-    let pes = |n: &str, a| Pessoa { nome: n.into(), assistindo: a, medicao: Medicao { perda: 0.002, rtt_ms: 24.0 } };
+    let pes = |n: &str, a| Pessoa { id: n.into(), nome: n.into(), assistindo: a, medicao: Medicao { perda: 0.002, rtt_ms: 24.0 } };
     let gente = vec![pes("Bia", true), pes("Caio", true), pes("Duda", false)];
     let parado = Painel { sinal_ok: true, ..Default::default() };
     let ao_vivo = Painel {
@@ -263,13 +282,13 @@ fn imagens() {
         ..parado.clone()
     };
     let visita = Painel { visita: Some("AAECAwQFBgcICQoLDA0ODw".into()), pessoas: gente, ..parado.clone() };
-    let vendo = Painel { transmissoes: vec![fonte("a", "Bia", true), fonte("b", "Caio", true), fonte("c", "Duda", false)], ..visita.clone() };
+    let vendo = Painel { transmissoes: vec![fonte("Bia", "Bia", true), fonte("Caio", "Caio", false)], ..visita.clone() };
     let (g, p) = ([1120.0, 720.0], [520.0, 760.0]);
     use Pagina::*;
     for (nome, painel, pagina, sel, tam) in [
         ("sala", parado.clone(), Sala, false, g),
         ("no-ar", ao_vivo.clone(), Sala, false, g),
-        ("escolher", Painel { transmissoes: vec![fonte("a", "Bia", false), fonte("b", "Caio", false)], ..visita.clone() }, Sala, false, g),
+        ("escolher", Painel { transmissoes: vec![fonte("Bia", "Bia", false), fonte("Caio", "Caio", false)], ..visita.clone() }, Sala, false, g),
         ("vendo", vendo.clone(), Sala, false, g),
         ("janelas", parado.clone(), Sala, true, g),
         ("telas", ao_vivo.clone(), Sala, true, g),

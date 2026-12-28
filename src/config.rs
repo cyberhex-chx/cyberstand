@@ -33,6 +33,8 @@ pub struct Config {
     pub brokers: Vec<Broker>,
     /// Baixar e instalar sozinho as versões novas.
     pub atualizar: bool,
+    /// Sons do que acontece na sala.
+    pub sons: bool,
     /// Mostrar a atividade no Discord. Desligado até a pessoa pedir.
     pub discord: bool,
     /// Com o link da sala num botão, visível para quem vê o perfil dela.
@@ -80,6 +82,7 @@ impl Default for Config {
             turn: String::new(),
             brokers: brokers_padrao(),
             atualizar: true,
+            sons: true,
             discord: false,
             discord_entrar: true,
             recentes: vec![],

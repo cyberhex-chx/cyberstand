@@ -15,6 +15,10 @@ pub const BRANCO: Color32 = Color32::from_rgb(0xf5, 0xf3, 0xf7);
 pub const ROXO: Color32 = Color32::from_rgb(0x70, 0x20, 0x90);
 pub const ROXO_VIVO: Color32 = Color32::from_rgb(0x86, 0x30, 0xaa);
 pub const LILAS: Color32 = Color32::from_rgb(0xc1, 0x8a, 0xe0);
+/// Só para o que está ao vivo; o mesmo do ponto na bandeja.
+pub const AO_VIVO: Color32 = Color32::from_rgb(0xf0, 0x35, 0x4b);
+/// Fundo do selo: mais escuro, para o texto branco se ler.
+pub const SELO: Color32 = Color32::from_rgb(0xc4, 0x1e, 0x3a);
 
 pub const FORTE: &str = "forte";
 pub const CANTO: u8 = 6;

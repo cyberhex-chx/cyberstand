@@ -8,8 +8,9 @@
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Copiar link da sala".
 
 **Novidades**
-- Transmita a sua câmera: ela tem aba própria ao escolher o que transmitir. Vai só a imagem, no lugar do jogo ou da tela, e a câmera só liga quando você confirma.
-- Quem transmite pode ver a própria transmissão, do jeito que os amigos a recebem. É o botão com o olho, na barra de baixo.
+- Ícone na bandeja do sistema, com um ponto vermelho enquanto você transmite. Por ele dá para abrir o app, parar a transmissão ou sair.
+- Avisos sonoros: quando você começa ou encerra a transmissão, quando alguém entra ou sai dela e quando outra pessoa da sala fica ao vivo. Só você os ouve. Nos Ajustes dá para ouvir cada um e desligá-los.
+- A lateral mostra quem está ao vivo. Clique na pessoa para assistir.
 
 Quem tem uma versão instalada recebe esta sozinho.
 
