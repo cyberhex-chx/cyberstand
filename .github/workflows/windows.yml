@@ -62,7 +62,6 @@ jobs:
           mv /c/gst-fora /c/gst
           exit $r
       - name: Capturar uma janela real
-        continue-on-error: true
         run: |
           export CYBERSTAND_CONFIG=$RUNNER_TEMP/b.json
           echo '{"pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $CYBERSTAND_CONFIG
