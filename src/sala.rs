@@ -30,6 +30,8 @@ pub enum Evento {
     Conexao(String, Pc),
     QuadroChave,
     Fim(u64, String),
+    /// A captura precisa ser montada de novo com as mesmas escolhas.
+    Refazer(u64),
     Transmitir(Janela, Qualidade),
     Parar,
     NovoLink(Config),
@@ -134,7 +136,12 @@ impl Captura {
         gst::Element::link_many([vb.upcast_ref(), &parse, saida.upcast_ref::<gst::Element>()])?;
 
         // Sem áudio ainda dá para transmitir; o painel mostra a falta.
-        let audio = if teste { plataforma::audio_de_teste(parar.clone()) } else { plataforma::montar_audio(j, parar.clone()) };
+        let audio = if teste { plataforma::audio_de_teste(parar.clone()) } else {
+            let t = tx.clone();
+            plataforma::montar_audio(j, parar.clone(), move || {
+                let _ = t.send(Evento::Refazer(n));
+            })
+        };
         let audio = audio.unwrap_or_else(|e| {
             eprintln!("áudio indisponível: {e:#}");
             None
@@ -349,6 +356,12 @@ impl Motor {
                 self.painel.lock().unwrap().aviso = Some(motivo);
             }
             Evento::Fim(..) => {}
+            Evento::Refazer(n) => {
+                let j = self.painel.lock().unwrap().no_ar.clone();
+                if let (true, Some(j), Some(q)) = (n == self.geracao, j, self.captura.as_ref().map(|c| c.q)) {
+                    self.transmitir(j, q);
+                }
+            }
             Evento::Transmitir(j, q) => self.transmitir(j, q),
             Evento::Parar => self.parar(),
             Evento::NovoLink(cfg) => {

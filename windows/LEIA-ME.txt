@@ -3,6 +3,7 @@ cyberstand.
 1. Extraia a pasta inteira (não rode de dentro do zip).
 2. Abra cyberstand.exe.
 3. Clique na janela do jogo e depois em "Copiar link da sala".
+   "Tela inteira" mostra o monitor todo, com o som de tudo menos o Discord.
 4. Mande o link. Quem recebe assiste pelo navegador, sem instalar nada.
 
 O Windows pode avisar que o programa é de um editor desconhecido, porque ele

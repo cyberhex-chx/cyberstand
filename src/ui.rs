@@ -226,7 +226,11 @@ impl App {
                 });
             });
         });
-        let som = if p.com_audio { "com o som do app" } else { "sem som" };
+        let som = match (p.com_audio, j.tela()) {
+            (false, _) => "sem som",
+            (_, Some(_)) => "com o som do computador, menos o Discord",
+            _ => "com o som do app",
+        };
         ui.label(RichText::new(format!("No ar {som}, {:.0} fps e {:.1} Mbps por pessoa", p.fps, p.kbps as f32 / 1000.0)).color(CINZA));
     }
 
@@ -274,7 +278,7 @@ impl App {
     }
 
     fn escolha(&mut self, ui: &mut egui::Ui, p: &Painel) {
-        ui.label(forte(if p.no_ar.is_some() { "Trocar para" } else { "Escolha uma janela" }, 18.0));
+        ui.label(forte(if p.no_ar.is_some() { "Trocar para" } else { "Escolha o que transmitir" }, 18.0));
         let lista = self.janelas.lock().unwrap().clone();
         let janelas = match lista {
             Ok(v) => v,
@@ -283,7 +287,7 @@ impl App {
                 return;
             }
         };
-        if janelas.is_empty() {
+        if janelas.iter().all(|j| j.tela().is_some()) {
             ui.label(RichText::new("Nenhuma janela aberta. Abra o jogo e ele aparece aqui.").color(CINZA));
         }
         for j in &janelas {
@@ -393,7 +397,7 @@ mod testes {
             porta: 1,
             tx,
             painel: Arc::new(Mutex::new(painel)),
-            janelas: Arc::new(Mutex::new(Ok(vec![j("1", "Team Fortress 2", "gamescope"), j("2", "Elden Ring", "steam_app_1245620")]))),
+            janelas: Arc::new(Mutex::new(Ok(vec![Janela::de_tela("DP-2", "Tela inteira (DP-2)".into(), 1920, 1080), j("1", "Team Fortress 2", "gamescope"), j("2", "Elden Ring", "steam_app_1245620")]))),
             copiado: None,
         mago: None,
             trocar_link: false,
@@ -460,6 +464,7 @@ mod testes {
         for (nome, p, tam) in [
             ("parado", Painel { sinal_ok: true, ..Default::default() }, [560.0, 720.0]),
             ("ao-vivo", ao_vivo.clone(), [560.0, 720.0]),
+            ("tela", Painel { no_ar: Some(Janela::de_tela("DP-2", "Tela inteira (DP-2)".into(), 1920, 1080)), ..ao_vivo.clone() }, [560.0, 720.0]),
             ("aviso", com_aviso, [560.0, 720.0]),
             ("minima", ao_vivo, [420.0, 720.0]),
         ] {

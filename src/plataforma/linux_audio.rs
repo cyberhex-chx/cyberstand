@@ -1,8 +1,8 @@
-//! Áudio isolado do app: um nó de captura nosso no PipeWire, ligado às saídas
+//! Áudio isolado do app (ou do computador inteiro, menos o Discord): um nó de captura nosso no PipeWire, ligado às saídas
 //! de som dos processos da janela. As ligações são extras, então o jogador
 //! continua ouvindo normalmente. Sons criados no meio da partida entram sozinhos.
 
-use super::{Janela, OPUS, SOM};
+use super::{e_discord, Janela, OPUS, SOM};
 use anyhow::Result;
 use gst::prelude::*;
 use pipewire as pw;
@@ -24,11 +24,42 @@ struct Porta {
     entrada: bool,
 }
 
+/// Quais programas entram no som da transmissão.
+#[derive(Clone, Copy)]
+enum Filtro {
+    /// Só os descendentes deste processo.
+    App(u32),
+    /// O computador inteiro, exceto o Discord.
+    MenosDiscord,
+}
+
+#[derive(Default)]
+struct Saida {
+    cliente: Option<u32>,
+    pid: Option<u32>,
+    /// Nomes que o programa deu a si mesmo no PipeWire.
+    nomes: String,
+    /// Filtros e loopbacks repetem o som de outros programas; na captura do
+    /// computador inteiro ele sairia dobrado, e com o Discord dentro.
+    derivada: bool,
+    /// O PipeWire já mandou os detalhes; antes disso não se sabe se é derivada.
+    conhecida: bool,
+}
+
+fn nomes(p: &spa::utils::dict::DictRef) -> String {
+    ["application.name", "application.process.binary", "node.name"].iter().filter_map(|k| p.get(k)).collect::<Vec<_>>().join(" ")
+}
+
+fn processo_e_discord(pid: u32) -> bool {
+    let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let exe = std::fs::read_link(format!("/proc/{pid}/exe")).unwrap_or_default();
+    e_discord(&String::from_utf8_lossy(&cmd)) || e_discord(&exe.to_string_lossy())
+}
+
 #[derive(Default)]
 struct Grafo {
     pid_do_cliente: HashMap<u32, u32>,
-    /// Nós de saída: (cliente, pid informado no próprio nó).
-    saidas: HashMap<u32, (Option<u32>, Option<u32>)>,
+    saidas: HashMap<u32, Saida>,
     portas: HashMap<u32, Porta>,
     ligacoes: HashMap<(u32, u32), pw::link::Link>,
     /// Proxies e listeners precisam viver enquanto o objeto existir.
@@ -82,26 +113,35 @@ fn lados(canal: &str) -> (bool, bool) {
 }
 
 /// Bin que produz Opus só com o som do app dono da janela.
-pub fn montar_audio(j: &Janela, parar: Arc<AtomicBool>) -> Result<Option<gst::Bin>> {
-    if j.pid == 0 {
-        return Ok(None);
-    }
+pub fn montar_audio(j: &Janela, parar: Arc<AtomicBool>, _refazer: impl Fn() + Send + 'static) -> Result<Option<gst::Bin>> {
+    let filtro = match j.pid {
+        _ if j.tela().is_some() => Filtro::MenosDiscord,
+        0 => return Ok(None),
+        pid => Filtro::App(raiz_do_app(pid)),
+    };
     let bin = gst::parse::bin_from_description(&format!("{SOM} ! {OPUS}"), true)?;
     let fonte = bin.by_name("som").unwrap().downcast::<gst_app::AppSrc>().unwrap();
-    let raiz = raiz_do_app(j.pid);
     std::thread::Builder::new().name("audio".into()).spawn(move || {
-        if let Err(e) = rodar(raiz, fonte, parar) {
+        if let Err(e) = rodar(filtro, fonte, parar) {
             eprintln!("áudio: {e:#}");
         }
     })?;
     Ok(Some(bin))
 }
 
-fn ligar(core: &pw::core::CoreRc, g: &mut Grafo, meu: u32, raiz: u32, cache: &mut HashMap<u32, bool>) {
+fn ligar(core: &pw::core::CoreRc, g: &mut Grafo, meu: u32, filtro: Filtro, cache: &mut HashMap<u32, bool>) {
     let mut desejadas = HashSet::new();
-    for (no, (cliente, pid)) in &g.saidas {
-        let Some(pid) = pid.or_else(|| cliente.and_then(|c| g.pid_do_cliente.get(&c).copied())) else { continue };
-        if !*cache.entry(pid).or_insert_with(|| descende_de(pid, raiz)) {
+    for (no, saida) in &g.saidas {
+        let pid = saida.pid.or_else(|| saida.cliente.and_then(|c| g.pid_do_cliente.get(&c).copied()));
+        // Sem PID ainda não dá para saber de quem é o som; a próxima volta decide.
+        let Some(pid) = pid else { continue };
+        let entra = match filtro {
+            Filtro::App(raiz) => *cache.entry(pid).or_insert_with(|| descende_de(pid, raiz)),
+            Filtro::MenosDiscord => {
+                saida.conhecida && !saida.derivada && !e_discord(&saida.nomes) && !*cache.entry(pid).or_insert_with(|| processo_e_discord(pid))
+            }
+        };
+        if !entra {
             continue;
         }
         for (ps, s) in g.portas.iter().filter(|(_, p)| p.no == *no && !p.entrada) {
@@ -132,7 +172,7 @@ fn ligar(core: &pw::core::CoreRc, g: &mut Grafo, meu: u32, raiz: u32, cache: &mu
     }
 }
 
-fn rodar(raiz: u32, fonte: gst_app::AppSrc, parar: Arc<AtomicBool>) -> Result<()> {
+fn rodar(filtro: Filtro, fonte: gst_app::AppSrc, parar: Arc<AtomicBool>) -> Result<()> {
     pw::init();
     let laco = pw::main_loop::MainLoopRc::new(None)?;
     let contexto = pw::context::ContextRc::new(&laco, None)?;
@@ -215,16 +255,19 @@ fn rodar(raiz: u32, fonte: gst_app::AppSrc, parar: Arc<AtomicBool>) -> Result<()
                 }
                 ObjectType::Node if p.get("media.class") == Some("Stream/Output/Audio") => {
                     let cliente = p.get("client.id").and_then(|v| v.parse().ok());
-                    g1.borrow_mut().saidas.insert(o.id, (cliente, None));
+                    g1.borrow_mut().saidas.insert(o.id, Saida { cliente, nomes: nomes(p), ..Default::default() });
                     let Some(n) = reg.upgrade().and_then(|r| r.bind::<pw::node::Node, _>(o).ok()) else { return };
                     let (g, id) = (g1.clone(), o.id);
                     let l = n
                         .add_listener_local()
                         .info(move |i| {
-                            let pid = i.props().and_then(|p| p.get("application.process.id")).and_then(|v| v.parse().ok());
-                            if let (Some(pid), Some(s)) = (pid, g.borrow_mut().saidas.get_mut(&id)) {
-                                s.1 = Some(pid);
-                            }
+                            let Some(p) = i.props() else { return };
+                            let mut g = g.borrow_mut();
+                            let Some(s) = g.saidas.get_mut(&id) else { return };
+                            s.pid = p.get("application.process.id").and_then(|v| v.parse().ok()).or(s.pid);
+                            s.nomes = nomes(p);
+                            s.conhecida = true;
+                            s.derivada = p.get("node.link-group").is_some() || s.nomes.to_lowercase().contains("easyeffects");
                         })
                         .register();
                     g1.borrow_mut().vivos.insert(o.id, Box::new((l, n)));
@@ -267,7 +310,7 @@ fn rodar(raiz: u32, fonte: gst_app::AppSrc, parar: Arc<AtomicBool>) -> Result<()
         let meu = f.node_id();
         if meu != u32::MAX {
             // O cache dura uma volta: PIDs são reciclados pelo sistema.
-            ligar(&core, &mut g.borrow_mut(), meu, raiz, &mut HashMap::new());
+            ligar(&core, &mut g.borrow_mut(), meu, filtro, &mut HashMap::new());
         }
     });
     let _ = relogio.update_timer(Some(Duration::from_millis(50)), Some(Duration::from_millis(250)));
@@ -286,6 +329,16 @@ mod testes {
         let mut f = std::process::Command::new("sleep").arg("5").spawn().unwrap();
         assert!(descende_de(f.id(), std::process::id()));
         assert!(!descende_de(std::process::id(), f.id()));
+        f.kill().unwrap();
+        f.wait().unwrap();
+    }
+
+    #[test]
+    fn processo_do_discord_pela_linha_de_comando() {
+        let mut f = std::process::Command::new("sh").args(["-c", "sleep 5; :", "/usr/lib/vesktop/app.asar"]).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(processo_e_discord(f.id()));
+        assert!(!processo_e_discord(std::process::id()));
         f.kill().unwrap();
         f.wait().unwrap();
     }

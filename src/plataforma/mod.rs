@@ -37,11 +37,32 @@ pub struct Janela {
 /// nem tocar som neste computador.
 pub const TESTE: &str = "teste";
 
+/// Prefixo do id quando o que se transmite é um monitor inteiro.
+pub const TELA: &str = "tela:";
+
+/// Discord e clientes alternativos. Numa transmissão de tela, a voz deles
+/// voltaria como eco para quem está na chamada e assistindo.
+pub fn e_discord(texto: &str) -> bool {
+    let t = texto.to_lowercase();
+    ["discord", "vesktop", "vencord", "equibop", "legcord", "armcord", "webcord", "goofcord"].iter().any(|n| t.contains(n))
+}
+
 impl Janela {
+    pub fn de_tela(id: &str, titulo: String, largura: u32, altura: u32) -> Self {
+        Self { id: format!("{TELA}{id}"), titulo, app: format!("{largura}×{altura}, com todo o som menos o do Discord"), pid: 0 }
+    }
+
+    /// Identificador do monitor, se isto for uma tela inteira.
+    pub fn tela(&self) -> Option<&str> {
+        self.id.strip_prefix(TELA)
+    }
+
     /// Nome mostrado à sala. É o do programa, porque o título da janela pode ser
     /// íntimo; o gamescope é exceção, já que o título dele é o nome do jogo.
     pub fn nome(&self) -> &str {
-        if self.app == "gamescope" && !self.titulo.trim().is_empty() {
+        if self.tela().is_some() {
+            "Tela inteira"
+        } else if self.app == "gamescope" && !self.titulo.trim().is_empty() {
             &self.titulo
         } else {
             &self.app
@@ -208,6 +229,14 @@ mod testes {
         assert_eq!(j("gamescope", "Team Fortress 2").nome(), "Team Fortress 2");
         assert_eq!(j("gamescope", "").nome(), "gamescope");
         assert_eq!(j("discord", "conversa particular").nome(), "discord");
+        assert_eq!(Janela::de_tela("DP-2", "Tela DP-2".into(), 1920, 1080).nome(), "Tela inteira");
+    }
+
+    #[test]
+    fn reconhece_discord_e_clientes_alternativos() {
+        assert!(e_discord("/opt/discord/Discord --type=utility"));
+        assert!(e_discord("/usr/lib/electron/electron /usr/lib/vesktop/app.asar"));
+        assert!(!e_discord("Warframe.x64.exe"));
     }
 
     /// Uma janela parada entrega um único quadro.

@@ -1,7 +1,7 @@
 //! Captura de janela por `ext-image-copy-capture-v1`: o compositor copia a
 //! janela direto para um DMABuf nosso, que vai ao encoder sem passar pela CPU.
 
-use super::{tamanho_de_saida, Janela, Qualidade};
+use super::{tamanho_de_saida, Janela, Qualidade, TELA};
 use anyhow::{anyhow, bail, Context, Result};
 use gst::prelude::*;
 use gst_allocators::prelude::*;
@@ -21,7 +21,11 @@ use std::{
 };
 use wayland_client::{
     delegate_noop, event_created_child,
-    protocol::{wl_buffer::WlBuffer, wl_registry},
+    protocol::{
+        wl_buffer::WlBuffer,
+        wl_output::{self, WlOutput},
+        wl_registry,
+    },
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
 };
 use wayland_protocols::{
@@ -32,6 +36,7 @@ use wayland_protocols::{
         },
         image_capture_source::v1::client::{
             ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1 as GerenteFonte,
+            ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1 as GerenteFonteTela,
             ext_image_capture_source_v1::ExtImageCaptureSourceV1,
         },
         image_copy_capture::v1::client::{
@@ -71,6 +76,13 @@ struct Topo {
     endereco: Option<u64>,
 }
 
+struct Monitor {
+    saida: WlOutput,
+    nome: String,
+    largura: u32,
+    altura: u32,
+}
+
 #[derive(Default, Clone, PartialEq)]
 struct Restricoes {
     largura: u32,
@@ -89,6 +101,9 @@ enum Situacao {
 
 struct Estado {
     globais: HashMap<String, (u32, u32)>,
+    /// Há um `wl_output` por monitor, então eles não cabem em `globais`.
+    saidas: Vec<(u32, u32)>,
+    monitores: Vec<Monitor>,
     topos: Vec<Topo>,
     lendo: Restricoes,
     restricoes: Option<Restricoes>,
@@ -99,7 +114,24 @@ struct Estado {
 impl Dispatch<wl_registry::WlRegistry, ()> for Estado {
     fn event(s: &mut Self, _: &wl_registry::WlRegistry, e: wl_registry::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         if let wl_registry::Event::Global { name, interface, version } = e {
+            if interface == WlOutput::interface().name {
+                s.saidas.push((name, version));
+            }
             s.globais.insert(interface, (name, version));
+        }
+    }
+}
+
+impl Dispatch<WlOutput, usize> for Estado {
+    fn event(s: &mut Self, _: &WlOutput, e: wl_output::Event, i: &usize, _: &Connection, _: &QueueHandle<Self>) {
+        let Some(m) = s.monitores.get_mut(*i) else { return };
+        match e {
+            wl_output::Event::Name { name } => m.nome = name,
+            wl_output::Event::Mode { flags: WEnum::Value(f), width, height, .. } if f.contains(wl_output::Mode::Current) => {
+                m.largura = width as u32;
+                m.altura = height as u32;
+            }
+            _ => {}
         }
     }
 }
@@ -178,6 +210,7 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for Estado {
 }
 
 delegate_noop!(Estado: GerenteFonte);
+delegate_noop!(Estado: GerenteFonteTela);
 delegate_noop!(Estado: ExtImageCaptureSourceV1);
 delegate_noop!(Estado: GerenteCaptura);
 delegate_noop!(Estado: GerenteMapa);
@@ -199,6 +232,8 @@ impl Sessao {
         let registro = conexao.display().get_registry(&fila.handle(), ());
         let mut e = Estado {
             globais: HashMap::new(),
+            saidas: vec![],
+            monitores: vec![],
             topos: vec![],
             lendo: Restricoes::default(),
             restricoes: None,
@@ -208,6 +243,10 @@ impl Sessao {
         fila.roundtrip(&mut e)?;
         let mut s = Self { conexao, fila, registro, e };
         s.global::<ExtForeignToplevelListV1>(1)?;
+        for (i, (nome, v)) in s.e.saidas.clone().into_iter().enumerate() {
+            let saida = s.registro.bind(nome, v.min(4), &s.fila.handle(), i);
+            s.e.monitores.push(Monitor { saida, nome: String::new(), largura: 0, altura: 0 });
+        }
         s.fila.roundtrip(&mut s.e)?;
         s.fila.roundtrip(&mut s.e)?;
         Ok(s)
@@ -277,7 +316,10 @@ pub fn listar() -> Result<Vec<Janela>> {
     }
     let pids = pids_do_hyprland().unwrap_or_default();
     let eu = std::process::id();
-    Ok(s.e.topos
+    let mut telas: Vec<Janela> =
+        s.e.monitores.iter().map(|m| Janela::de_tela(&m.nome, format!("Tela inteira ({})", m.nome), m.largura, m.altura)).collect();
+    telas.sort_by(|a, b| a.id.cmp(&b.id));
+    let janelas = s.e.topos
         .iter()
         .map(|t| Janela {
             id: t.id.clone(),
@@ -285,8 +327,8 @@ pub fn listar() -> Result<Vec<Janela>> {
             app: t.app.clone(),
             pid: t.endereco.and_then(|e| pids.get(&e).copied()).unwrap_or(0),
         })
-        .filter(|j| j.pid != eu)
-        .collect())
+        .filter(|j| j.pid != eu);
+    Ok(telas.into_iter().chain(janelas).collect())
 }
 
 fn abrir_gpu(dev: u64) -> Result<gbm::Device<File>> {
@@ -454,6 +496,7 @@ pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar:
     let id = j.id.clone();
     std::thread::Builder::new().name("captura".into()).spawn(move || {
         let motivo = match capturar(&id, q, &fonte, &tamanho, &parar) {
+            Ok(()) if id.starts_with(TELA) => "o monitor foi desligado".to_string(),
             Ok(()) => "a janela foi fechada".to_string(),
             Err(e) => format!("captura interrompida: {e:#}"),
         };
@@ -467,8 +510,13 @@ pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar:
 fn capturar(id: &str, q: Qualidade, fonte: &gst_app::AppSrc, tamanho: &gst::Element, parar: &AtomicBool) -> Result<()> {
     let mut s = Sessao::abrir()?;
     let qh = s.fila.handle();
-    let topo = s.e.topos.iter().find(|t| t.id == id).ok_or_else(|| anyhow!("a janela não existe mais"))?;
-    let origem = s.global::<GerenteFonte>(1)?.create_source(&topo.handle, &qh, ());
+    let origem = if let Some(nome) = id.strip_prefix(TELA) {
+        let m = s.e.monitores.iter().find(|m| m.nome == nome).ok_or_else(|| anyhow!("o monitor não está mais ligado"))?;
+        s.global::<GerenteFonteTela>(1)?.create_source(&m.saida, &qh, ())
+    } else {
+        let topo = s.e.topos.iter().find(|t| t.id == id).ok_or_else(|| anyhow!("a janela não existe mais"))?;
+        s.global::<GerenteFonte>(1)?.create_source(&topo.handle, &qh, ())
+    };
     let dmabuf = s.global::<ZwpLinuxDmabufV1>(3)?;
     let sessao = s.global::<GerenteCaptura>(1)?.create_session(&origem, Options::PaintCursors, &qh, ());
     if !s.esperar(Instant::now() + Duration::from_secs(3), |e| e.restricoes.is_some() || e.encerrada)? {

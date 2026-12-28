@@ -72,6 +72,22 @@ jobs:
           r=0; node testes/navegador.mjs "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "$(grep -m1 ^http j.log)" --sem-som || r=1
           taskkill //F //IM cyberstand.exe; head -5 j.log; tail -5 j.log
           exit $r
+      - name: Capturar a tela inteira e abrir o Discord no meio
+        run: |
+          export CYBERSTAND_CONFIG=$RUNNER_TEMP/c.json
+          echo '{"pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $CYBERSTAND_CONFIG
+          pacote/cyberstand/cyberstand.exe --transmitir "tela inteira" > c.log 2>&1 &
+          sleep 6
+          # imitação: só o nome do processo importa
+          cp /c/Windows/System32/PING.EXE Discord.exe
+          ./Discord.exe -n 60 127.0.0.1 > /dev/null &
+          sleep 4
+          r=0; node testes/navegador.mjs "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "$(grep -m1 ^http c.log)" --sem-som || r=1
+          pid=$(tasklist //FI "IMAGENAME eq Discord.exe" //FO CSV //NH | tr -d '"\r' | cut -d, -f2)
+          taskkill //F //IM cyberstand.exe; taskkill //F //IM Discord.exe
+          grep 'áudio:' c.log; tail -4 c.log
+          [ "$(grep -c 'áudio: exclude' c.log)" = 2 ] && grep -q "áudio: exclude $pid" c.log || { echo "o Discord não foi excluído (pid $pid)"; r=1; }
+          exit $r
       - name: Compactar
         run: cd pacote && 7z a -mx=7 ../cyberstand-windows-x64.zip cyberstand && ls -l ..
       - uses: actions/upload-artifact@v4

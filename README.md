@@ -3,6 +3,7 @@
 Um projeto da cyberhex.
 
 Transmite uma janela ou jogo, só com o som dele, direto para os amigos (P2P).
+Também transmite a tela inteira, com todo o som do computador menos o do Discord.
 Eles assistem pelo navegador, por um link.
 
 ## Usar
