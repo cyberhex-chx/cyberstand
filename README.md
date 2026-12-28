@@ -49,6 +49,12 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
 - **Encontro:** brokers MQTT públicos levam só as ofertas de conexão, cifradas
   (AES-256-GCM) com o segredo do link. Vídeo e som nunca passam por eles.
 
+- **Atualização:** lê o último release do GitHub, confere o SHA-256 e instala ao
+  fechar (`src/atualizar.rs`). Vale para o instalador do Windows e o AppImage; uma
+  cópia compilada à mão só avisa. A tag precisa ser igual à versão do `Cargo.toml`.
+- **Discord:** fala com o Discord de desktop pelo canal local dele. O botão publica
+  o link da sala no perfil, então vem desligado (`src/discord.rs`).
+
 ## Limites
 
 Se as duas pontas estiverem atrás de NAT simétrico/CGNAT sem IPv6, o P2P pode não

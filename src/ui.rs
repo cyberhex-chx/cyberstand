@@ -1,5 +1,7 @@
 use crate::{
+    atualizar::{self, Atualizador, Estado},
     config::{novo_segredo, Config},
+    discord,
     palco::{self, Pintor},
     plataforma::{self, Janela, Qualidade},
     sala::{Evento, Painel, Sala, Transmissao},
@@ -7,7 +9,11 @@ use crate::{
 use anyhow::{anyhow, Result};
 use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, RichText, Sense, Stroke};
 use std::{
-    sync::{mpsc::Sender, Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::Sender,
+        Arc, Mutex, OnceLock,
+    },
     time::{Duration, Instant},
 };
 
@@ -44,6 +50,12 @@ struct App {
     /// Última vez que o ponteiro andou sobre o palco.
     mexeu: Instant,
     assistia: bool,
+    atualizacao: Arc<Mutex<Estado>>,
+    atualizador: Option<Atualizador>,
+    /// A thread de atualização lê daqui, porque os ajustes são só da tela.
+    atualiza_sozinho: Arc<AtomicBool>,
+    reabrir: Arc<AtomicBool>,
+    no_discord: Arc<Mutex<discord::Escolha>>,
     _sala: Option<Sala>,
 }
 
@@ -68,6 +80,26 @@ pub fn abrir(cfg: Config, porta: u16, link: Option<String>) -> Result<()> {
         *l.lock().unwrap() = r;
         std::thread::sleep(Duration::from_secs(2));
     });
+    let atualiza_sozinho = Arc::new(AtomicBool::new(cfg.atualizar));
+    let atualizador = {
+        let (s, p, t) = (atualiza_sozinho.clone(), sala.painel.clone(), tela.clone());
+        Atualizador::novo(
+            move || s.load(Ordering::Relaxed),
+            move || {
+                let p = p.lock().unwrap();
+                p.no_ar.is_some() || p.transmissoes.iter().any(|t| t.vendo)
+            },
+            move || {
+                if let Some(c) = t.get() {
+                    c.request_repaint();
+                }
+            },
+        )
+    };
+    let (pronto, reabrir) = (atualizador.pronto(), Arc::new(AtomicBool::new(false)));
+    let reabrir_app = reabrir.clone();
+    let no_discord = Arc::new(Mutex::new(escolha_do_discord(&cfg, porta)));
+    discord::iniciar(no_discord.clone(), sala.painel.clone());
     let app = App {
         cfg,
         porta,
@@ -84,6 +116,11 @@ pub fn abrir(cfg: Config, porta: u16, link: Option<String>) -> Result<()> {
         tela_cheia: false,
         mexeu: Instant::now(),
         assistia: false,
+        atualizacao: atualizador.estado.clone(),
+        atualizador: Some(atualizador),
+        atualiza_sozinho,
+        reabrir: reabrir_app,
+        no_discord,
         _sala: Some(sala),
     };
     let icone = eframe::icon_data::from_png_bytes(include_bytes!("../linux/cyberstand.png")).unwrap_or_default();
@@ -100,7 +137,14 @@ pub fn abrir(cfg: Config, porta: u16, link: Option<String>) -> Result<()> {
             Ok(Box::new(app))
         }),
     )
-    .map_err(|e| anyhow!("interface: {e}"))
+    .map_err(|e| anyhow!("interface: {e}"))?;
+    // A janela já fechou e a sala já foi encerrada.
+    let pronto = pronto.lock().unwrap().take();
+    Atualizador::concluir(pronto, reabrir.load(Ordering::Relaxed))
+}
+
+fn escolha_do_discord(cfg: &Config, porta: u16) -> discord::Escolha {
+    discord::Escolha { mostrar: cfg.discord, link: cfg.discord_entrar.then(|| cfg.link(porta)) }
 }
 
 fn forte(t: impl Into<String>, tamanho: f32) -> RichText {
@@ -136,6 +180,8 @@ fn vestir(ctx: &egui::Context) {
         w.bg_stroke = Stroke::NONE;
         w.expansion = 0.0;
     }
+    // Só aparece nos campos de texto: nos botões tem a cor do fundo deles.
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, GRAFITE);
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, LILAS);
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_visuals(v);
@@ -205,6 +251,7 @@ impl App {
     }
 
     fn salvar(&self) {
+        *self.no_discord.lock().unwrap() = escolha_do_discord(&self.cfg, self.porta);
         if let Err(e) = self.cfg.salvar() {
             self.painel.lock().unwrap().aviso = Some(format!("não consegui salvar os ajustes: {e}"));
         }
@@ -264,6 +311,7 @@ impl App {
                 self.topo(ui, p);
                 ui.add_space(12.0);
                 self.placar(ui, p);
+                self.novidade(ui, p);
                 if let Some(a) = &p.aviso {
                     aviso(ui, a);
                 }
@@ -278,6 +326,29 @@ impl App {
                 self.ajustes(ui, p);
             });
         });
+    }
+
+    /// Só aparece quando há versão nova.
+    fn novidade(&mut self, ui: &mut egui::Ui, p: &Painel) {
+        let e = self.atualizacao.lock().unwrap().clone();
+        let (Estado::Pronta(v) | Estado::Manual(v)) = &e else { return };
+        Frame::new().fill(CARVAO).stroke(Stroke::new(1.0, ROXO_VIVO)).inner_margin(Margin::same(14)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(forte(format!("Versão {v} disponível"), 15.5));
+            if matches!(e, Estado::Manual(_)) {
+                if principal(ui, "Baixar").clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(atualizar::pagina_do_release()));
+                }
+                return;
+            }
+            let t = if p.no_ar.is_some() { "Já baixada. Entra quando você fechar o app; reiniciar agora interrompe a sua transmissão." } else { "Já baixada. Entra quando você fechar o app." };
+            ui.add(egui::Label::new(RichText::new(t).color(CINZA).small()).wrap());
+            if principal(ui, "Reiniciar e atualizar").clicked() {
+                self.reabrir.store(true, Ordering::Relaxed);
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        });
+        ui.add_space(4.0);
     }
 
     /// Transmissões da sala que ainda não estamos vendo.
@@ -599,6 +670,38 @@ impl App {
             if r.labelled_by(nome).lost_focus() {
                 self.salvar();
             }
+            if discord::aplicativo().is_some() {
+                let mut mudou = ui.checkbox(&mut self.cfg.discord, "Mostrar no Discord o que estou transmitindo ou vendo").changed();
+                if self.cfg.discord {
+                    ui.indent("discord", |ui| {
+                        mudou |= ui.checkbox(&mut self.cfg.discord_entrar, "Com botão para entrar na minha sala").changed();
+                        ui.add(egui::Label::new(RichText::new("Quem puder ver a sua atividade no Discord pode entrar, e quem entra pode ver o seu endereço IP. Para barrar depois, troque o link da sala.").color(CINZA).small()).wrap());
+                    });
+                }
+                if mudou {
+                    self.salvar();
+                }
+            }
+            if ui.checkbox(&mut self.cfg.atualizar, "Atualizar sozinho").on_hover_text("Baixa a versão nova e instala quando você fechar o app").changed() {
+                self.atualiza_sozinho.store(self.cfg.atualizar, Ordering::Relaxed);
+                self.salvar();
+            }
+            ui.horizontal(|ui| {
+                let e = self.atualizacao.lock().unwrap().clone();
+                let parado = matches!(e, Estado::EmDia | Estado::Falhou(_));
+                if ui.add_enabled(parado, egui::Button::new("Procurar atualização")).clicked() {
+                    if let Some(a) = &self.atualizador {
+                        a.procurar_agora();
+                    }
+                }
+                let t = match e {
+                    Estado::Procurando => "Procurando…".into(),
+                    Estado::Baixando(v) => format!("Baixando a {v}…"),
+                    Estado::Falhou(e) => format!("Não consegui procurar: {e}"),
+                    _ => format!("Versão {}", atualizar::VERSAO),
+                };
+                ui.add(egui::Label::new(RichText::new(t).color(CINZA).small()).wrap());
+            });
             ui.horizontal(|ui| {
                 if ui.button("Transmissão de teste").on_hover_text("Envia uma imagem animada e um tom baixo, sem capturar nada").clicked() {
                     let _ = self.tx.send(Evento::Transmitir(Janela::de_teste(), self.qualidade()));
@@ -645,6 +748,11 @@ mod testes {
         tela_cheia: false,
         mexeu: Instant::now(),
         assistia: false,
+            atualizacao: Default::default(),
+            atualizador: None,
+            atualiza_sozinho: Default::default(),
+            reabrir: Default::default(),
+            no_discord: Default::default(),
             _sala: None,
         };
         (app, rx)
@@ -723,6 +831,16 @@ mod testes {
         assert!(copiou);
     }
 
+    #[test]
+    fn discord_so_liga_com_um_clique_e_avisa() {
+        let (mut a, _rx) = app(Painel::default());
+        assert!(!a.cfg.discord && !escolha_do_discord(&a.cfg, 1).mostrar);
+        a.cfg.discord = true;
+        assert!(escolha_do_discord(&a.cfg, 1).link.is_some());
+        a.cfg.discord_entrar = false;
+        assert!(escolha_do_discord(&a.cfg, 1).link.is_none());
+    }
+
     /// Gera imagens da interface sem abrir janela: ARQ_IMAGENS=/pasta cargo test
     #[test]
     fn imagens() {
@@ -744,12 +862,24 @@ mod testes {
             ("tela", Painel { no_ar: Some(Janela::de_tela("DP-2", "Tela inteira (DP-2)".into(), 1920, 1080)), ..ao_vivo.clone() }, [560.0, 720.0]),
             ("visita", Painel { visita: Some("x".into()), sinal_ok: true, transmissoes: vec![fonte("a", "Bia", true), fonte("b", "Caio", true), fonte("c", "Duda", false)], ..Default::default() }, [1360.0, 760.0]),
             ("estreita", Painel { visita: Some("x".into()), sinal_ok: true, transmissoes: vec![fonte("a", "Bia", true)], ..Default::default() }, [560.0, 760.0]),
+            ("ajustes", Painel { sinal_ok: true, ..Default::default() }, [560.0, 1150.0]),
+            ("novidade", Painel { sinal_ok: true, ..Default::default() }, [560.0, 720.0]),
             ("aviso", com_aviso, [560.0, 720.0]),
             ("minima", ao_vivo, [420.0, 720.0]),
         ] {
-            let (a, _rx) = app(p);
+            let (mut a, _rx) = app(p);
+            if nome == "ajustes" {
+                a.cfg.discord = true;
+            }
+            if nome == "novidade" {
+                *a.atualizacao.lock().unwrap() = Estado::Pronta("9.0.0".into());
+            }
             let mut h = janela(Harness::builder().with_size(tam).wgpu(), a);
             h.run_steps(4);
+            if nome == "ajustes" {
+                h.get_by_label("Ajustes").click();
+                h.run_steps(30);
+            }
             h.render().unwrap().save(std::path::Path::new(&pasta).join(format!("{nome}.png"))).unwrap();
         }
     }

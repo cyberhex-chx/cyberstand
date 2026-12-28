@@ -39,3 +39,10 @@ Name: "{autoprograms}\cyberstand"; Filename: "{app}\cyberstand.exe"
 Name: "{autodesktop}\cyberstand"; Filename: "{app}\cyberstand.exe"; Tasks: atalho
 [Run]
 Filename: "{app}\cyberstand.exe"; Description: "Abrir o cyberstand."; Flags: nowait postinstall skipifsilent
+; O próprio app chama o instalador ao se atualizar e pede para ser reaberto.
+Filename: "{app}\cyberstand.exe"; Flags: nowait; Check: Reabrir
+[Code]
+function Reabrir: Boolean;
+begin
+  Result := ExpandConstant('{param:ABRIR|0}') = '1';
+end;

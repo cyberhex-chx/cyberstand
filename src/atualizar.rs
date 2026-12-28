@@ -1,0 +1,375 @@
+//! Atualização pelo release do GitHub: verifica, baixa com calma e instala
+//! quando o app fecha, para nunca interromper uma transmissão.
+
+use anyhow::{anyhow, bail, Context, Result};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+const REPOSITORIO: &str = "cyberhex-chx/cyberstand";
+pub const VERSAO: &str = env!("CARGO_PKG_VERSION");
+const INTERVALO: Duration = Duration::from_secs(6 * 3600);
+const TAMANHO_MAX: u64 = 400 << 20;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Estado {
+    #[default]
+    EmDia,
+    Procurando,
+    Baixando(String),
+    /// Baixada e conferida; entra quando o app fechar.
+    Pronta(String),
+    /// Este jeito de instalar não se atualiza sozinho.
+    Manual(String),
+    Falhou(String),
+}
+
+/// De onde este programa está rodando.
+#[derive(Clone, Debug, PartialEq)]
+enum Instalacao {
+    AppImage(PathBuf),
+    Windows,
+    /// Compilado à mão ou extraído de um zip.
+    Outra,
+}
+
+impl Instalacao {
+    fn atual() -> Self {
+        if cfg!(windows) {
+            let pasta = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf()));
+            return if pasta.is_some_and(|p| p.join("unins000.exe").exists()) { Self::Windows } else { Self::Outra };
+        }
+        // O AppImage define as duas; conferir evita herdar a de outro programa.
+        let var = |n| std::env::var_os(n).map(PathBuf::from);
+        match (var("APPIMAGE"), var("APPDIR"), std::env::current_exe()) {
+            (Some(a), Some(d), Ok(e)) if a.is_file() && d.canonicalize().is_ok_and(|d| e.starts_with(d)) => Self::AppImage(a),
+            _ => Self::Outra,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Pacote {
+    versao: String,
+    url: String,
+    sha256: String,
+}
+
+fn numeros(v: &str) -> Option<[u64; 3]> {
+    let mut p = v.trim().trim_start_matches('v').split('.').map(|n| n.parse().ok());
+    let r = [p.next()??, p.next()??, p.next()??];
+    p.next().is_none().then_some(r)
+}
+
+/// O pacote deste sistema, se o release for mais novo que `atual`.
+fn escolher(release: &Value, atual: &str, windows: bool) -> Result<Option<Pacote>> {
+    let tag = release["tag_name"].as_str().context("release sem versão")?;
+    let nova = numeros(tag).ok_or_else(|| anyhow!("versão estranha no release: {tag}"))?;
+    if release["draft"] == true || release["prerelease"] == true || Some(nova) <= numeros(atual) {
+        return Ok(None);
+    }
+    let nome = if windows { "cyberstand-windows-x64.exe" } else { "cyberstand-linux-x86_64.AppImage" };
+    let a = release["assets"].as_array().into_iter().flatten().find(|a| a["name"] == nome).ok_or_else(|| anyhow!("o release {tag} não tem {nome}"))?;
+    let sha256 = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|d| d.len() == 64).context("release sem o hash do arquivo")?;
+    let url = a["browser_download_url"].as_str().context("release sem o endereço do arquivo")?;
+    if origem_de_teste().is_none() && !url.starts_with(&format!("https://github.com/{REPOSITORIO}/releases/download/")) {
+        bail!("endereço de download inesperado: {url}");
+    }
+    Ok(Some(Pacote { versao: tag.trim_start_matches('v').into(), url: url.into(), sha256: sha256.to_lowercase() }))
+}
+
+/// Os testes apontam para um servidor local.
+fn origem_de_teste() -> Option<String> {
+    std::env::var("CYBERSTAND_ATUALIZACAO").ok()
+}
+
+pub fn pagina_do_release() -> String {
+    format!("https://github.com/{REPOSITORIO}/releases/latest")
+}
+
+fn cliente() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .user_agent("cyberstand")
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_global(Some(Duration::from_secs(30 * 60)))
+        .build()
+        .into()
+}
+
+fn procurar(c: &ureq::Agent) -> Result<Option<Pacote>> {
+    let url = origem_de_teste().unwrap_or_else(|| format!("https://api.github.com/repos/{REPOSITORIO}/releases/latest"));
+    let t = c.get(&url).header("Accept", "application/vnd.github+json").call()?.body_mut().read_to_string()?;
+    escolher(&serde_json::from_str(&t)?, VERSAO, cfg!(windows))
+}
+
+fn hash(p: &Path) -> Result<String> {
+    let mut f = std::fs::File::open(p)?;
+    let mut h = Sha256::new();
+    std::io::copy(&mut f, &mut h)?;
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Baixa para `destino`, que só passa a existir se o conteúdo conferir.
+fn baixar(c: &ureq::Agent, p: &Pacote, destino: &Path) -> Result<()> {
+    if hash(destino).is_ok_and(|h| h == p.sha256) {
+        return Ok(());
+    }
+    let mut nome = destino.file_name().context("destino sem nome")?.to_os_string();
+    nome.push(".parcial");
+    let parcial = destino.with_file_name(nome);
+    let r = (|| -> Result<()> {
+        let mut f = std::fs::File::create(&parcial)?;
+        let mut corpo = c.get(&p.url).call()?.into_body().into_with_config().limit(TAMANHO_MAX).reader();
+        let mut bloco = vec![0; 1 << 16];
+        loop {
+            let n = corpo.read(&mut bloco)?;
+            if n == 0 {
+                break;
+            }
+            f.write_all(&bloco[..n])?;
+        }
+        f.sync_all()?;
+        drop(f);
+        if hash(&parcial)? != p.sha256 {
+            bail!("o arquivo baixado não confere com o do release");
+        }
+        std::fs::rename(&parcial, destino)?;
+        Ok(())
+    })();
+    if r.is_err() {
+        let _ = std::fs::remove_file(&parcial);
+    }
+    r
+}
+
+fn pasta_do_instalador() -> PathBuf {
+    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("cyberstand").join("atualizacao")
+}
+
+/// O AppImage novo fica ao lado do atual: a troca precisa ser no mesmo disco.
+fn novo_ao_lado(atual: &Path) -> PathBuf {
+    let nome = atual.file_name().unwrap_or_default().to_string_lossy();
+    atual.with_file_name(format!(".{nome}.novo"))
+}
+
+#[cfg(unix)]
+fn trocar_appimage(atual: &Path, novo: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let modo = std::fs::metadata(atual)?.permissions().mode() | 0o100;
+    std::fs::set_permissions(novo, std::fs::Permissions::from_mode(modo))?;
+    // Quem está aberto continua com o arquivo antigo até fechar.
+    std::fs::rename(novo, atual)?;
+    Ok(())
+}
+#[cfg(not(unix))]
+fn trocar_appimage(_: &Path, _: &Path) -> Result<()> {
+    bail!("AppImage só existe no Linux")
+}
+
+pub struct Atualizador {
+    pub estado: Arc<Mutex<Estado>>,
+    /// Arquivo conferido que falta instalar.
+    pronto: Arc<Mutex<Option<PathBuf>>>,
+    acordar: std::sync::mpsc::Sender<()>,
+}
+
+impl Atualizador {
+    /// `ocupado` diz se há transmissão: o download espera ela acabar.
+    pub fn novo(sozinho: impl Fn() -> bool + Send + 'static, ocupado: impl Fn() -> bool + Send + 'static, avisar: impl Fn() + Send + 'static) -> Self {
+        let (acordar, rx) = std::sync::mpsc::channel();
+        let eu = Self { estado: Default::default(), pronto: Default::default(), acordar };
+        let (estado, pronto) = (eu.estado.clone(), eu.pronto.clone());
+        std::thread::Builder::new()
+            .name("atualizar".into())
+            .spawn(move || {
+                let mut pedido = false;
+                loop {
+                    if pedido || sozinho() {
+                        let mudar = |e: Estado| {
+                            *estado.lock().unwrap() = e;
+                            avisar();
+                        };
+                        if let Err(e) = verificar(&mudar, &ocupado, &pronto, pedido) {
+                            eprintln!("atualização: {e:#}");
+                            // Sem internet na verificação automática não é assunto da pessoa.
+                            mudar(if pedido { Estado::Falhou(format!("{e:#}")) } else { Estado::EmDia });
+                        }
+                    }
+                    pedido = match rx.recv_timeout(INTERVALO) {
+                        Ok(()) => true,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => false,
+                        Err(_) => return,
+                    };
+                    if pronto.lock().unwrap().is_some() {
+                        return;
+                    }
+                }
+            })
+            .expect("thread de atualização");
+        eu
+    }
+
+    pub fn procurar_agora(&self) {
+        let _ = self.acordar.send(());
+    }
+
+    /// Chamado depois que a janela fechou e a sala foi encerrada.
+    pub fn concluir(pronto: Option<PathBuf>, reabrir: bool) -> Result<()> {
+        let Some(novo) = pronto else { return Ok(()) };
+        match Instalacao::atual() {
+            Instalacao::AppImage(atual) => {
+                trocar_appimage(&atual, &novo)?;
+                if reabrir {
+                    std::process::Command::new(&atual).spawn()?;
+                }
+            }
+            Instalacao::Windows => {
+                let mut c = std::process::Command::new(&novo);
+                c.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]);
+                if reabrir {
+                    c.arg("/ABRIR=1");
+                }
+                c.spawn()?;
+            }
+            Instalacao::Outra => {}
+        }
+        Ok(())
+    }
+
+    pub fn pronto(&self) -> Arc<Mutex<Option<PathBuf>>> {
+        self.pronto.clone()
+    }
+}
+
+fn verificar(mudar: &impl Fn(Estado), ocupado: &impl Fn() -> bool, pronto: &Mutex<Option<PathBuf>>, pedido: bool) -> Result<()> {
+    if pedido {
+        mudar(Estado::Procurando);
+    }
+    let c = cliente();
+    let Some(p) = procurar(&c)? else {
+        // Sobra da atualização que acabou de entrar.
+        let _ = std::fs::remove_dir_all(pasta_do_instalador());
+        mudar(Estado::EmDia);
+        return Ok(());
+    };
+    let destino = match Instalacao::atual() {
+        Instalacao::Outra => {
+            mudar(Estado::Manual(p.versao));
+            return Ok(());
+        }
+        Instalacao::AppImage(a) => novo_ao_lado(&a),
+        Instalacao::Windows => {
+            std::fs::create_dir_all(pasta_do_instalador())?;
+            pasta_do_instalador().join(format!("cyberstand-{}.exe", p.versao))
+        }
+    };
+    while !pedido && ocupado() {
+        std::thread::sleep(Duration::from_secs(5));
+    }
+    mudar(Estado::Baixando(p.versao.clone()));
+    if let Err(e) = baixar(&c, &p, &destino) {
+        // Pasta só de leitura, por exemplo: a pessoa ainda pode baixar à mão.
+        eprintln!("atualização: {e:#}");
+        mudar(Estado::Manual(p.versao));
+        return Ok(());
+    }
+    *pronto.lock().unwrap() = Some(destino);
+    mudar(Estado::Pronta(p.versao));
+    Ok(())
+}
+
+/// `--atualizar`: faz tudo de uma vez, no terminal.
+pub fn agora() -> Result<()> {
+    let pronto = Mutex::new(None);
+    verificar(&|e| println!("{e:?}"), &|| false, &pronto, true)?;
+    Atualizador::concluir(pronto.into_inner().unwrap(), false)
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use serde_json::json;
+
+    fn release(tag: &str) -> Value {
+        let a = |n: &str| json!({"name": n, "digest": format!("sha256:{}", "a".repeat(64)),
+            "browser_download_url": format!("https://github.com/{REPOSITORIO}/releases/download/{tag}/{n}")});
+        json!({"tag_name": tag, "draft": false, "prerelease": false, "assets": [a("cyberstand-linux-x86_64.AppImage"), a("cyberstand-windows-x64.exe")]})
+    }
+
+    #[test]
+    fn so_aceita_versao_mais_nova() {
+        let v = |tag, atual| escolher(&release(tag), atual, false).unwrap().map(|p| p.versao);
+        assert_eq!(v("v0.10.0", "0.9.9"), Some("0.10.0".into()));
+        assert_eq!(v("v0.4.0", "0.4.0"), None);
+        assert_eq!(v("v0.3.9", "0.4.0"), None);
+        assert!(escolher(&release("ultima"), "0.4.0", false).is_err());
+        let mut previa = release("v9.0.0");
+        previa["prerelease"] = json!(true);
+        assert_eq!(escolher(&previa, "0.4.0", false).unwrap(), None);
+    }
+
+    #[test]
+    fn escolhe_o_arquivo_do_sistema_e_exige_hash_e_origem() {
+        assert!(escolher(&release("v9.0.0"), "0.4.0", true).unwrap().unwrap().url.ends_with(".exe"));
+        assert!(escolher(&release("v9.0.0"), "0.4.0", false).unwrap().unwrap().url.ends_with(".AppImage"));
+        let mut r = release("v9.0.0");
+        r["assets"][0]["digest"] = Value::Null;
+        assert!(escolher(&r, "0.4.0", false).is_err());
+        let mut r = release("v9.0.0");
+        r["assets"][0]["browser_download_url"] = json!("https://exemplo.com/x");
+        assert!(escolher(&r, "0.4.0", false).is_err());
+    }
+
+    fn servir(corpo: &'static [u8]) -> String {
+        let s = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", s.server_addr());
+        std::thread::spawn(move || {
+            for r in s.incoming_requests() {
+                let _ = r.respond(tiny_http::Response::from_data(corpo));
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn download_adulterado_nunca_chega_ao_destino() {
+        let pasta = std::env::temp_dir().join(format!("cyberstand-atualiza-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        let destino = pasta.join("novo");
+        let certo: String = Sha256::digest(b"programa").iter().map(|b| format!("{b:02x}")).collect();
+        let mut p = Pacote { versao: "9.0.0".into(), url: servir(b"programa"), sha256: "b".repeat(64) };
+        assert!(baixar(&cliente(), &p, &destino).is_err());
+        assert_eq!(std::fs::read_dir(&pasta).unwrap().count(), 0);
+        p.sha256 = certo;
+        baixar(&cliente(), &p, &destino).unwrap();
+        assert_eq!(std::fs::read(&destino).unwrap(), b"programa");
+        // Já baixado e conferido: não depende mais da rede.
+        p.url = "http://127.0.0.1:1/x".into();
+        baixar(&cliente(), &p, &destino).unwrap();
+        std::fs::remove_dir_all(&pasta).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn troca_o_appimage_no_lugar_e_mantem_executavel() {
+        use std::os::unix::fs::PermissionsExt;
+        let pasta = std::env::temp_dir().join(format!("cyberstand-troca-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        let atual = pasta.join("meu app.AppImage");
+        std::fs::write(&atual, "velho").unwrap();
+        std::fs::set_permissions(&atual, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let novo = novo_ao_lado(&atual);
+        std::fs::write(&novo, "novo").unwrap();
+        trocar_appimage(&atual, &novo).unwrap();
+        assert_eq!(std::fs::read_to_string(&atual).unwrap(), "novo");
+        assert_eq!(std::fs::metadata(&atual).unwrap().permissions().mode() & 0o777, 0o755);
+        assert!(!novo.exists());
+        std::fs::remove_dir_all(&pasta).unwrap();
+    }
+}

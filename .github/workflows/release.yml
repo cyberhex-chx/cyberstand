@@ -9,6 +9,13 @@ env:
   GST_VERSAO: 1.28.10
   AWS_LC_SYS_PREBUILT_NASM: 1
 jobs:
+  versao:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Tag diferente da versão faria o app se atualizar em círculos.
+      - if: startsWith(github.ref, 'refs/tags/')
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
   windows:
     runs-on: windows-latest
     timeout-minutes: 45
@@ -113,6 +120,15 @@ jobs:
           d="$(cygpath "$LOCALAPPDATA")/Programs/cyberstand"
           export CYBERSTAND_CONFIG=$RUNNER_TEMP/d.json
           "$d/cyberstand.exe" --listar | head -3
+          # Atualiza de verdade, com este mesmo instalador fazendo papel de versão nova.
+          h=$(sha256sum cyberstand-windows-x64.exe | cut -d' ' -f1)
+          echo '{"tag_name":"v99.0.0","assets":[{"name":"cyberstand-windows-x64.exe","digest":"sha256:'$h'","browser_download_url":"http://127.0.0.1:8123/cyberstand-windows-x64.exe"}]}' > latest.json
+          python -m http.server 8123 --bind 127.0.0.1 > /dev/null 2>&1 &
+          sleep 2; rm "$d/LEIA-ME.txt"
+          CYBERSTAND_ATUALIZACAO=http://127.0.0.1:8123/latest.json "$d/cyberstand.exe" --atualizar | cat
+          for i in $(seq 30); do [ -e "$d/LEIA-ME.txt" ] && break; sleep 1; done
+          [ -e "$d/LEIA-ME.txt" ] || { echo "a atualização não instalou"; exit 1; }
+          sleep 5; "$d/cyberstand.exe" --versao | cat
           "$d/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART; sleep 5
           [ ! -e "$d/cyberstand.exe" ]
       - uses: actions/upload-artifact@v4
@@ -142,6 +158,15 @@ jobs:
           r=0; node testes/navegador.mjs "$(command -v google-chrome)" "$(grep -m1 ^http t.log)" || r=1
           head -5 t.log; tail -3 t.log
           exit $r
+      - name: Atualizar o AppImage
+        run: |
+          mkdir at && cp cyberstand-linux-x86_64.AppImage at/meu.AppImage && cp cyberstand-linux-x86_64.AppImage at/novo && echo >> at/novo
+          h=$(sha256sum at/novo | cut -d' ' -f1)
+          echo '{"tag_name":"v99.0.0","assets":[{"name":"cyberstand-linux-x86_64.AppImage","digest":"sha256:'$h'","browser_download_url":"http://127.0.0.1:8123/novo"}]}' > at/latest.json
+          python3 -m http.server 8123 --bind 127.0.0.1 -d at > /dev/null 2>&1 &
+          sleep 2
+          CYBERSTAND_ATUALIZACAO=http://127.0.0.1:8123/latest.json APPIMAGE_EXTRACT_AND_RUN=1 at/meu.AppImage --atualizar
+          cmp at/meu.AppImage at/novo && APPIMAGE_EXTRACT_AND_RUN=1 at/meu.AppImage --versao
       - name: Assistir no app
         run: |
           export CYBERSTAND_CONFIG=$RUNNER_TEMP/b.json CYBERSTAND_SOM=fakesink APPIMAGE_EXTRACT_AND_RUN=1
@@ -155,7 +180,7 @@ jobs:
           if-no-files-found: error
   publicar:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [windows, linux]
+    needs: [versao, windows, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write

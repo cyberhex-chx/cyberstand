@@ -1,7 +1,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod assistir;
+mod atualizar;
 mod config;
+mod discord;
 mod espectador;
 mod palco;
 mod plataforma;
@@ -140,6 +142,11 @@ fn executar() -> Result<()> {
                 }
                 println!("na sala: {:?}", p.pessoas.iter().map(|p| (&p.nome, p.assistindo)).collect::<Vec<_>>());
             }
+        }
+        Some("--atualizar") => atualizar::agora(),
+        Some("--versao") => {
+            println!("{}", atualizar::VERSAO);
+            Ok(())
         }
         // Abre já dentro da sala do link.
         Some(link) if link.contains('#') => ui::abrir(Config::carregar()?, servir_pagina()?, args.first().cloned()),

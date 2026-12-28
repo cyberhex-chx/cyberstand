@@ -8,12 +8,10 @@
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Copiar link da sala".
 
 **Novidades**
-- Entre na sala de um amigo pelo app: cole o link em "Entrar na sala de um amigo".
-- Várias pessoas podem transmitir na mesma sala ao mesmo tempo.
-- Cada um escolhe o que quer ver, uma ou várias transmissões juntas, no app e no navegador.
-- Volume (até 300%) e botão de silenciar para cada transmissão.
+- O app se atualiza sozinho: baixa a versão nova quando você não está transmitindo nem assistindo e instala ao fechar. Dá para desligar em Ajustes.
+- Atividade no Discord, com botão para entrar na sala. Vem desligada; ligue em Ajustes.
 
-Para transmitir na sala de um amigo, todos precisam da 0.3. Quem só assiste pelo navegador já está atualizado.
+Esta é a última versão que precisa ser instalada à mão. Para transmitir na sala de um amigo, todos precisam da 0.3 ou mais nova.
 
 Quem entra na sala pode ver o seu endereço IP, porque a conexão é direta.
 

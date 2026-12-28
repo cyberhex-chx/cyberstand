@@ -31,6 +31,12 @@ pub struct Config {
     /// Opcional, `turn://usuario:senha@host:porta`, para redes que bloqueiam P2P.
     pub turn: String,
     pub brokers: Vec<Broker>,
+    /// Baixar e instalar sozinho as versões novas.
+    pub atualizar: bool,
+    /// Mostrar a atividade no Discord. Desligado até a pessoa pedir.
+    pub discord: bool,
+    /// Com o link da sala num botão, visível para quem vê o perfil dela.
+    pub discord_entrar: bool,
 }
 
 /// Página do espectador publicada pelo GitHub Pages deste repositório.
@@ -61,6 +67,9 @@ impl Default for Config {
             stun: "stun.l.google.com:19302".into(),
             turn: String::new(),
             brokers: brokers_padrao(),
+            atualizar: true,
+            discord: false,
+            discord_entrar: true,
         }
     }
 }
