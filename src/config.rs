@@ -17,6 +17,8 @@ pub struct Config {
     /// Quem tem o segredo entra na sala. Vai no `#` do link, que o navegador
     /// nunca envia ao servidor da página.
     pub segredo: String,
+    /// Como a pessoa aparece na sala.
+    pub nome: String,
     /// Onde `web/index.html` está publicado. Vazio usa `PAGINA`; `local` usa a
     /// cópia servida pelo próprio app, que só abre neste computador.
     pub pagina: String,
@@ -50,6 +52,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             segredo: novo_segredo(),
+            nome: String::new(),
             pagina: String::new(),
             altura_max: 1080,
             fps: 60,
@@ -110,6 +113,26 @@ impl Config {
         Ok(())
     }
 
+    /// Lê o link que um amigo mandou: o segredo da sala e os brokers dela.
+    pub fn ler_link(&self, link: &str) -> Result<(String, Vec<Broker>)> {
+        let resto = link.trim().rsplit_once('#').map(|(_, r)| r).unwrap_or(link.trim());
+        let mut partes = resto.split('&');
+        let segredo = partes.next().unwrap_or_default().to_string();
+        if !URL_SAFE_NO_PAD.decode(&segredo).is_ok_and(|b| b.len() == 16) {
+            anyhow::bail!("este link não é de uma sala do cyberstand");
+        }
+        let webs: Vec<&str> = partes.filter_map(|p| p.strip_prefix("b=")).collect();
+        if webs.is_empty() {
+            return Ok((segredo, brokers_padrao()));
+        }
+        // O link só traz o endereço da página; o do app vem dos nossos ajustes.
+        let conhecidos: Vec<Broker> = self.brokers.iter().chain(&brokers_padrao()).filter(|b| webs.contains(&b.web.as_str())).cloned().collect();
+        if conhecidos.is_empty() {
+            anyhow::bail!("esta sala usa um servidor próprio; peça o endereço dele e adicione em \"brokers\" nos ajustes");
+        }
+        Ok((segredo, conhecidos))
+    }
+
     pub fn link(&self, porta_local: u16) -> String {
         let base = match self.pagina.trim() {
             "" => PAGINA.to_string(),
@@ -136,6 +159,19 @@ mod testes {
         assert_eq!(c.link(1), format!("{PAGINA}#abc"));
         c.pagina = "local".into();
         assert_eq!(c.link(1), "http://localhost:1/#abc");
+    }
+
+    #[test]
+    fn le_o_link_que_ele_mesmo_gera() {
+        let c = Config::default();
+        assert_eq!(c.ler_link(&format!("  {}\n", c.link(1))).unwrap(), (c.segredo.clone(), brokers_padrao()));
+        assert_eq!(c.ler_link(&c.segredo).unwrap().0, c.segredo);
+        let mut p = c.clone();
+        p.brokers = vec![Broker { app: "mqtt://a:1".into(), web: "ws://a:2".into() }];
+        assert_eq!(p.ler_link(&p.link(1)).unwrap().1, p.brokers);
+        assert!(c.ler_link(&p.link(1)).is_err(), "broker desconhecido");
+        assert!(c.ler_link("https://exemplo.com/").is_err());
+        assert!(c.ler_link("").is_err());
     }
 
     #[test]

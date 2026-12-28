@@ -4,7 +4,9 @@ Um projeto da cyberhex.
 
 Transmite uma janela ou jogo, só com o som dele, direto para os amigos (P2P).
 Também transmite a tela inteira, com todo o som do computador menos o do Discord.
-Eles assistem pelo navegador, por um link.
+Eles assistem pelo navegador ou pelo app, por um link, e quem está no app pode
+transmitir na mesma sala. Cada um escolhe quais transmissões ver, várias ao mesmo
+tempo se quiser, com volume próprio para cada uma.
 
 ## Usar
 
@@ -16,7 +18,9 @@ não derruba ninguém. O link é fixo até você usar "Trocar o link da sala"; q
 tem o link entra.
 
 Sem interface: `--listar` e `--transmitir <app ou título>`. `--transmitir teste`
-envia uma imagem gerada, sem capturar nada nem tocar som.
+envia uma imagem gerada, sem capturar nada nem tocar som. `--assistir <link> [app
+ou título]` entra numa sala e, se pedido, transmite nela. `cyberstand <link>` abre
+a janela já na sala. `CYBERSTAND_SOM=fakesink` assiste sem tocar som.
 
 Não é preciso abrir portas no roteador. A página do espectador (`web/index.html`)
 é publicada em https://cyberhex-chx.github.io/cyberstand/ a cada push. Para usar
@@ -32,10 +36,16 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
   para o NVENC. O PID da janela vem do Hyprland; em outro compositor não há som.
 - **Áudio (Linux):** nó próprio no PipeWire ligado às saídas dos processos da janela.
 - **Windows:** Windows Graphics Capture e WASAPI process loopback. Ainda não
-  testado em uma máquina real.
+  testado em uma máquina real. Na tela inteira, com o Discord aberto e assistindo
+  a alguém, soma o som dos outros programas um a um, porque o Windows só deixa
+  excluir um processo.
 - **Envio:** codifica uma vez e manda o mesmo H.264 a cada pessoa por WebRTC.
   O upload é o bitrate vezes o número de pessoas. O bitrate recua quando
   alguém perde pacotes, até 30% do escolhido.
+- **Sala:** não tem dono nem servidor. Cada app anuncia o que transmite, e quem
+  quer ver pede só a ele; o que ninguém escolheu não gasta rede.
+- **Recepção no app:** decodifica na placa de vídeo quando há suporte e desenha o
+  quadro sem convertê-lo no processador (`src/palco.rs`).
 - **Encontro:** brokers MQTT públicos levam só as ofertas de conexão, cifradas
   (AES-256-GCM) com o segredo do link. Vídeo e som nunca passam por eles.
 

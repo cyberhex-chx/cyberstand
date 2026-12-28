@@ -86,8 +86,21 @@ jobs:
           pid=$(tasklist //FI "IMAGENAME eq Discord.exe" //FO CSV //NH | tr -d '"\r' | cut -d, -f2)
           taskkill //F //IM cyberstand.exe; taskkill //F //IM Discord.exe
           grep 'áudio:' c.log; tail -4 c.log
-          [ "$(grep -c 'áudio: exclude' c.log)" = 2 ] && grep -q "áudio: exclude $pid" c.log || { echo "o Discord não foi excluído (pid $pid)"; r=1; }
+          [ "$(grep -c 'áudio: TudoMenos' c.log)" = 2 ] && grep -q "áudio: TudoMenos($pid)" c.log || { echo "o Discord não foi excluído (pid $pid)"; r=1; }
           exit $r
+      - name: Assistir no app e transmitir a tela sem eco
+        run: |
+          export CYBERSTAND_SOM=fakesink
+          for n in Ana Bia; do echo '{"nome":"'$n'","pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $RUNNER_TEMP/$n.json; done
+          CYBERSTAND_CONFIG=$RUNNER_TEMP/Ana.json pacote/cyberstand/cyberstand.exe --transmitir teste > ana.log 2>&1 &
+          sleep 6
+          ./Discord.exe -n 60 127.0.0.1 > /dev/null &
+          CYBERSTAND_CONFIG=$RUNNER_TEMP/Bia.json pacote/cyberstand/cyberstand.exe --assistir "$(grep -m1 ^http ana.log)" "tela inteira" > bia.log 2>&1 &
+          sleep 30
+          taskkill //F //IM cyberstand.exe; taskkill //F //IM Discord.exe
+          tail -4 ana.log; grep -v 'na sala' bia.log | tail -12
+          grep -q 'áudio: Soma' bia.log   # Discord e nós de fora ao mesmo tempo
+          grep -qE 'Ana .*: [1-9][0-9]* fps, .*ligada true' bia.log
       - name: Criar o instalador
         run: |
           versao=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -129,6 +142,12 @@ jobs:
           r=0; node testes/navegador.mjs "$(command -v google-chrome)" "$(grep -m1 ^http t.log)" || r=1
           head -5 t.log; tail -3 t.log
           exit $r
+      - name: Assistir no app
+        run: |
+          export CYBERSTAND_CONFIG=$RUNNER_TEMP/b.json CYBERSTAND_SOM=fakesink APPIMAGE_EXTRACT_AND_RUN=1
+          echo '{"nome":"Bia","pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $CYBERSTAND_CONFIG
+          timeout 20 ./cyberstand-linux-x86_64.AppImage --assistir "$(grep -m1 ^http t.log)" teste > b.log 2>&1 || true
+          tail -8 b.log; grep -qE '[1-9][0-9]* fps, .*ligada true' b.log
       - uses: actions/upload-artifact@v4
         with:
           name: linux

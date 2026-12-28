@@ -3,12 +3,17 @@
 //!
 //! A captura e os espectadores são independentes, então trocar de jogo não
 //! derruba ninguém.
+//!
+//! A sala não tem dono: é um tópico cifrado, e cada app nela pode transmitir.
+//! Quem quer ver uma transmissão pede a quem transmite, e a conexão é só entre
+//! os dois. Uma transmissão que ninguém escolheu não gasta a rede de ninguém.
 
 use crate::{
-    config::Config,
+    assistir::{Imagem, Recepcao},
+    config::{Broker, Config},
     espectador::{Espectador, Medicao},
     plataforma::{self, Janela, Qualidade},
-    sinal::Sinal,
+    sinal::{Direcao, Sinal},
 };
 use anyhow::{anyhow, Result};
 use gst::prelude::*;
@@ -25,9 +30,14 @@ use std::{
 };
 
 pub enum Evento {
-    Sinal(Value),
+    Sinal(u64, Direcao, Value),
+    /// Fala com quem assiste à nossa transmissão.
     Responder(String, Value),
-    Conexao(String, Pc),
+    /// Fala com quem transmite para nós.
+    Pedir(String, Value),
+    Conexao(String, u64, Pc),
+    Recebendo(String, u64, Pc),
+    FalhaAoReceber(String, u64, String),
     QuadroChave,
     Fim(u64, String),
     /// A captura precisa ser montada de novo com as mesmas escolhas.
@@ -35,6 +45,13 @@ pub enum Evento {
     Transmitir(Janela, Qualidade),
     Parar,
     NovoLink(Config),
+    Nome(String),
+    /// Entra na sala de um link; `None` volta para a própria.
+    Entrar(Option<String>),
+    Assistir(String, bool),
+    /// Volume de uma transmissão; 1.0 é o original.
+    Volume(String, f64),
+    Mudo(String, bool),
     Sair,
 }
 
@@ -45,8 +62,25 @@ pub struct Pessoa {
     pub medicao: Medicao,
 }
 
+/// Transmissão de outra pessoa da sala, como a tela a mostra.
+#[derive(Clone, Default, Debug)]
+pub struct Transmissao {
+    pub id: String,
+    pub quem: String,
+    pub app: String,
+    pub vendo: bool,
+    pub ligada: bool,
+    pub imagem: Option<Arc<Imagem>>,
+    pub volume: f64,
+    pub mudo: bool,
+    pub problema: Option<String>,
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct Painel {
+    /// Segredo da sala de um amigo em que estamos; vazio na própria sala.
+    pub visita: Option<String>,
+    pub transmissoes: Vec<Transmissao>,
     pub no_ar: Option<Janela>,
     pub com_audio: bool,
     pub pessoas: Vec<Pessoa>,
@@ -60,8 +94,43 @@ struct Presente {
     nome: String,
     visto: Instant,
     conexao: Option<Arc<Espectador>>,
+    sessao: u64,
     desde: Instant,
     ligado: bool,
+    /// Pediu para ver a nossa transmissão.
+    quer: bool,
+    /// Versões anteriores à 0.3 não escolhem: assistem a quem os atender.
+    antigo: bool,
+}
+
+/// Outro app na sala, transmitindo ou não.
+struct Outro {
+    nome: String,
+    no_ar: Option<String>,
+    chegou: Instant,
+    visto: Instant,
+    stun: String,
+    turn: String,
+    /// `None` até a pessoa escolher.
+    escolha: Option<bool>,
+    recepcao: Option<Arc<Recepcao>>,
+    sessao: u64,
+    ligada: bool,
+    pedido: Instant,
+    volume: f64,
+    mudo: bool,
+    problema: Option<String>,
+}
+
+impl Outro {
+    fn ganho(&self) -> f64 {
+        if self.mudo { 0.0 } else { self.volume }
+    }
+}
+
+/// Texto vindo de outra pessoa, pronto para mostrar.
+fn limpo(v: &Value, max: usize) -> String {
+    v.as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(max).collect::<String>().trim().to_string()
 }
 
 /// Encoders deslocam os carimbos (o NVENC soma 1000 h) e compensam no segmento,
@@ -77,6 +146,11 @@ fn em_tempo_corrido(s: gst::Sample) -> Option<gst::Sample> {
     r.set_dts(gst::ClockTime::NONE);
     Some(gst::Sample::builder().buffer(&novo).caps(&s.caps_owned()?).build())
 }
+
+/// Tempo sem notícias até considerar que alguém saiu.
+const AUSENCIA: Duration = Duration::from_secs(35);
+/// Teto de pessoas na sala; o de conexões por transmissão está nos ajustes.
+const PRESENTES_MAX: usize = 64;
 
 type Plateia = Arc<RwLock<Vec<Arc<Espectador>>>>;
 
@@ -247,12 +321,13 @@ pub struct Sala {
 }
 
 impl Sala {
-    pub fn abrir(cfg: Config) -> Result<Self> {
+    /// `avisar` é chamado a cada quadro recebido, para a tela redesenhar.
+    pub fn abrir(cfg: Config, avisar: Arc<dyn Fn() + Send + Sync>) -> Result<Self> {
         let (tx, rx) = channel();
         let painel = Arc::new(Mutex::new(Painel::default()));
-        let sinal = ligar_sinal(&cfg, &tx)?;
+        let sinal = ligar_sinal(&cfg.segredo, &cfg.brokers, 0, &tx)?;
         let (t, p) = (tx.clone(), painel.clone());
-        let fio = std::thread::Builder::new().name("sala".into()).spawn(move || Motor::novo(cfg, sinal, t, p).rodar(rx))?;
+        let fio = std::thread::Builder::new().name("sala".into()).spawn(move || Motor::novo(cfg, sinal, t, p, avisar).rodar(rx))?;
         Ok(Self { tx, painel, fio: Some(fio) })
     }
 }
@@ -266,15 +341,28 @@ impl Drop for Sala {
     }
 }
 
-fn ligar_sinal(cfg: &Config, tx: &Sender<Evento>) -> Result<Sinal> {
+fn ligar_sinal(segredo: &str, brokers: &[Broker], entrada: u64, tx: &Sender<Evento>) -> Result<Sinal> {
     let t = Mutex::new(tx.clone());
-    Sinal::novo(&cfg.segredo, &cfg.brokers, move |v| {
-        let _ = t.lock().unwrap().send(Evento::Sinal(v));
+    Sinal::novo(segredo, brokers, move |d, v| {
+        let _ = t.lock().unwrap().send(Evento::Sinal(entrada, d, v));
     })
+}
+
+fn novo_id() -> String {
+    format!("{:016x}", rand::random::<u64>())
 }
 
 struct Motor {
     cfg: Config,
+    /// Como os outros nos identificam nesta sala.
+    eu: String,
+    /// Muda a cada troca de sala; mensagens atrasadas da anterior são ignoradas.
+    entrada: u64,
+    visita: Option<String>,
+    outros: HashMap<String, Outro>,
+    sessoes: u64,
+    ultimo_oi: Instant,
+    avisar: Arc<dyn Fn() + Send + Sync>,
     sinal: Sinal,
     tx: Sender<Evento>,
     painel: Arc<Mutex<Painel>>,
@@ -290,12 +378,19 @@ struct Motor {
 }
 
 impl Motor {
-    fn novo(cfg: Config, sinal: Sinal, tx: Sender<Evento>, painel: Arc<Mutex<Painel>>) -> Self {
+    fn novo(cfg: Config, sinal: Sinal, tx: Sender<Evento>, painel: Arc<Mutex<Painel>>, avisar: Arc<dyn Fn() + Send + Sync>) -> Self {
         let relogio = gst::SystemClock::obtain();
         let base = relogio.time();
         Self {
             regulador: Regulador::novo(cfg.kbps),
             cfg,
+            eu: novo_id(),
+            entrada: 0,
+            visita: None,
+            outros: HashMap::new(),
+            sessoes: 0,
+            ultimo_oi: Instant::now(),
+            avisar,
             sinal,
             tx,
             painel,
@@ -332,24 +427,86 @@ impl Motor {
                 self.cada_segundo(dt);
             }
         }
-        self.sinal.enviar("", json!({"t": "fechou"}));
+        self.despedir();
         std::thread::sleep(Duration::from_millis(150));
     }
 
     fn tratar(&mut self, e: Evento) {
         match e {
-            Evento::Sinal(v) => self.mensagem(v),
-            Evento::Responder(id, v) => self.sinal.enviar(&id, v),
-            Evento::Conexao(id, estado) => match estado {
-                Pc::Connected => {
-                    if let Some(p) = self.presentes.get_mut(&id) {
+            Evento::Sinal(n, _, _) if n != self.entrada => {}
+            Evento::Sinal(_, Direcao::AQuemTransmite, v) => self.de_quem_assiste(v),
+            Evento::Sinal(_, Direcao::AQuemAssiste, v) => self.de_quem_transmite(v),
+            Evento::Responder(id, v) => self.falar(&id, v),
+            Evento::Pedir(de, v) => self.pedir(&de, v),
+            Evento::Conexao(id, sessao, estado) => {
+                let Some(p) = self.presentes.get_mut(&id).filter(|p| p.sessao == sessao) else { return };
+                match estado {
+                    Pc::Connected => {
                         p.ligado = true;
+                        self.quer_chave = true;
                     }
-                    self.quer_chave = true;
+                    Pc::Failed | Pc::Closed => self.soltar(&id),
+                    _ => {}
                 }
-                Pc::Failed | Pc::Closed => self.remover(&id),
-                _ => {}
-            },
+            }
+            Evento::Recebendo(de, sessao, estado) => {
+                let Some(o) = self.outros.get_mut(&de).filter(|o| o.sessao == sessao) else { return };
+                match estado {
+                    Pc::Connected => {
+                        o.ligada = true;
+                        o.problema = None;
+                    }
+                    Pc::Failed => self.receber_de_novo(&de, "a rede de um de vocês bloqueia a conexão direta; tentando de novo".into()),
+                    _ => {}
+                }
+                self.mostrar_transmissoes();
+            }
+            Evento::FalhaAoReceber(de, sessao, motivo) => {
+                if self.outros.get(&de).is_some_and(|o| o.sessao == sessao && o.recepcao.is_some()) {
+                    self.receber_de_novo(&de, motivo);
+                }
+            }
+            Evento::Nome(n) => {
+                self.cfg.nome = n;
+                self.oi();
+                self.anunciar("");
+            }
+            Evento::Entrar(link) => {
+                if let Err(e) = self.trocar_de_sala(link) {
+                    self.painel.lock().unwrap().aviso = Some(format!("{e:#}"));
+                }
+            }
+            Evento::Assistir(de, sim) => {
+                if let Some(o) = self.outros.get_mut(&de) {
+                    o.escolha = Some(sim);
+                    o.problema = None;
+                    if !sim {
+                        o.recepcao = None;
+                        o.ligada = false;
+                    }
+                }
+                self.oi();
+                self.mostrar_transmissoes();
+            }
+            Evento::Volume(de, v) => {
+                if let Some(o) = self.outros.get_mut(&de) {
+                    o.volume = v.clamp(0.0, 3.0);
+                    o.mudo = false;
+                    if let Some(r) = &o.recepcao {
+                        r.volume(o.ganho());
+                    }
+                }
+                self.mostrar_transmissoes();
+            }
+            Evento::Mudo(de, sim) => {
+                if let Some(o) = self.outros.get_mut(&de) {
+                    o.mudo = sim;
+                    if let Some(r) = &o.recepcao {
+                        r.volume(o.ganho());
+                    }
+                }
+                self.mostrar_transmissoes();
+            }
             Evento::QuadroChave => self.quer_chave = true,
             Evento::Fim(n, motivo) if n == self.geracao => {
                 self.parar();
@@ -365,14 +522,10 @@ impl Motor {
             Evento::Transmitir(j, q) => self.transmitir(j, q),
             Evento::Parar => self.parar(),
             Evento::NovoLink(cfg) => {
-                self.sinal.enviar("", json!({"t": "fechou"}));
-                self.presentes.clear();
-                self.atualizar_plateia();
-                match ligar_sinal(&cfg, &self.tx) {
-                    Ok(s) => self.sinal = s,
-                    Err(e) => self.painel.lock().unwrap().aviso = Some(format!("{e:#}")),
-                }
                 self.cfg = cfg;
+                if let Err(e) = self.trocar_de_sala(None) {
+                    self.painel.lock().unwrap().aviso = Some(format!("{e:#}"));
+                }
             }
             Evento::Sair => {}
         }
@@ -398,9 +551,8 @@ impl Motor {
         }
         drop(p);
         self.anunciar("");
-        let espera: Vec<String> = self.presentes.iter().filter(|(_, p)| p.conexao.is_none()).map(|(i, _)| i.clone()).collect();
-        for id in espera {
-            self.conectar(&id);
+        for id in self.presentes.keys().cloned().collect::<Vec<_>>() {
+            self.atender(&id);
         }
     }
 
@@ -413,47 +565,125 @@ impl Motor {
     /// Só o nome do app vai para a sala; o título da janela pode ser íntimo.
     fn anunciar(&self, para: &str) {
         let app = self.painel.lock().unwrap().no_ar.as_ref().map(|j| j.nome().to_string());
-        self.sinal.enviar(para, json!({"t": "sala", "no_ar": app, "gente": self.presentes.len(), "stun": self.cfg.stun, "turn": self.cfg.turn}));
+        self.falar(
+            para,
+            json!({"t": "sala", "v": 3, "quem": self.nome(), "no_ar": app, "gente": self.presentes.len(), "stun": self.cfg.stun, "turn": self.cfg.turn}),
+        );
     }
 
-    fn mensagem(&mut self, v: Value) {
+    fn nome(&self) -> &str {
+        if self.cfg.nome.trim().is_empty() { "Alguém" } else { self.cfg.nome.trim() }
+    }
+
+    fn falar(&self, para: &str, mut v: Value) {
+        v["de"] = json!(self.eu);
+        self.sinal.enviar(para, v);
+    }
+
+    /// `a` vazio fala com todos os que transmitem.
+    fn pedir(&self, a: &str, mut v: Value) {
+        v["d"] = json!(self.eu);
+        if !a.is_empty() {
+            v["a"] = json!(a);
+        }
+        self.sinal.pedir(v);
+    }
+
+    /// Avisa que estamos na sala e quais transmissões queremos receber.
+    fn oi(&mut self) {
+        self.ultimo_oi = Instant::now();
+        let ver: Vec<&String> = self.outros.iter().filter(|(_, o)| o.escolha == Some(true)).map(|(i, _)| i).collect();
+        self.pedir("", json!({"t": "oi", "nome": self.nome(), "ver": ver}));
+    }
+
+    fn despedir(&self) {
+        self.falar("", json!({"t": "fechou"}));
+        self.pedir("", json!({"t": "tchau"}));
+    }
+
+    /// A nossa transmissão continua no ar, agora para a outra sala.
+    fn trocar_de_sala(&mut self, link: Option<String>) -> Result<()> {
+        let (segredo, brokers) = match &link {
+            Some(l) => self.cfg.ler_link(l)?,
+            None => (self.cfg.segredo.clone(), self.cfg.brokers.clone()),
+        };
+        let sinal = ligar_sinal(&segredo, &brokers, self.entrada + 1, &self.tx)?;
+        self.despedir();
+        self.entrada += 1;
+        self.sinal = sinal;
+        self.eu = novo_id();
+        self.visita = (segredo != self.cfg.segredo).then_some(segredo);
+        self.presentes.clear();
+        self.outros.clear();
+        self.atualizar_plateia();
+        let mut p = self.painel.lock().unwrap();
+        p.visita = self.visita.clone();
+        p.aviso = None;
+        p.sinal_ok = false;
+        drop(p);
+        self.mostrar_transmissoes();
+        Ok(())
+    }
+
+    fn de_quem_assiste(&mut self, v: Value) {
         let tipo = v["t"].as_str().unwrap_or_default();
         if tipo == "pronto" {
             // Quem ficou esperando com a página aberta se reapresenta.
-            return self.sinal.enviar("", json!({"t": "abriu"}));
+            self.falar("", json!({"t": "abriu"}));
+            self.anunciar("");
+            return self.oi();
         }
         let id = v["d"].as_str().unwrap_or_default().to_string();
-        if id.is_empty() || id.len() > 64 {
+        if id.is_empty() || id.len() > 64 || id == self.eu || v["a"].as_str().is_some_and(|a| a != self.eu) {
             return;
         }
+        // Resposta a uma conexão que já foi refeita.
+        let velha = |p: &Presente| v["s"].as_u64().is_some_and(|s| s != p.sessao);
         match tipo {
             "oi" => {
                 let agora = Instant::now();
-                if let Some(p) = self.presentes.get_mut(&id) {
-                    p.visto = agora;
-                    return self.anunciar(&id);
+                let quer = v["ver"].as_array().is_none_or(|l| l.iter().any(|x| x.as_str() == Some(&self.eu)));
+                let nome = Some(limpo(&v["nome"], 24)).filter(|n| !n.is_empty()).unwrap_or_else(|| "Convidado".into());
+                let novo = !self.presentes.contains_key(&id);
+                if novo && self.presentes.len() >= PRESENTES_MAX {
+                    return self.falar(&id, json!({"t": "cheia"}));
                 }
-                if self.presentes.len() >= self.cfg.max_espectadores {
-                    return self.sinal.enviar(&id, json!({"t": "cheia"}));
+                let p = self.presentes.entry(id.clone()).or_insert_with(|| Presente {
+                    nome: String::new(),
+                    visto: agora,
+                    conexao: None,
+                    sessao: 0,
+                    desde: agora,
+                    ligado: false,
+                    quer,
+                    antigo: v["ver"].is_null(),
+                });
+                (p.nome, p.visto, p.quer) = (nome, agora, quer);
+                if !quer && p.conexao.take().is_some() {
+                    p.ligado = false;
+                    self.atualizar_plateia();
                 }
-                let nome: String = v["nome"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(24).collect();
-                let nome = if nome.trim().is_empty() { "Convidado".into() } else { nome };
-                self.presentes.insert(id.clone(), Presente { nome, visto: agora, conexao: None, desde: agora, ligado: false });
-                self.anunciar("");
-                if self.captura.is_some() {
-                    self.conectar(&id);
-                }
+                self.anunciar(if novo { "" } else { &id });
+                self.atender(&id);
             }
             "resposta" => {
-                if let Some(c) = self.presentes.get(&id).and_then(|p| p.conexao.as_ref()) {
+                if let Some(c) = self.presentes.get(&id).filter(|p| !velha(p)).and_then(|p| p.conexao.as_ref()) {
                     if let Err(e) = c.resposta(v["sdp"].as_str().unwrap_or_default()) {
                         eprintln!("resposta inválida de {id}: {e}");
                     }
                 }
             }
             "ice" => {
-                if let (Some(c), Some(t)) = (self.presentes.get(&id).and_then(|p| p.conexao.as_ref()), v["c"].as_str()) {
+                if let (Some(c), Some(t)) = (self.presentes.get(&id).filter(|p| !velha(p)).and_then(|p| p.conexao.as_ref()), v["c"].as_str()) {
                     c.candidato(v["m"].as_u64().unwrap_or(0) as u32, t);
+                }
+            }
+            "refazer" => {
+                if let Some(p) = self.presentes.get_mut(&id).filter(|p| !velha(p)) {
+                    p.conexao = None;
+                    p.ligado = false;
+                    self.atualizar_plateia();
+                    self.atender(&id);
                 }
             }
             "tchau" => self.remover(&id),
@@ -461,11 +691,146 @@ impl Motor {
         }
     }
 
-    fn conectar(&mut self, id: &str) {
+    fn de_quem_transmite(&mut self, v: Value) {
+        let id = v["de"].as_str().unwrap_or_default().to_string();
+        if id.is_empty() || id.len() > 64 || id == self.eu || v["p"].as_str().is_some_and(|p| !p.is_empty() && p != self.eu) {
+            return;
+        }
+        match v["t"].as_str().unwrap_or_default() {
+            "abriu" => self.oi(),
+            "fechou" => {
+                self.outros.remove(&id);
+            }
+            "sala" => {
+                let agora = Instant::now();
+                if !self.outros.contains_key(&id) && self.outros.len() >= PRESENTES_MAX {
+                    return;
+                }
+                let o = self.outros.entry(id.clone()).or_insert_with(|| Outro {
+                    nome: String::new(),
+                    no_ar: None,
+                    chegou: agora,
+                    visto: agora,
+                    stun: String::new(),
+                    turn: String::new(),
+                    escolha: None,
+                    recepcao: None,
+                    sessao: 0,
+                    ligada: false,
+                    pedido: agora,
+                    volume: 1.0,
+                    mudo: false,
+                    problema: None,
+                });
+                o.visto = agora;
+                o.nome = Some(limpo(&v["quem"], 24)).filter(|n| !n.is_empty()).unwrap_or_else(|| "Alguém".into());
+                o.no_ar = v["no_ar"].as_str().map(|_| limpo(&v["no_ar"], 60));
+                o.stun = limpo(&v["stun"], 200);
+                o.turn = limpo(&v["turn"], 300);
+            }
+            "cheia" => {
+                if let Some(o) = self.outros.get_mut(&id) {
+                    o.escolha = Some(false);
+                    o.problema = Some("os lugares desta transmissão estão ocupados".into());
+                }
+            }
+            "caiu" => {
+                if let Some(o) = self.outros.get_mut(&id) {
+                    o.recepcao = None;
+                    o.ligada = false;
+                    self.oi();
+                }
+            }
+            "oferta" => {
+                let sessao = v["s"].as_u64().unwrap_or(0);
+                let (tx, avisar) = (self.tx.clone(), self.avisar.clone());
+                // Só de quem escolhemos: ninguém nos faz abrir conexão à força.
+                let Some(o) = self.outros.get_mut(&id).filter(|o| o.escolha == Some(true)) else { return };
+                o.sessao = sessao;
+                o.ligada = false;
+                o.pedido = Instant::now();
+                match Recepcao::nova(&id, sessao, &o.stun, &o.turn, v["sdp"].as_str().unwrap_or_default(), o.ganho(), tx, avisar) {
+                    Ok(r) => o.recepcao = Some(r),
+                    Err(e) => o.problema = Some(format!("{e:#}")),
+                }
+            }
+            "ice" => {
+                let r = self.outros.get(&id).filter(|o| v["s"].as_u64() == Some(o.sessao)).and_then(|o| o.recepcao.as_ref());
+                if let (Some(r), Some(c)) = (r, v["c"].as_str()) {
+                    r.candidato(v["m"].as_u64().unwrap_or(0) as u32, c);
+                }
+                return;
+            }
+            _ => return,
+        }
+        self.mostrar_transmissoes();
+    }
+
+    /// Com uma só transmissão na sala não há o que escolher.
+    fn escolher_a_unica(&mut self) {
+        let no_ar: Vec<String> = self.outros.iter().filter(|(_, o)| o.no_ar.is_some()).map(|(i, _)| i.clone()).collect();
+        // Um instante para as outras transmissões da sala também se apresentarem.
+        let nada_escolhido = self.outros.values().all(|o| o.escolha.is_none() && o.chegou.elapsed() > Duration::from_secs(1));
+        if let ([unica], true, true) = (no_ar.as_slice(), nada_escolhido, self.captura.is_none()) {
+            self.outros.get_mut(unica).unwrap().escolha = Some(true);
+            self.oi();
+            self.mostrar_transmissoes();
+        }
+    }
+
+    fn receber_de_novo(&mut self, de: &str, motivo: String) {
+        let Some(o) = self.outros.get_mut(de) else { return };
+        eprintln!("recebendo de {de}: {motivo}");
+        o.recepcao = None;
+        o.ligada = false;
+        o.problema = Some(motivo);
+        o.pedido = Instant::now();
+        let s = o.sessao;
+        self.pedir(de, json!({"t": "refazer", "s": s}));
+        self.mostrar_transmissoes();
+    }
+
+    fn mostrar_transmissoes(&self) {
+        let mut v: Vec<Transmissao> = self
+            .outros
+            .iter()
+            .filter_map(|(id, o)| {
+                Some(Transmissao {
+                    id: id.clone(),
+                    quem: o.nome.clone(),
+                    app: o.no_ar.clone()?,
+                    vendo: o.escolha == Some(true),
+                    ligada: o.ligada,
+                    imagem: o.recepcao.as_ref().map(|r| r.imagem.clone()),
+                    volume: o.volume,
+                    mudo: o.mudo,
+                    problema: o.problema.clone(),
+                })
+            })
+            .collect();
+        v.sort_by(|a, b| (&a.quem, &a.id).cmp(&(&b.quem, &b.id)));
+        plataforma::ASSISTINDO.store(v.iter().any(|t| t.vendo), Ordering::Relaxed);
+        self.painel.lock().unwrap().transmissoes = v;
+        (self.avisar)();
+    }
+
+    /// Abre a conexão com quem pediu, se há transmissão e lugar.
+    fn atender(&mut self, id: &str) {
+        let lotada = self.presentes.values().filter(|p| p.conexao.is_some()).count() >= self.cfg.max_espectadores;
         let Some(p) = self.presentes.get_mut(id) else { return };
-        match Espectador::novo(id, &self.cfg.stun, &self.cfg.turn, &self.relogio, self.base, self.tx.clone()) {
+        if self.captura.is_none() || !p.quer || p.conexao.is_some() {
+            return;
+        }
+        if lotada {
+            p.quer = false;
+            return self.falar(id, json!({"t": "cheia"}));
+        }
+        self.sessoes += 1;
+        match Espectador::novo(id, self.sessoes, &self.cfg.stun, &self.cfg.turn, &self.relogio, self.base, self.tx.clone()) {
             Ok(e) => {
                 p.conexao = Some(e);
+                p.sessao = self.sessoes;
+                p.ligado = false;
                 p.desde = Instant::now();
                 self.quer_chave = true;
             }
@@ -474,10 +839,23 @@ impl Motor {
         self.atualizar_plateia();
     }
 
+    /// A conexão caiu. Quem é da 0.3 continua na sala e pede de novo.
+    fn soltar(&mut self, id: &str) {
+        match self.presentes.get_mut(id) {
+            Some(p) if !p.antigo => {
+                p.conexao = None;
+                p.ligado = false;
+                self.atualizar_plateia();
+                self.falar(id, json!({"t": "caiu"}));
+            }
+            _ => self.remover(id),
+        }
+    }
+
     fn remover(&mut self, id: &str) {
         if self.presentes.remove(id).is_some() {
             self.atualizar_plateia();
-            self.sinal.enviar(id, json!({"t": "caiu"}));
+            self.falar(id, json!({"t": "caiu"}));
             self.anunciar("");
         }
     }
@@ -487,17 +865,29 @@ impl Motor {
     }
 
     fn cada_segundo(&mut self, dt: f32) {
-        let mortos: Vec<String> = self
+        let sumidos: Vec<String> =
+            self.presentes.iter().filter(|(_, p)| (!p.ligado || !p.antigo) && p.visto.elapsed() > AUSENCIA).map(|(i, _)| i.clone()).collect();
+        for id in sumidos {
+            self.remover(&id);
+        }
+        let travados: Vec<String> = self
             .presentes
             .iter()
-            .filter(|(_, p)| {
-                let sumiu = !p.ligado && p.visto.elapsed() > Duration::from_secs(35);
-                sumiu || (p.conexao.is_some() && !p.ligado && p.desde.elapsed() > Duration::from_secs(30))
-            })
+            .filter(|(_, p)| p.conexao.is_some() && !p.ligado && p.desde.elapsed() > Duration::from_secs(30))
             .map(|(i, _)| i.clone())
             .collect();
-        for id in mortos {
-            self.remover(&id);
+        for id in travados {
+            self.soltar(&id);
+        }
+        if self.ultimo_oi.elapsed() > Duration::from_secs(8) {
+            self.oi();
+        }
+        self.escolher_a_unica();
+        let antes = self.outros.len();
+        // Com a conexão direta de pé, a falta de sinal é só do broker.
+        self.outros.retain(|_, o| o.ligada || o.visto.elapsed() < AUSENCIA);
+        if self.outros.len() != antes {
+            self.mostrar_transmissoes();
         }
         let mut pior = 0f64;
         let mut pessoas = vec![];
@@ -527,7 +917,7 @@ impl Motor {
 #[cfg(test)]
 mod testes {
     use super::{em_tempo_corrido, Regulador};
-    use gst::prelude::*;
+
 
     #[test]
     fn tempo_corrido_desfaz_o_deslocamento_do_encoder() {
