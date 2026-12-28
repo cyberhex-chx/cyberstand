@@ -8,7 +8,8 @@ gst=$(pkg-config --variable=pluginsdir gstreamer-1.0)
 
 install -m755 "$exe" "$d/cyberstand"
 for p in coreelements app audioconvert audioresample audiotestsrc videotestsrc videoconvertscale opus rtp rtpmanager webrtc \
-         nice dtls srtp sctp videoparsersbad openh264 x264 nvcodec va opengl volume replaygain pulseaudio; do
+         nice dtls srtp sctp videoparsersbad openh264 x264 nvcodec va opengl volume replaygain pulseaudio \
+         video4linux2 jpeg; do
   [ -f "$gst/libgst$p.so" ] || { echo "plugin ausente no GStreamer: $p" >&2; exit 1; }
   cp "$gst/libgst$p.so" "$d/plugins/"
 done

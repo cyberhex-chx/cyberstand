@@ -9,7 +9,7 @@ use eframe::egui::{self, vec2, Align2, Color32, Frame, Margin, Rect, Sense, Stro
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const LARGURA_DA_MINIATURA: usize = 480;
@@ -21,21 +21,31 @@ pub struct Vitrine {
     pub aberta: bool,
     /// `None` até a primeira leitura.
     pub janelas: Option<Result<Vec<Janela>, String>>,
+    pub cameras: Vec<Janela>,
     /// `None` em quem não se deixa fotografar.
     pub fotos: HashMap<String, Option<TextureHandle>>,
 }
 
 impl Default for Vitrine {
     fn default() -> Self {
-        Self { aberta: false, janelas: None, fotos: HashMap::new() }
+        Self { aberta: false, janelas: None, cameras: vec![], fotos: HashMap::new() }
     }
 }
 
 pub fn vigiar(v: Arc<Mutex<Vitrine>>, tela: Arc<OnceLock<egui::Context>>) {
+    let mut consulta: Option<Instant> = None;
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(80));
         let aberta = || v.lock().unwrap().aberta;
-        let (true, Some(ctx)) = (aberta(), tela.get()) else { continue };
+        let (true, Some(ctx)) = (aberta(), tela.get()) else {
+            consulta = None;
+            continue;
+        };
+        if consulta.is_none_or(|c| c.elapsed() > Duration::from_secs(4)) {
+            let c = plataforma::cameras();
+            v.lock().unwrap().cameras = c;
+            consulta = Some(Instant::now());
+        }
         let lista = plataforma::listar().map_err(|e| format!("{e:#}"));
         {
             let mut v = v.lock().unwrap();
@@ -67,18 +77,31 @@ pub fn vigiar(v: Arc<Mutex<Vitrine>>, tela: Arc<OnceLock<egui::Context>>) {
     });
 }
 
-#[derive(Clone, Copy, PartialEq, Default)]
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub enum Aba {
     #[default]
     Janelas,
     Telas,
+    Cameras,
+}
+
+impl Aba {
+    fn de(j: &Janela) -> Self {
+        if j.e_camera() {
+            Self::Cameras
+        } else if j.tela().is_some() {
+            Self::Telas
+        } else {
+            Self::Janelas
+        }
+    }
 }
 
 impl App {
     pub(super) fn abrir_seletor(&mut self, p: &Painel) {
         self.escolhida = p.no_ar.clone();
         if let Some(j) = &p.no_ar {
-            self.aba = if j.tela().is_some() { Aba::Telas } else { Aba::Janelas };
+            self.aba = Aba::de(j);
         }
         self.escolhendo = true;
         self.vitrine.lock().unwrap().aberta = true;
@@ -93,10 +116,14 @@ impl App {
         if !self.escolhendo {
             return;
         }
-        let (lista, fotos) = {
+        let (mut lista, cameras, fotos) = {
             let v = self.vitrine.lock().unwrap();
-            (v.janelas.clone(), v.fotos.clone())
+            (v.janelas.clone(), v.cameras.clone(), v.fotos.clone())
         };
+        if self.aba == Aba::Cameras {
+            // Funciona até onde não dá para listar janelas.
+            lista = lista.map(|_| Ok(vec![]));
+        }
         let tela = ui.ctx().content_rect();
         let largura = (tela.width() - 48.0).clamp(300.0, 860.0);
         let altura = (tela.height() - 64.0).clamp(300.0, 640.0);
@@ -114,14 +141,16 @@ impl App {
             });
             ui.add_space(2.0);
             let todas = lista.as_ref().and_then(|l| l.as_ref().ok()).cloned().unwrap_or_default();
+            let todas: Vec<Janela> = todas.into_iter().chain(cameras).collect();
+            let cameras = todas.iter().filter(|j| j.e_camera()).count();
             let telas = todas.iter().filter(|j| j.tela().is_some()).count();
             let conta = |t: &str, n: usize| if n > 0 { format!("{t} ({n})") } else { t.to_string() };
-            abas(ui, &mut self.aba, &[(Aba::Janelas, Icone::Janela, conta("Janelas", todas.len() - telas)), (Aba::Telas, Icone::Tela, conta("Telas", telas))]);
+            abas(ui, &mut self.aba, &[(Aba::Janelas, Icone::Janela, conta("Janelas", todas.len() - telas - cameras)), (Aba::Telas, Icone::Tela, conta("Telas", telas)), (Aba::Cameras, Icone::Camera, conta("Câmeras", cameras))]);
             ui.add_space(4.0);
-            let mostrar: Vec<&Janela> = todas.iter().filter(|j| j.tela().is_some() == (self.aba == Aba::Telas)).collect();
+            let mostrar: Vec<&Janela> = todas.iter().filter(|j| Aba::de(j) == self.aba).collect();
             let estreito = largura < 620.0;
             let grade = altura - 36.0 - if estreito { 232.0 } else { 190.0 };
-            egui::ScrollArea::vertical().id_salt(self.aba == Aba::Telas).max_height(grade).min_scrolled_height(grade).auto_shrink([false, false]).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt(self.aba as u8).max_height(grade).min_scrolled_height(grade).auto_shrink([false, false]).show(ui, |ui| {
                 match &lista {
                     None => {
                         ui.centered_and_justified(|ui| ui.label(fraco("Procurando…")));
@@ -129,7 +158,7 @@ impl App {
                     }
                     Some(Err(e)) => return aviso(ui, &format!("Não consegui listar as janelas: {e}")),
                     Some(Ok(_)) if mostrar.is_empty() => {
-                        ui.centered_and_justified(|ui| ui.label(fraco("Nenhuma janela aberta. Abra o jogo e ele aparece aqui.")));
+                        ui.centered_and_justified(|ui| ui.label(fraco(if self.aba == Aba::Cameras { "Nenhuma câmera encontrada. Conecte uma e ela aparece aqui." } else { "Nenhuma janela aberta. Abra o jogo e ele aparece aqui." })));
                         return;
                     }
                     _ => {}
@@ -157,7 +186,11 @@ impl App {
                 }
             });
             ui.add_space(4.0);
-            let som = if self.aba == Aba::Telas { "Vai com todo o som do computador, menos o do Discord." } else { "Vai só com o som da janela escolhida." };
+            let som = match self.aba {
+                Aba::Telas => "Vai com todo o som do computador, menos o do Discord.",
+                Aba::Janelas => "Vai só com o som da janela escolhida.",
+                Aba::Cameras => "Vai só a imagem, no lugar do jogo ou da tela. O microfone não é usado.",
+            };
             ui.label(fraco(som));
             let mut confirmar = |ui: &mut Ui, s: &mut Self| {
                 // Uma janela que fechou enquanto escolhíamos não pode ir ao ar.
@@ -207,9 +240,13 @@ fn cartao(ui: &mut Ui, l: f32, j: &Janela, foto: Option<&Option<TextureHandle>>,
             egui::Image::new((t.id(), t.resolution_vec2())).corner_radius(CANTO - 2).paint_at(ui, encaixar(quadro, t.resolution_vec2()));
         }
         outra => {
-            let icone = if j.tela().is_some() { Icone::Tela } else { Icone::Janela };
+            let icone = match Aba::de(j) {
+                Aba::Telas => Icone::Tela,
+                Aba::Cameras => Icone::Camera,
+                Aba::Janelas => Icone::Janela,
+            };
             super::icones::no_centro(ui.painter(), quadro.center() - vec2(0.0, 8.0), 30.0, icone, CINZA);
-            let t = if outra.is_some() { "Sem prévia" } else { "Carregando prévia" };
+            let t = if j.e_camera() { "Só liga ao transmitir" } else if outra.is_some() { "Sem prévia" } else { "Carregando prévia" };
             ui.painter().text(quadro.center() + vec2(0.0, 20.0), Align2::CENTER_CENTER, t, egui::FontId::proportional(12.5), CINZA);
         }
     }

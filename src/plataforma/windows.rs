@@ -212,6 +212,11 @@ unsafe fn miniatura(j: &Janela, largura_max: usize) -> Option<Miniatura> {
 
 /// Encoders H.264 em ordem de preferência. Os de GPU só ficam registrados no
 /// GStreamer quando a placa correspondente existe.
+/// Encoder para imagens NV12 que já estão na memória comum.
+pub fn codificar_da_memoria(q: Qualidade) -> Result<String> {
+    Ok(format!("d3d11upload ! d3d11convert ! video/x-raw(memory:D3D11Memory),format=NV12 ! {}", encoder(q)?))
+}
+
 fn encoder(q: Qualidade) -> Result<String> {
     let tem = |n: &str| gst::ElementFactory::find(n).is_some();
     let s = |v: &str| v.to_string();

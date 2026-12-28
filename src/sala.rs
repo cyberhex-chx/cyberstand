@@ -172,6 +172,8 @@ const SEM_NOME: &str = "Alguém";
 type Plateia = Arc<RwLock<Vec<Arc<Espectador>>>>;
 type Reflexo = Arc<RwLock<Option<Arc<Espelho>>>>;
 
+const CAMERA_OCUPADA: &str = "a câmera parou ou não abriu; veja se ela está ligada e se outro programa a está usando";
+
 struct Captura {
     pipeline: gst::Pipeline,
     encoder: Option<gst::Element>,
@@ -195,6 +197,8 @@ impl Captura {
         let teste = j.id == plataforma::TESTE;
         let vb = if teste {
             plataforma::video_de_teste(q)?
+        } else if j.e_camera() {
+            plataforma::montar_camera(j, q)?
         } else {
             plataforma::montar_video(j, q, parar.clone(), move |m| {
                 let _ = t.send(Evento::Fim(n, m));
@@ -231,7 +235,7 @@ impl Captura {
         gst::Element::link_many([vb.upcast_ref(), &parse, saida.upcast_ref::<gst::Element>()])?;
 
         // Sem áudio ainda dá para transmitir; o painel mostra a falta.
-        let audio = if teste { plataforma::audio_de_teste(parar.clone()) } else {
+        let audio = if teste { plataforma::audio_de_teste(parar.clone()) } else if j.e_camera() { Ok(None) } else {
             let t = tx.clone();
             plataforma::montar_audio(j, parar.clone(), move || {
                 let _ = t.send(Evento::Refazer(n));
@@ -265,15 +269,17 @@ impl Captura {
         }
 
         let t = tx.clone();
+        let camera = j.e_camera();
         pipeline.bus().unwrap().set_sync_handler(move |_, m| {
             if let gst::MessageView::Error(e) = m.view() {
                 anotar!("gstreamer: {} ({:?})", e.error(), e.debug());
-                let _ = t.send(Evento::Fim(n, format!("falha na captura: {}", e.error())));
+                let motivo = if camera { CAMERA_OCUPADA.to_string() } else { format!("falha na captura: {}", e.error()) };
+                let _ = t.send(Evento::Fim(n, motivo));
             }
             gst::BusSyncReply::Drop
         });
         let c = Self { pipeline, encoder, saida, parar, quadros, q, kbps: q.kbps };
-        c.pipeline.set_state(gst::State::Playing).map_err(|_| anyhow!("não foi possível iniciar a captura"))?;
+        c.pipeline.set_state(gst::State::Playing).map_err(|_| anyhow!(if camera { CAMERA_OCUPADA } else { "não foi possível iniciar a captura" }))?;
         Ok((c, com_audio))
     }
 

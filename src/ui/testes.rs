@@ -98,6 +98,29 @@ fn quem_transmite_liga_e_desliga_a_propria_imagem() {
     assert!(h.query_by_label("Silenciar").is_none(), "a própria transmissão não tem som para regular");
 }
 
+fn camera() -> Janela {
+    Janela { id: "camera:/dev/video0".into(), titulo: "Webcam HD".into(), app: "Câmera".into(), pid: 0 }
+}
+
+#[test]
+fn camera_aparece_mesmo_sem_janelas_e_so_vai_ao_ar_ao_confirmar() {
+    let (a, rx) = app(Painel::default());
+    let mut h = janela([1120.0, 720.0], a);
+    clicar(&mut h, "Transmitir");
+    {
+        let mut v = h.state().vitrine.lock().unwrap();
+        (v.janelas, v.cameras) = (Some(Err("sem sessão".into())), vec![camera()]);
+    }
+    h.run_steps(4);
+    clicar(&mut h, "Câmeras (1)");
+    clicar(&mut h, "Webcam HD");
+    assert!(rx.try_recv().is_err());
+    // Há outro "Transmitir" na barra, atrás do seletor.
+    h.get_all_by_role_and_label(Button, "Transmitir").last().unwrap().click();
+    h.run_steps(4);
+    assert!(matches!(rx.try_recv(), Ok(Evento::Transmitir(j, _)) if j == camera()));
+}
+
 #[test]
 fn link_errado_explica_e_nao_sai_da_pagina() {
     let (mut a, rx) = app(Painel::default());
@@ -250,6 +273,7 @@ fn imagens() {
         ("vendo", vendo.clone(), Sala, false, g),
         ("janelas", parado.clone(), Sala, true, g),
         ("telas", ao_vivo.clone(), Sala, true, g),
+        ("cameras", parado.clone(), Sala, true, g),
         ("entrar", visita, Entrar, false, g),
         ("ajustes", parado.clone(), Ajustes, false, [1120.0, 1240.0]),
         ("faixas", Painel { aviso: Some("falha na captura: a janela foi fechada".into()), ..parado.clone() }, Sala, false, g),
@@ -280,7 +304,11 @@ fn imagens() {
         if sel {
             let p = h.state().painel.lock().unwrap().clone();
             h.state_mut().abrir_seletor(&p);
-            if nome == "telas" {
+            if nome == "cameras" {
+                h.state_mut().aba = Aba::Cameras;
+                h.state().vitrine.lock().unwrap().cameras = vec![camera()];
+                h.state_mut().escolhida = Some(camera());
+            } else if nome == "telas" {
                 h.state_mut().aba = Aba::Telas;
             } else {
                 h.state_mut().escolhida = Some(Janela { id: "2".into(), ..Default::default() });

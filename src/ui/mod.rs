@@ -450,6 +450,7 @@ impl App {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         ui.add(egui::Label::new(forte(format!("No ar: {}", atual.nome()), 15.5)).truncate());
                         let som = match (p.com_audio, atual.tela()) {
+                            _ if atual.e_camera() => "só a imagem",
                             (false, _) => "sem som",
                             (_, Some(_)) => "som do computador, menos o Discord",
                             _ => "com o som do app",

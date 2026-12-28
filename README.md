@@ -3,7 +3,8 @@
 Um projeto da cyberhex.
 
 Transmite uma janela ou jogo, só com o som dele, direto para os amigos (P2P).
-Também transmite a tela inteira, com todo o som do computador menos o do Discord.
+Também transmite a tela inteira, com todo o som do computador menos o do Discord,
+ou uma câmera, só com a imagem.
 Eles assistem pelo navegador ou pelo app, por um link, e quem está no app pode
 transmitir na mesma sala. Cada um escolhe quais transmissões ver, várias ao mesmo
 tempo se quiser, com volume próprio para cada uma.

@@ -8,12 +8,10 @@
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Copiar link da sala".
 
 **Novidades**
-- Seu nome agora fica na lateral, à mão em qualquer página, e os amigos veem a mudança na hora. Antes, ela às vezes só aparecia ao sair e voltar para a sala.
-- Quem para de assistir não volta sozinho para a transmissão.
-- Mais chance de conectar: se o servidor que informa o seu endereço público não responder, o app usa outro.
-- O registro do app agora diz se a sua rede ajuda ou atrapalha a conexão direta, sem mostrar endereços.
+- Transmita a sua câmera: ela tem aba própria ao escolher o que transmitir. Vai só a imagem, no lugar do jogo ou da tela, e a câmera só liga quando você confirma.
+- Quem transmite pode ver a própria transmissão, do jeito que os amigos a recebem. É o botão com o olho, na barra de baixo.
 
-Quem tem a 0.4 ou a 0.5 recebe esta versão sozinho.
+Quem tem uma versão instalada recebe esta sozinho.
 
 Quem entra na sala pode ver o seu endereço IP, porque a conexão é direta.
 

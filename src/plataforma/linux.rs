@@ -583,7 +583,14 @@ impl Drop for Piscina {
 }
 
 /// Encoders H.264 em ordem de preferência.
-fn encoder(q: Qualidade) -> Result<String> {
+/// Encoder para imagens NV12 que já estão na memória comum.
+pub fn codificar_da_memoria(q: Qualidade) -> Result<String> {
+    encoder(q, false)
+}
+
+/// `gl` diz se os quadros chegam em texturas OpenGL.
+fn encoder(q: Qualidade, gl: bool) -> Result<String> {
+    let baixar = if gl { "video/x-raw(memory:GLMemory) ! gldownload ! " } else { "" };
     let tem = |n: &str| gst::ElementFactory::find(n).is_some();
     let k = q.kbps;
     // Os drivers atuais só aceitam os modos p1 a p7. No GStreamer 1.24 quem os
@@ -612,16 +619,15 @@ fn encoder(q: Qualidade) -> Result<String> {
                 ("repeat-sequence-header", "true".into()),
             ],
         )?;
-        format!("video/x-raw(memory:GLMemory),format=NV12 ! {e}")
+        if gl { format!("video/x-raw(memory:GLMemory),format=NV12 ! {e}") } else { e }
     } else if tem("vah264enc") {
         format!(
-            "video/x-raw(memory:GLMemory) ! gldownload ! vapostproc ! \
+            "{baixar}vapostproc ! \
              vah264enc name=enc rate-control=cbr bitrate={k} key-int-max=1024 b-frames=0 ref-frames=1 target-usage=6"
         )
     } else if tem("x264enc") {
         format!(
-            "video/x-raw(memory:GLMemory) ! gldownload ! \
-             x264enc name=enc tune=zerolatency speed-preset=veryfast bitrate={k} key-int-max=1024"
+            "{baixar}x264enc name=enc tune=zerolatency speed-preset=veryfast bitrate={k} key-int-max=1024"
         )
     } else {
         bail!("nenhum encoder H.264 do GStreamer instalado");
@@ -635,7 +641,7 @@ pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar:
             "appsrc name=fonte is-live=true format=time do-timestamp=true max-buffers=2 leaky-type=downstream ! \
              glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=RGBA ! glcolorscale ! \
              capsfilter name=tamanho ! glcolorconvert ! {}",
-            encoder(q)?
+            encoder(q, true)?
         ),
         true,
     )?;

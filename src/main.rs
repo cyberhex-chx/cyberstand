@@ -104,6 +104,11 @@ fn achar(alvo: &str) -> Result<plataforma::Janela> {
         // O teste não captura nada, então roda até sem sessão gráfica.
         return Ok(plataforma::Janela::de_teste());
     }
+    // Sem sessão gráfica não há janelas, mas a câmera continua valendo.
+    let cameras = plataforma::cameras();
+    if let Some(c) = cameras.iter().find(|c| c.id.to_lowercase() == alvo || c.titulo.to_lowercase().contains(&alvo) || alvo == "câmera" || alvo == "camera") {
+        return Ok(c.clone());
+    }
     plataforma::listar()?
         .into_iter()
         .find(|j| j.id.to_lowercase() == alvo || j.app.to_lowercase().contains(&alvo) || j.titulo.to_lowercase().contains(&alvo))
@@ -143,7 +148,7 @@ fn executar() -> Result<()> {
             })
         }
         Some("--listar") => {
-            for j in plataforma::listar()? {
+            for j in plataforma::cameras().into_iter().chain(plataforma::listar()?) {
                 println!("{}\tpid {}\t{}\t{}", j.id, j.pid, j.app, j.titulo);
             }
             Ok(())

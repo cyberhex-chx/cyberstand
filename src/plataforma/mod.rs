@@ -23,6 +23,9 @@ mod windows;
 #[cfg(windows)]
 pub use self::windows::*;
 
+mod camera;
+pub use camera::*;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Janela {
     /// Identificador da janela no sistema (HWND no Windows, handle no Wayland).
@@ -61,11 +64,18 @@ impl Janela {
         self.id.strip_prefix(TELA)
     }
 
+    pub fn e_camera(&self) -> bool {
+        self.id.starts_with(CAMERA)
+    }
+
     /// Nome mostrado à sala. É o do programa, porque o título da janela pode ser
     /// íntimo; o gamescope é exceção, já que o título dele é o nome do jogo.
     pub fn nome(&self) -> &str {
         if self.tela().is_some() {
             "Tela inteira"
+        } else if self.e_camera() {
+            // O nome do aparelho pode ter o nome da pessoa.
+            "Câmera"
         } else if self.app == "gamescope" && !self.titulo.trim().is_empty() {
             &self.titulo
         } else {
@@ -264,6 +274,7 @@ mod testes {
         assert_eq!(j("gamescope", "Team Fortress 2").nome(), "Team Fortress 2");
         assert_eq!(j("gamescope", "").nome(), "gamescope");
         assert_eq!(j("discord", "conversa particular").nome(), "discord");
+        assert_eq!(Janela { id: "camera:/dev/video0".into(), ..j("Câmera", "iPhone de Fulano") }.nome(), "Câmera");
         assert_eq!(Janela::de_tela("DP-2", "Tela DP-2".into(), 1920, 1080).nome(), "Tela inteira");
     }
 

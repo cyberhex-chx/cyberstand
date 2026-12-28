@@ -21,6 +21,7 @@ pub enum Icone {
     SoVideo,
     Voltar,
     Olho,
+    Camera,
 }
 
 pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
@@ -112,6 +113,10 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
             quadro(3.0, 5.0, 21.0, 19.0);
             linha(&[(9.0, 5.0), (9.0, 19.0)]);
             linha(&[(16.5, 9.5), (14.0, 12.0), (16.5, 14.5)]);
+        }
+        Icone::Camera => {
+            quadro(2.5, 6.0, 15.5, 18.0);
+            linha(&[(15.5, 10.5), (21.5, 7.0), (21.5, 17.0), (15.5, 13.5)]);
         }
         Icone::Olho => {
             // Duas curvas que se encontram nos cantos, e a pupila.
