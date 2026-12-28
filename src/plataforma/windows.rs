@@ -1,9 +1,8 @@
 //! Captura no Windows: janela por Windows Graphics Capture e som por WASAPI
 //! process loopback (Windows 10 2004 ou mais novo), tudo em memória D3D11.
 
-use super::{elemento, openh264, tamanho_de_saida, OPUS, Janela, Qualidade};
+use super::{elemento, openh264, tamanho_de_saida, OPUS, PONTE, Janela, Qualidade};
 use anyhow::{bail, Result};
-use gst::prelude::*;
 use std::{
     ffi::c_void,
     sync::{
@@ -128,8 +127,7 @@ pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar:
         &format!(
             "{} ! video/x-raw(memory:D3D11Memory),framerate={}/1 ! d3d11convert add-borders=true ! \
              video/x-raw(memory:D3D11Memory),format=NV12,width={l},height={a},pixel-aspect-ratio=1/1 ! \
-             appsink name=capturado sync=false max-buffers=1 drop=true \
-             appsrc name=repetidor is-live=true format=time do-timestamp=true max-buffers=2 leaky-type=downstream ! {}",
+             {PONTE} ! {}",
             elemento(
                 "d3d11screencapturesrc",
                 &[
@@ -144,29 +142,12 @@ pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar:
         ),
         true,
     )?;
-    // O Windows só entrega quadros quando a janela muda. Sem repetir o último,
-    // quem entra com o jogo parado nunca recebe um quadro-chave.
-    let capturado = bin.by_name("capturado").unwrap().downcast::<gst_app::AppSink>().unwrap();
-    let repetidor = bin.by_name("repetidor").unwrap().downcast::<gst_app::AppSrc>().unwrap();
+    let b = bin.clone();
     std::thread::Builder::new().name("captura".into()).spawn(move || {
-        let mut ultimo: Option<gst::Buffer> = None;
-        while !parar.load(Ordering::Relaxed) {
-            if let Some(a) = capturado.try_pull_sample(gst::ClockTime::from_mseconds(100)) {
-                if repetidor.caps().as_deref() != a.caps() {
-                    repetidor.set_caps(a.caps_owned().as_ref());
-                }
-                ultimo = a.buffer_owned();
-            } else if !unsafe { IsWindow(Some(HWND(id as *mut c_void))) }.as_bool() {
-                return ao_fechar("a janela foi fechada".into());
-            }
-            if let Some(b) = &ultimo {
-                // Cópia rasa sem carimbo: o repetidor data com a hora do envio.
-                let mut b = b.copy();
-                let r = b.make_mut();
-                r.set_pts(gst::ClockTime::NONE);
-                r.set_dts(gst::ClockTime::NONE);
-                let _ = repetidor.push_buffer(b);
-            }
+        let aberta = || unsafe { IsWindow(Some(HWND(id as *mut c_void))) }.as_bool();
+        super::repetir(&b, || !parar.load(Ordering::Relaxed) && aberta());
+        if !parar.load(Ordering::Relaxed) {
+            ao_fechar("a janela foi fechada".into());
         }
     })?;
     Ok(bin)

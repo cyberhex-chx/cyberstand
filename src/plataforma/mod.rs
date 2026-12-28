@@ -72,6 +72,42 @@ pub fn elemento(nome: &str, opcoes: &[(&str, String)]) -> anyhow::Result<String>
     Ok(d)
 }
 
+/// Trecho de pipeline entre a captura e o encoder que `repetir` mantém vivo.
+#[cfg(any(windows, test))]
+pub const PONTE: &str = "appsink name=capturado sync=false async=false max-buffers=1 drop=true \
+    appsrc name=repetidor is-live=true format=time do-timestamp=true max-buffers=2 leaky-type=downstream";
+
+/// Repassa os quadros pela `PONTE` e repete o último quando a captura para. O
+/// Windows só entrega quadros quando a janela muda; sem isto, quem entra com o
+/// jogo parado nunca recebe um quadro-chave. Bloqueia até `continua` negar.
+#[cfg(any(windows, test))]
+pub fn repetir(bin: &gst::Bin, mut continua: impl FnMut() -> bool) {
+    use gst::prelude::*;
+    let capturado = bin.by_name("capturado").unwrap().downcast::<gst_app::AppSink>().unwrap();
+    let repetidor = bin.by_name("repetidor").unwrap().downcast::<gst_app::AppSrc>().unwrap();
+    let mut ultimo: Option<gst::Buffer> = None;
+    while continua() {
+        let antes = Instant::now();
+        if let Some(a) = capturado.try_pull_sample(gst::ClockTime::from_mseconds(100)) {
+            if repetidor.caps() != a.caps_owned() {
+                repetidor.set_caps(a.caps_owned().as_ref());
+            }
+            ultimo = a.buffer_owned();
+        } else {
+            // Antes de o pipeline iniciar, a espera acima retorna na hora.
+            std::thread::sleep(Duration::from_millis(100).saturating_sub(antes.elapsed()));
+        }
+        if let Some(b) = &ultimo {
+            // Cópia rasa sem carimbo: o repetidor data com a hora do envio.
+            let mut b = b.copy();
+            let r = b.make_mut();
+            r.set_pts(gst::ClockTime::NONE);
+            r.set_dts(gst::ClockTime::NONE);
+            let _ = repetidor.push_buffer(b);
+        }
+    }
+}
+
 /// Encoder por software incluído no pacote do Windows; último recurso.
 pub fn openh264(q: Qualidade) -> anyhow::Result<String> {
     let s = |v: &str| v.to_string();
@@ -172,6 +208,34 @@ mod testes {
         assert_eq!(j("gamescope", "Team Fortress 2").nome(), "Team Fortress 2");
         assert_eq!(j("gamescope", "").nome(), "gamescope");
         assert_eq!(j("discord", "conversa particular").nome(), "discord");
+    }
+
+    /// Uma janela parada entrega um único quadro.
+    #[test]
+    fn janela_parada_continua_gerando_quadros() {
+        use gst::prelude::*;
+        gst::init().unwrap();
+        let bin = gst::parse::bin_from_description(
+            &format!("appsrc name=janela is-live=true format=time do-timestamp=true caps=video/x-raw,format=GRAY8,width=4,height=4,framerate=30/1 ! {PONTE} ! identity"),
+            true,
+        )
+        .unwrap();
+        let p = gst::Pipeline::new();
+        // Igual ao da sala: espera o primeiro quadro para concluir a partida.
+        let saida = gst_app::AppSink::builder().sync(false).build();
+        p.add_many([bin.upcast_ref::<gst::Element>(), saida.upcast_ref()]).unwrap();
+        bin.link(&saida).unwrap();
+        let janela = bin.by_name("janela").unwrap().downcast::<gst_app::AppSrc>().unwrap();
+        let parar = Arc::new(AtomicBool::new(false));
+        let (b, pr) = (bin.clone(), parar.clone());
+        let fio = std::thread::spawn(move || repetir(&b, || !pr.load(Ordering::Relaxed)));
+        p.set_state(gst::State::Playing).unwrap();
+        janela.push_buffer(gst::Buffer::with_size(16).unwrap()).unwrap();
+        let quadros = (0..5).filter(|_| saida.try_pull_sample(gst::ClockTime::from_mseconds(800)).is_some()).count();
+        parar.store(true, Ordering::Relaxed);
+        fio.join().unwrap();
+        p.set_state(gst::State::Null).unwrap();
+        assert_eq!(quadros, 5);
     }
 
     /// Carimbos irregulares fazem o navegador esticar e cortar o som.
