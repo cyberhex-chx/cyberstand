@@ -1,0 +1,41 @@
+; Instalador do Windows. Só para o usuário atual, então não pede administrador.
+#ifndef Versao
+  #define Versao "0.0.0"
+#endif
+[Setup]
+AppId={{B4D2F0B5-6B0E-4C35-9C0B-6A5C1E7D93F2}
+AppName=cyberstand.
+AppVersion={#Versao}
+AppPublisher=cyberhex.
+AppPublisherURL=https://github.com/cyberhex-chx/cyberstand
+DefaultDirName={localappdata}\Programs\cyberstand
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0.19041
+SourceDir=..
+OutputDir=.
+OutputBaseFilename=cyberstand-windows-x64
+SetupIconFile=windows\cyberstand.ico
+UninstallDisplayIcon={app}\cyberstand.exe
+UninstallDisplayName=cyberstand.
+WizardStyle=modern
+Compression=lzma2/max
+SolidCompression=yes
+CloseApplications=yes
+[Languages]
+Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
+[Tasks]
+Name: "atalho"; Description: "Criar atalho na área de trabalho"
+[InstallDelete]
+; Plugins de uma versão anterior não podem se misturar com os novos.
+Type: filesandordirs; Name: "{app}\plugins"
+[Files]
+Source: "pacote\cyberstand\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+[Icons]
+Name: "{autoprograms}\cyberstand"; Filename: "{app}\cyberstand.exe"
+Name: "{autodesktop}\cyberstand"; Filename: "{app}\cyberstand.exe"; Tasks: atalho
+[Run]
+Filename: "{app}\cyberstand.exe"; Description: "Abrir o cyberstand."; Flags: nowait postinstall skipifsilent

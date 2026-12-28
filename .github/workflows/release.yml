@@ -1,15 +1,15 @@
-name: Windows
+name: Release
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 env:
   GST_VERSAO: 1.28.10
   AWS_LC_SYS_PREBUILT_NASM: 1
 jobs:
-  pacote:
+  windows:
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:
@@ -88,14 +88,64 @@ jobs:
           grep 'áudio:' c.log; tail -4 c.log
           [ "$(grep -c 'áudio: exclude' c.log)" = 2 ] && grep -q "áudio: exclude $pid" c.log || { echo "o Discord não foi excluído (pid $pid)"; r=1; }
           exit $r
-      - name: Compactar
-        run: cd pacote && 7z a -mx=7 ../cyberstand-windows-x64.zip cyberstand && ls -l ..
+      - name: Criar o instalador
+        run: |
+          versao=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Qp "-DVersao=$versao" windows/instalador.iss
+          ls -l *.exe
+      - name: Instalar, abrir e desinstalar
+        run: |
+          export MSYS2_ARG_CONV_EXCL='*'
+          ./cyberstand-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+          d="$(cygpath "$LOCALAPPDATA")/Programs/cyberstand"
+          export CYBERSTAND_CONFIG=$RUNNER_TEMP/d.json
+          "$d/cyberstand.exe" --listar | head -3
+          "$d/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART; sleep 5
+          [ ! -e "$d/cyberstand.exe" ]
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: cyberstand-windows-x64.zip
-      - name: Publicar release
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
+          path: cyberstand-windows-x64.exe
+          if-no-files-found: error
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo sh linux/dependencias.sh
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - name: Empacotar
+        run: linux/empacotar.sh target/release/cyberstand cyberstand-linux-x86_64.AppImage
+      - name: Testes
+        run: cargo test --locked
+      - name: Transmitir do AppImage e assistir no Chrome
+        run: |
+          export CYBERSTAND_CONFIG=$RUNNER_TEMP/a.json
+          echo '{"pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $CYBERSTAND_CONFIG
+          sudo mv /usr/lib/x86_64-linux-gnu/gstreamer-1.0 /tmp/gst-fora   # o AppImage precisa bastar sozinho
+          APPIMAGE_EXTRACT_AND_RUN=1 ./cyberstand-linux-x86_64.AppImage --transmitir teste > t.log 2>&1 &
+          sleep 8
+          r=0; node testes/navegador.mjs "$(command -v google-chrome)" "$(grep -m1 ^http t.log)" || r=1
+          head -5 t.log; tail -3 t.log
+          exit $r
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: cyberstand-linux-x86_64.AppImage
+          if-no-files-found: error
+  publicar:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: pacotes
+      - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" cyberstand-windows-x64.zip --title "cyberstand. $GITHUB_REF_NAME" --notes-file windows/NOTAS.md
+        run: gh release create "$GITHUB_REF_NAME" pacotes/* --title "cyberstand. $GITHUB_REF_NAME" --notes-file marca/NOTAS.md

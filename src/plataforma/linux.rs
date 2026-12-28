@@ -1,7 +1,7 @@
 //! Captura de janela por `ext-image-copy-capture-v1`: o compositor copia a
 //! janela direto para um DMABuf nosso, que vai ao encoder sem passar pela CPU.
 
-use super::{tamanho_de_saida, Janela, Qualidade, TELA};
+use super::{elemento, tamanho_de_saida, Janela, Qualidade, TELA};
 use anyhow::{anyhow, bail, Context, Result};
 use gst::prelude::*;
 use gst_allocators::prelude::*;
@@ -457,14 +457,33 @@ impl Drop for Piscina {
 fn encoder(q: Qualidade) -> Result<String> {
     let tem = |n: &str| gst::ElementFactory::find(n).is_some();
     let k = q.kbps;
-    Ok(if tem("nvh264enc") {
+    // Os drivers atuais só aceitam os modos p1 a p7. No GStreamer 1.24 quem os
+    // conhece é o nvcudah264enc; depois ele virou o próprio nvh264enc.
+    let nvidia = ["nvh264enc", "nvcudah264enc"].into_iter().find(|n| elemento(n, &[("preset", "p4".into())]).is_ok_and(|d| d.contains("p4")));
+    Ok(if let Some(nvidia) = nvidia {
         // VBV de ~2,5 quadros: evita rajadas que estouram a fila do roteador.
         let vbv = k * 5 / 2 / q.fps;
-        format!(
-            "video/x-raw(memory:GLMemory),format=NV12 ! nvh264enc name=enc preset=p4 tune=ultra-low-latency \
-             zerolatency=true rc-mode=cbr bitrate={k} vbv-buffer-size={vbv} gop-size=-1 bframes=0 \
-             spatial-aq=true repeat-sequence-header=true"
-        )
+        let e = elemento(
+            nvidia,
+            &[
+                ("name", "enc".into()),
+                ("preset", "p4".into()),
+                ("tune", "ultra-low-latency".into()),
+                ("zerolatency", "true".into()),
+                // Os dois encoders dão nomes diferentes às mesmas opções.
+                ("rc-mode", "cbr".into()),
+                ("rate-control", "cbr".into()),
+                ("zero-reorder-delay", "true".into()),
+                ("b-frames", "0".into()),
+                ("bitrate", k.to_string()),
+                ("vbv-buffer-size", vbv.to_string()),
+                ("gop-size", "-1".into()),
+                ("bframes", "0".into()),
+                ("spatial-aq", "true".into()),
+                ("repeat-sequence-header", "true".into()),
+            ],
+        )?;
+        format!("video/x-raw(memory:GLMemory),format=NV12 ! {e}")
     } else if tem("vah264enc") {
         format!(
             "video/x-raw(memory:GLMemory) ! gldownload ! vapostproc ! \
