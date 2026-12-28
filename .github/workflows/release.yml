@@ -85,7 +85,7 @@ jobs:
         run: |
           export CYBERSTAND_CONFIG=$RUNNER_TEMP/c.json
           echo '{"pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $CYBERSTAND_CONFIG
-          pacote/cyberstand/cyberstand.exe --transmitir "tela inteira" > c.log 2>&1 &
+          pacote/cyberstand/cyberstand.exe --transmitir "tela 1" > c.log 2>&1 &
           sleep 6
           # imitação: só o nome do processo importa
           cp /c/Windows/System32/PING.EXE Discord.exe
@@ -104,7 +104,7 @@ jobs:
           CYBERSTAND_CONFIG=$RUNNER_TEMP/Ana.json pacote/cyberstand/cyberstand.exe --transmitir teste > ana.log 2>&1 &
           sleep 6
           ./Discord.exe -n 60 127.0.0.1 > /dev/null &
-          CYBERSTAND_CONFIG=$RUNNER_TEMP/Bia.json pacote/cyberstand/cyberstand.exe --assistir "$(grep -m1 ^http ana.log)" "tela inteira" > bia.log 2>&1 &
+          CYBERSTAND_CONFIG=$RUNNER_TEMP/Bia.json pacote/cyberstand/cyberstand.exe --assistir "$(grep -m1 ^http ana.log)" "tela 1" > bia.log 2>&1 &
           sleep 30
           taskkill //F //IM cyberstand.exe; taskkill //F //IM Discord.exe
           tail -4 ana.log; grep -v 'na sala' bia.log | tail -12
