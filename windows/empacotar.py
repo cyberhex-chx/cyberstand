@@ -3,7 +3,7 @@ import pathlib, shutil, sys
 import pefile
 
 exe, gst, destino = map(pathlib.Path, sys.argv[1:4])
-PLUGINS = """coreelements app audioconvert audioresample audiotestsrc videotestsrc videoconvertscale
+PLUGINS = """coreelements app audioconvert audioresample audiotestsrc videotestsrc videoconvertscale videorate
 opus rtp rtpmanager webrtc nice dtls srtp sctp videoparsersbad openh264
 d3d11 nvcodec amfcodec qsv mediafoundation wasapi2 volume replaygain audiomixer jpeg""".split()
 

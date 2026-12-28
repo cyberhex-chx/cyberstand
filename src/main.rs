@@ -104,6 +104,9 @@ fn achar(alvo: &str) -> Result<plataforma::Janela> {
         // O teste não captura nada, então roda até sem sessão gráfica.
         return Ok(plataforma::Janela::de_teste());
     }
+    if alvo == plataforma::CAMERA_DE_TESTE {
+        return Ok(plataforma::Janela { id: alvo, app: "Câmera".into(), ..Default::default() });
+    }
     // Sem sessão gráfica não há janelas, mas a câmera continua valendo.
     let cameras = plataforma::cameras();
     if let Some(c) = cameras.iter().find(|c| c.id.to_lowercase() == alvo || c.titulo.to_lowercase().contains(&alvo) || alvo == "câmera" || alvo == "camera") {

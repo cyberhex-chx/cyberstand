@@ -8,6 +8,9 @@ use gst::prelude::*;
 /// Prefixo do id quando o que se transmite é uma câmera.
 pub const CAMERA: &str = "camera:";
 
+/// Câmera simulada, para conferir o pacote onde não há câmera nenhuma.
+pub const CAMERA_DE_TESTE: &str = "camera:teste";
+
 const PROVEDOR: &str = if cfg!(windows) { "mfdeviceprovider" } else { "v4l2deviceprovider" };
 
 fn dispositivos() -> Vec<gst::Device> {
@@ -83,6 +86,9 @@ fn melhor(formatos: &[Formato], q: Qualidade) -> Option<Formato> {
 }
 
 pub fn montar_camera(j: &Janela, q: Qualidade) -> Result<gst::Bin> {
+    if j.id == CAMERA_DE_TESTE {
+        return montar(simulada(true)?, &SIMULADA, q);
+    }
     let d = dispositivos().into_iter().find(|d| id(d) == j.id).ok_or_else(|| anyhow!("a câmera não está mais ligada"))?;
     let f = melhor(&formatos(&d.caps().unwrap_or_else(gst::Caps::new_empty)), q).ok_or_else(|| anyhow!("a câmera não oferece um formato conhecido"))?;
     crate::anotar!("câmera: {}x{} {:.0} fps {}", f.largura, f.altura, quadros(f.fps), if f.jpeg { "jpeg" } else { "cru" });
@@ -118,6 +124,14 @@ fn montar(camera: gst::Element, f: &Formato, q: Qualidade) -> Result<gst::Bin> {
         bail!("a câmera recusou o formato que ela mesma anunciou");
     }
     Ok(bin)
+}
+
+const SIMULADA: Formato = Formato { jpeg: true, largura: 640, altura: 480, fps: gst::Fraction::new_raw(30, 1) };
+
+fn simulada(jpeg: bool) -> Result<gst::Element> {
+    let (cor, fim) = if jpeg { ("I420", "jpegenc") } else { ("YUY2", "identity") };
+    let d = format!("videotestsrc is-live=true ! video/x-raw,format={cor},width=640,height=480,framerate=30/1 ! {fim}");
+    Ok(gst::parse::bin_from_description(&d, true)?.upcast())
 }
 
 #[cfg(test)]
@@ -158,10 +172,8 @@ mod testes {
     fn camera_vira_h264() {
         gst::init().unwrap();
         for jpeg in [false, true] {
-            let f = Formato { jpeg, largura: 640, altura: 480, fps: gst::Fraction::new(30, 1) };
-            let d = format!("videotestsrc is-live=true ! video/x-raw,format={},width=640,height=480,framerate=30/1 ! {}", if jpeg { "I420" } else { "YUY2" }, if jpeg { "jpegenc" } else { "identity" });
-            let falsa = gst::parse::bin_from_description(&d, true).unwrap();
-            let bin = montar(falsa.upcast(), &f, Qualidade { altura_max: 360, fps: 30, kbps: 1000 }).unwrap();
+            let f = Formato { jpeg, ..SIMULADA };
+            let bin = montar(simulada(jpeg).unwrap(), &f, Qualidade { altura_max: 360, fps: 30, kbps: 1000 }).unwrap();
             let p = gst::Pipeline::new();
             let saida = gst_app::AppSink::builder().sync(false).caps(&caps("video/x-h264")).build();
             p.add_many([bin.upcast_ref::<gst::Element>(), saida.upcast_ref()]).unwrap();
