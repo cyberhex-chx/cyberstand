@@ -1,4 +1,4 @@
-//! Apresentação entre host e espectadores: só as ofertas de conexão passam
+//! Apresentação entre quem transmite e quem assiste: só as ofertas de conexão passam
 //! por aqui, cifradas com uma chave derivada do segredo do link. O broker vê
 //! bytes opacos; vídeo e áudio nunca passam por ele.
 
@@ -9,7 +9,7 @@ use aes_gcm::{
 };
 use anyhow::{anyhow, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use rumqttc::{Client, Event, MqttOptions, Packet, QoS, Transport};
+use rumqttc::{Client, Event, MqttOptions, Packet, QoS, SubscribeFilter, Transport};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -46,18 +46,26 @@ impl Cofre {
 pub struct Sinal {
     cofre: Arc<Cofre>,
     clientes: Vec<Client>,
-    topico_saida: String,
+    aos_que_assistem: String,
+    aos_que_transmitem: String,
     conectados: Arc<AtomicUsize>,
     fim: Arc<AtomicBool>,
 }
 
+/// Para quem a mensagem foi escrita. Cada app na sala lê as duas direções.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Direcao {
+    AQuemTransmite,
+    AQuemAssiste,
+}
+
 impl Sinal {
     /// Usa todos os brokers ao mesmo tempo: basta um funcionar.
-    pub fn novo(segredo: &str, brokers: &[Broker], ao_receber: impl Fn(Value) + Send + Sync + 'static) -> Result<Self> {
+    pub fn novo(segredo: &str, brokers: &[Broker], ao_receber: impl Fn(Direcao, Value) + Send + Sync + 'static) -> Result<Self> {
         let seg = URL_SAFE_NO_PAD.decode(segredo).map_err(|_| anyhow!("segredo da sala inválido"))?;
         let cofre = Arc::new(Cofre::novo(&seg));
         let sala: String = hash("topico:", &seg)[..16].iter().map(|b| format!("{b:02x}")).collect();
-        let (entrada, topico_saida) = (format!("arq1/{sala}/h"), format!("arq1/{sala}/e"));
+        let (aos_que_transmitem, aos_que_assistem) = (format!("arq1/{sala}/h"), format!("arq1/{sala}/e"));
         let vistos = Arc::new(Mutex::new(VecDeque::<String>::new()));
         let ao_receber = Arc::new(ao_receber);
         let (conectados, fim) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
@@ -77,8 +85,8 @@ impl Sinal {
             }
             let (cliente, mut conexao) = Client::new(o, 256);
             clientes.push(cliente.clone());
-            let (cofre, vistos, ao_receber, entrada, conectados, fim) =
-                (cofre.clone(), vistos.clone(), ao_receber.clone(), entrada.clone(), conectados.clone(), fim.clone());
+            let (cofre, vistos, ao_receber, entradas, conectados, fim) =
+                (cofre.clone(), vistos.clone(), ao_receber.clone(), [aos_que_transmitem.clone(), aos_que_assistem.clone()], conectados.clone(), fim.clone());
             std::thread::Builder::new().name("sinal".into()).spawn(move || {
                 let mut no_ar = false;
                 for ev in conexao.iter() {
@@ -87,13 +95,13 @@ impl Sinal {
                     }
                     match ev {
                         Ok(Event::Incoming(Packet::ConnAck(_))) => {
-                            let _ = cliente.try_subscribe(&entrada, QoS::AtMostOnce);
+                            let _ = cliente.try_subscribe_many(entradas.iter().map(|t| SubscribeFilter::new(t.clone(), QoS::AtMostOnce)));
                         }
                         Ok(Event::Incoming(Packet::SubAck(_))) => {
                             if !std::mem::replace(&mut no_ar, true) {
                                 conectados.fetch_add(1, Ordering::Relaxed);
                             }
-                            ao_receber(json!({"t": "pronto"}));
+                            ao_receber(Direcao::AQuemTransmite, json!({"t": "pronto"}));
                         }
                         Ok(Event::Incoming(Packet::Publish(p))) => {
                             let Some(v) = cofre.abrir(&p.payload) else { continue };
@@ -107,7 +115,8 @@ impl Sinal {
                                 h.pop_front();
                             }
                             drop(h);
-                            ao_receber(v);
+                            let direcao = if p.topic == entradas[0] { Direcao::AQuemTransmite } else { Direcao::AQuemAssiste };
+                            ao_receber(direcao, v);
                         }
                         Err(_) => {
                             if std::mem::replace(&mut no_ar, false) {
@@ -120,7 +129,7 @@ impl Sinal {
                 }
             })?;
         }
-        Ok(Self { cofre, clientes, topico_saida, conectados, fim })
+        Ok(Self { cofre, clientes, aos_que_assistem, aos_que_transmitem, conectados, fim })
     }
 
     pub fn conectados(&self) -> usize {
@@ -129,11 +138,19 @@ impl Sinal {
 
     /// `para` vazio fala com a sala toda.
     pub fn enviar(&self, para: &str, mut v: Value) {
-        v["i"] = json!(format!("{:016x}", rand::random::<u64>()));
         v["p"] = json!(para);
+        self.publicar(&self.aos_que_assistem, v);
+    }
+
+    pub fn pedir(&self, v: Value) {
+        self.publicar(&self.aos_que_transmitem, v);
+    }
+
+    fn publicar(&self, topico: &str, mut v: Value) {
+        v["i"] = json!(format!("{:016x}", rand::random::<u64>()));
         let b = self.cofre.fechar(&v);
         for c in &self.clientes {
-            let _ = c.try_publish(&self.topico_saida, QoS::AtMostOnce, false, b.clone());
+            let _ = c.try_publish(topico, QoS::AtMostOnce, false, b.clone());
         }
     }
 }

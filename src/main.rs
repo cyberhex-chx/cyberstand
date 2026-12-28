@@ -1,7 +1,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod assistir;
 mod config;
 mod espectador;
+mod palco;
 mod plataforma;
 mod sala;
 mod sinal;
@@ -54,6 +56,19 @@ fn main() -> Result<()> {
     r
 }
 
+/// A janela ou tela cujo id, app ou título contém o texto.
+fn achar(alvo: &str) -> Result<plataforma::Janela> {
+    let alvo = alvo.to_lowercase();
+    if alvo == plataforma::TESTE {
+        // O teste não captura nada, então roda até sem sessão gráfica.
+        return Ok(plataforma::Janela::de_teste());
+    }
+    plataforma::listar()?
+        .into_iter()
+        .find(|j| j.id.to_lowercase() == alvo || j.app.to_lowercase().contains(&alvo) || j.titulo.to_lowercase().contains(&alvo))
+        .ok_or_else(|| anyhow!("nenhuma janela com \"{alvo}\""))
+}
+
 fn executar() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(target_os = "linux")]
@@ -78,18 +93,13 @@ fn executar() -> Result<()> {
         }
         // Sem interface: transmite a janela cujo app, título ou id contém o texto.
         Some("--transmitir") => {
-            let alvo = args.get(1).ok_or_else(|| anyhow!("uso: --transmitir <app ou título>"))?.to_lowercase();
+            let alvo = args.get(1).ok_or_else(|| anyhow!("uso: --transmitir <app ou título>"))?;
             let cfg = Config::carregar()?;
             let porta = servir_pagina()?;
-            // O teste não captura nada, então roda até sem sessão gráfica.
-            let opcoes = if alvo == plataforma::TESTE { vec![plataforma::Janela::de_teste()] } else { plataforma::listar()? };
-            let j = opcoes
-                .into_iter()
-                .find(|j| j.id.to_lowercase() == alvo || j.app.to_lowercase().contains(&alvo) || j.titulo.to_lowercase().contains(&alvo))
-                .ok_or_else(|| anyhow!("nenhuma janela com \"{alvo}\""))?;
+            let j = achar(alvo)?;
             println!("{}", cfg.link(porta));
             let q = Qualidade { altura_max: cfg.altura_max, fps: cfg.fps, kbps: cfg.kbps };
-            let sala = Sala::abrir(cfg)?;
+            let sala = Sala::abrir(cfg, std::sync::Arc::new(|| {}))?;
             sala.tx.send(Evento::Transmitir(j, q))?;
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(1));
@@ -100,7 +110,40 @@ fn executar() -> Result<()> {
                 }
             }
         }
+        // Sem interface: entra na sala do link, assiste a tudo e mostra números.
+        // Com um segundo argumento, transmite aquilo na mesma sala.
+        Some("--assistir") => {
+            let link = args.get(1).ok_or_else(|| anyhow!("uso: --assistir <link> [app ou título]"))?.clone();
+            let cfg = Config::carregar()?;
+            let q = Qualidade { altura_max: cfg.altura_max, fps: cfg.fps, kbps: cfg.kbps };
+            let sala = Sala::abrir(cfg, std::sync::Arc::new(|| {}))?;
+            sala.tx.send(Evento::Entrar(Some(link)))?;
+            if let Some(alvo) = args.get(2) {
+                sala.tx.send(Evento::Transmitir(achar(alvo)?, q))?;
+            }
+            let mut antes = std::collections::HashMap::new();
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let p = sala.painel.lock().unwrap().clone();
+                if let Some(a) = p.aviso {
+                    return Err(anyhow!(a));
+                }
+                for t in &p.transmissoes {
+                    if !t.vendo {
+                        sala.tx.send(Evento::Assistir(t.id.clone(), true))?;
+                    }
+                    let n = t.imagem.as_ref().map_or(0, |i| i.numero.load(std::sync::atomic::Ordering::Relaxed));
+                    let quadros = n.saturating_sub(antes.insert(t.id.clone(), n).unwrap_or(0));
+                    let caps = t.imagem.as_ref().and_then(|i| i.quadro.lock().unwrap().as_ref().and_then(|q| q.caps_owned()));
+                    let tamanho = caps.and_then(|c| gst_video::VideoInfo::from_caps(&c).ok()).map(|i| format!("{}×{}", i.width(), i.height()));
+                    println!("{} ({}): {quadros} fps, {}, ligada {}, {:?}", t.quem, t.app, tamanho.unwrap_or_default(), t.ligada, t.problema);
+                }
+                println!("na sala: {:?}", p.pessoas.iter().map(|p| (&p.nome, p.assistindo)).collect::<Vec<_>>());
+            }
+        }
+        // Abre já dentro da sala do link.
+        Some(link) if link.contains('#') => ui::abrir(Config::carregar()?, servir_pagina()?, args.first().cloned()),
         Some(a) => Err(anyhow!("opção desconhecida: {a} (use --listar ou --transmitir)")),
-        None => ui::abrir(Config::carregar()?, servir_pagina()?),
+        None => ui::abrir(Config::carregar()?, servir_pagina()?, None),
     }
 }

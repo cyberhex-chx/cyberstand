@@ -33,6 +33,10 @@ pub struct Janela {
     pub pid: u32,
 }
 
+/// Se este app está tocando a transmissão de alguém. Quem transmite a tela
+/// inteira precisa deixar esse som de fora, senão a sala ouve o próprio eco.
+pub static ASSISTINDO: AtomicBool = AtomicBool::new(false);
+
 /// Transmissão de teste: imagem e tom gerados no próprio app, sem capturar nada
 /// nem tocar som neste computador.
 pub const TESTE: &str = "teste";

@@ -12,9 +12,14 @@ use std::{
 };
 use windows::{
     core::{BOOL, PWSTR},
+    core::Interface,
     Win32::{
         Foundation::{CloseHandle, HWND, LPARAM, RECT, TRUE},
         Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO},
+        Media::Audio::{
+            eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        },
+        System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED},
         System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS},
         Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS},
         System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION},
@@ -72,23 +77,28 @@ fn area_do_monitor(m: HMONITOR) -> Option<RECT> {
     unsafe { GetMonitorInfoW(m, &mut i) }.as_bool().then_some(i.rcMonitor)
 }
 
-/// Processo principal do Discord, o que não é filho de outro Discord.
-fn raiz_do_discord() -> Option<u32> {
-    let mut discords = std::collections::BTreeMap::new();
+/// Todos os processos: o pai e o nome do executável de cada um.
+fn processos() -> std::collections::BTreeMap<u32, (u32, String)> {
+    let mut v = std::collections::BTreeMap::new();
     unsafe {
-        let s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return v };
         let mut p = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut tem = Process32FirstW(s, &mut p).is_ok();
         while tem {
             let n = p.szExeFile.iter().position(|c| *c == 0).unwrap_or(p.szExeFile.len());
-            if e_discord(&String::from_utf16_lossy(&p.szExeFile[..n])) {
-                discords.insert(p.th32ProcessID, p.th32ParentProcessID);
-            }
+            v.insert(p.th32ProcessID, (p.th32ParentProcessID, String::from_utf16_lossy(&p.szExeFile[..n])));
             tem = Process32NextW(s, &mut p).is_ok();
         }
         let _ = CloseHandle(s);
     }
-    discords.iter().find(|(_, pai)| !discords.contains_key(pai)).map(|(pid, _)| *pid)
+    v
+}
+
+/// Processo principal do Discord, o que não é filho de outro Discord.
+fn raiz_do_discord() -> Option<u32> {
+    let mut p = processos();
+    p.retain(|_, (_, nome)| e_discord(nome));
+    p.iter().find(|(_, (pai, _))| !p.contains_key(pai)).map(|(pid, _)| *pid)
 }
 
 pub fn listar() -> Result<Vec<Janela>> {
@@ -206,32 +216,117 @@ pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar:
     Ok(bin)
 }
 
-/// O Windows isola ou exclui um processo por captura, e o alvo é fixo. Na tela
-/// inteira, abrir ou reabrir o Discord exige refazer a captura.
+/// Programas com som aberto agora, menos o Discord e nós.
+fn com_som() -> std::collections::BTreeSet<u32> {
+    let ler = || -> windows::core::Result<std::collections::BTreeSet<u32>> {
+        let mut v = std::collections::BTreeSet::new();
+        unsafe {
+            // Já iniciado nesta thread não é erro.
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let lista: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let saidas = lista.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+            for i in 0..saidas.GetCount()? {
+                let g: IAudioSessionManager2 = saidas.Item(i)?.Activate(CLSCTX_ALL, None)?;
+                let sessoes = g.GetSessionEnumerator()?;
+                for k in 0..sessoes.GetCount()? {
+                    let s: IAudioSessionControl2 = sessoes.GetSession(k)?.cast()?;
+                    if s.GetState()? != AudioSessionStateExpired {
+                        v.insert(s.GetProcessId().unwrap_or(0));
+                    }
+                }
+            }
+        }
+        Ok(v)
+    };
+    let mut v = ler().unwrap_or_default();
+    let processos = processos();
+    let eu = std::process::id();
+    v.retain(|p| *p != 0 && *p != eu && processos.get(p).is_some_and(|(_, nome)| !e_discord(nome)));
+    // A captura inclui os filhos; um filho listado à parte sairia dobrado.
+    let todos = v.clone();
+    v.retain(|p| {
+        let (mut atual, mut voltas) = (*p, 0);
+        while let Some((pai, _)) = processos.get(&atual).filter(|_| voltas < 32) {
+            if todos.contains(pai) {
+                return false;
+            }
+            (atual, voltas) = (*pai, voltas + 1);
+        }
+        true
+    });
+    v
+}
+
+/// O que capturar quando a transmissão é a tela inteira.
+#[derive(PartialEq, Debug)]
+enum Som {
+    /// Tudo menos um processo e seus filhos. O Windows só aceita um.
+    TudoMenos(u32),
+    /// Com o Discord aberto e amigos tocando aqui, são dois a excluir: em vez
+    /// disso somamos os outros programas.
+    Soma(std::collections::BTreeSet<u32>),
+}
+
+impl Som {
+    fn agora() -> Self {
+        match (raiz_do_discord(), super::ASSISTINDO.load(Ordering::Relaxed)) {
+            (Some(_), true) => Self::Soma(com_som()),
+            (Some(d), false) => Self::TudoMenos(d),
+            // Sem Discord, excluir a nós mesmos equivale a capturar tudo.
+            (None, _) => Self::TudoMenos(std::process::id()),
+        }
+    }
+
+    /// Só vale refazer se algo que deveria estar (ou não) no som mudou.
+    fn serve_para(&self, novo: &Self) -> bool {
+        match (self, novo) {
+            (Self::Soma(a), Self::Soma(b)) => b.is_subset(a),
+            _ => self == novo,
+        }
+    }
+}
+
 pub fn montar_audio(j: &Janela, parar: Arc<AtomicBool>, refazer: impl Fn() + Send + 'static) -> Result<Option<gst::Bin>> {
-    let (modo, pid) = if j.tela().is_some() {
-        let discord = raiz_do_discord();
+    let captura = |modo: &str, pid: u32| {
+        format!(
+            "wasapi2src loopback=true loopback-mode={modo}-process-tree loopback-target-pid={pid} low-latency=true ! \
+             queue max-size-time=100000000 leaky=downstream ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2"
+        )
+    };
+    let fonte = if j.tela().is_some() {
+        let som = Som::agora();
+        eprintln!("áudio: {som:?}");
+        let d = match &som {
+            Som::TudoMenos(pid) => captura("exclude", *pid),
+            Som::Soma(pids) => {
+                // O silêncio mantém o som correndo mesmo sem programa nenhum.
+                let mut d = "audiomixer name=soma ! audio/x-raw,rate=48000,channels=2 \
+                    audiotestsrc is-live=true wave=silence ! audio/x-raw,rate=48000,channels=2 ! soma. "
+                    .to_string();
+                for p in pids {
+                    d += &format!("{} ! soma. ", captura("include", *p));
+                }
+                d
+            }
+        };
         std::thread::spawn(move || {
             while !parar.load(Ordering::Relaxed) {
-                if raiz_do_discord().is_some_and(|d| Some(d) != discord) {
+                if !som.serve_para(&Som::agora()) {
                     return refazer();
                 }
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
         });
-        // Sem Discord aberto, excluir a nós mesmos equivale a capturar tudo.
-        ("exclude", discord.unwrap_or_else(std::process::id))
+        d
     } else {
-        ("include", j.pid)
+        captura("include", j.pid)
     };
-    eprintln!("áudio: {modo} {pid}");
-    Ok(Some(gst::parse::bin_from_description(
-        &format!(
-            "wasapi2src loopback=true loopback-mode={modo}-process-tree loopback-target-pid={pid} low-latency=true ! \
-             queue max-size-time=100000000 leaky=downstream ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! {OPUS}"
-        ),
-        true,
-    )?))
+    // Na soma, a cadeia que segue o misturador precisa vir junto dele.
+    let d = match fonte.split_once(" audiotestsrc ") {
+        Some((mistura, ramos)) => format!("{} ! {OPUS} audiotestsrc {ramos}", mistura.trim_end()),
+        None => format!("{fonte} ! {OPUS}"),
+    };
+    Ok(Some(gst::parse::bin_from_description(&d, true)?))
 }
 
 /// O programa não tem console no Windows; sem isto um erro ao abrir seria mudo.

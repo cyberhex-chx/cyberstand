@@ -30,7 +30,7 @@ pub struct Espectador {
 }
 
 impl Espectador {
-    pub fn novo(id: &str, stun: &str, turn: &str, relogio: &gst::Clock, base: gst::ClockTime, tx: Sender<Evento>) -> Result<Arc<Self>> {
+    pub fn novo(id: &str, sessao: u64, stun: &str, turn: &str, relogio: &gst::Clock, base: gst::ClockTime, tx: Sender<Evento>) -> Result<Arc<Self>> {
         let pipeline = gst::parse::launch(
             "webrtcbin name=w bundle-policy=max-bundle latency=0 \
              appsrc name=v is-live=true format=time max-time=500000000 max-bytes=0 leaky-type=downstream ! \
@@ -70,10 +70,12 @@ impl Espectador {
             let p = gst::Promise::with_change_func(move |r| {
                 let Ok(Some(r)) = r else { return };
                 let Ok(o) = r.get::<WebRTCSessionDescription>("offer") else { return };
-                w2.emit_by_name::<()>("set-local-description", &[&o, &None::<gst::Promise>]);
                 if let Ok(sdp) = o.sdp().as_text() {
-                    let _ = t.send(Evento::Responder(eu, json!({"t": "oferta", "sdp": sdp})));
+                    let _ = t.send(Evento::Responder(eu, json!({"t": "oferta", "s": sessao, "sdp": sdp})));
                 }
+                // Só depois de enviar a oferta: daqui em diante saem candidatos ICE, e
+                // quem recebe ignora os de uma sessão que ainda não conhece.
+                w2.emit_by_name::<()>("set-local-description", &[&o, &None::<gst::Promise>]);
             });
             w.emit_by_name::<()>("create-offer", &[&None::<gst::Structure>, &p]);
             None
@@ -81,12 +83,12 @@ impl Espectador {
         let (t, eu) = (tx.clone(), id.to_string());
         webrtc.connect("on-ice-candidate", false, move |v| {
             let (m, c) = (v[1].get::<u32>().unwrap(), v[2].get::<String>().unwrap());
-            let _ = t.send(Evento::Responder(eu.clone(), json!({"t": "ice", "m": m, "c": c})));
+            let _ = t.send(Evento::Responder(eu.clone(), json!({"t": "ice", "s": sessao, "m": m, "c": c})));
             None
         });
         let (t, eu) = (tx.clone(), id.to_string());
         webrtc.connect_notify(Some("connection-state"), move |w, _| {
-            let _ = t.send(Evento::Conexao(eu.clone(), w.property("connection-state")));
+            let _ = t.send(Evento::Conexao(eu.clone(), sessao, w.property("connection-state")));
         });
         // O navegador pede quadro-chave quando perde a imagem.
         video.static_pad("src").unwrap().add_probe(gst::PadProbeType::EVENT_UPSTREAM, move |_, i| {

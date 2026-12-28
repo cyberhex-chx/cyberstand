@@ -29,7 +29,8 @@ struct Porta {
 enum Filtro {
     /// Só os descendentes deste processo.
     App(u32),
-    /// O computador inteiro, exceto o Discord.
+    /// O computador inteiro, exceto o Discord e as transmissões que assistimos
+    /// aqui, que voltariam como eco para a sala.
     MenosDiscord,
 }
 
@@ -138,7 +139,7 @@ fn ligar(core: &pw::core::CoreRc, g: &mut Grafo, meu: u32, filtro: Filtro, cache
         let entra = match filtro {
             Filtro::App(raiz) => *cache.entry(pid).or_insert_with(|| descende_de(pid, raiz)),
             Filtro::MenosDiscord => {
-                saida.conhecida && !saida.derivada && !e_discord(&saida.nomes) && !*cache.entry(pid).or_insert_with(|| processo_e_discord(pid))
+                saida.conhecida && !saida.derivada && !e_discord(&saida.nomes) && pid != std::process::id() && !*cache.entry(pid).or_insert_with(|| processo_e_discord(pid))
             }
         };
         if !entra {

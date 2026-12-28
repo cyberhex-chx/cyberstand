@@ -48,25 +48,41 @@ input::placeholder{color:var(--cinza)}
 #laminas{display:flex;gap:5px}
 #laminas i{width:20px;height:14px;background:var(--branco);clip-path:polygon(30% 0,100% 0,70% 100%,0 100%)}
 #rodape{position:relative;color:var(--cinza);font-size:.9rem;margin:0}
-#tela{position:fixed;inset:0;background:#000}
+#tela{position:fixed;inset:0;background:#000;display:flex;flex-direction:column}
+#grade{flex:1;min-height:0;display:grid;gap:4px}
+.fonte{position:relative;min-width:0;min-height:0;overflow:hidden;background:#000}
+.fonte.destaque{position:absolute;inset:0;z-index:2}
 video{width:100%;height:100%;object-fit:contain;display:block}
-#barra{position:absolute;inset:auto 0 0;display:flex;gap:1rem;align-items:center;padding:3rem 1.2rem 1rem;background:linear-gradient(transparent,#000d);transition:opacity .25s}
-.quieto #barra{opacity:0}.quieto{cursor:none}
-#barra button{background:#3a3344}#barra button:hover{background:var(--roxo)}
-#app{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#numeros{color:#d2cdd9;font-variant-numeric:tabular-nums;font-size:.875rem;margin-right:auto}
-input[type=range]{width:9rem;accent-color:var(--lilas)}
-#controle{display:flex;align-items:center;gap:.6rem}
-#nivel{min-width:3.2em;text-align:right;color:#d2cdd9;font-variant-numeric:tabular-nums;font-size:.875rem}
-.reforco #nivel{color:var(--lilas);font-weight:700}
-#som{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:1.15rem;padding:.9rem 1.8rem}
+.recado{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:var(--cinza);padding:1rem}
+.barra{position:absolute;inset:auto 0 0;display:flex;gap:.8rem;align-items:center;padding:3rem 1rem .8rem;background:linear-gradient(transparent,#000d);transition:opacity .25s}
+.quieto .barra{opacity:0}.quieto{cursor:none}.fonte:focus-within .barra{opacity:1}
+.barra button{background:#3a3344;padding:.45rem .9rem;white-space:nowrap}.barra button:hover,.barra button[aria-pressed=true]{background:var(--roxo)}
+.titulo{display:flex;flex-direction:column;min-width:0;margin-right:auto;line-height:1.3}
+.titulo>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.titulo b{font-weight:700}
+.numeros{color:#d2cdd9;font-variant-numeric:tabular-nums;font-size:.875rem}
+input[type=range]{width:7rem;accent-color:var(--lilas)}
+.controle{display:flex;align-items:center;gap:.5rem}
+.nivel{min-width:3.2em;text-align:right;color:#d2cdd9;font-variant-numeric:tabular-nums;font-size:.875rem}
+.reforco .nivel{color:var(--lilas);font-weight:700}
+/* Transmissões da sala que a pessoa ainda não está vendo. */
+.lista{display:flex;flex-direction:column;gap:.5rem;margin:0 0 1.4rem;padding:0;max-height:38vh;overflow:auto}
+.lista button{display:flex;align-items:center;gap:1rem;width:100%;text-align:left;background:var(--grafite);padding:.7rem 1rem}
+.lista button:hover{background:var(--roxo)}
+.lista span{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.3;font-weight:450}
+.lista span>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lista small{color:#d2cdd9}
+#mais{display:flex;gap:.6rem;align-items:center;padding:.5rem 1rem;background:var(--carvao);overflow-x:auto}
+#mais .lista{flex-direction:row;margin:0;max-height:none;overflow:visible}
+#mais .lista button{width:auto;padding:.35rem .9rem}#mais .lista span{flex-direction:row;gap:.5rem;white-space:nowrap}
+#som{position:absolute;z-index:3;top:50%;left:50%;transform:translate(-50%,-50%);font-size:1.15rem;padding:.9rem 1.8rem}
 @media(max-width:720px),(max-aspect-ratio:1/1){
   #mago{right:-14vw;bottom:auto;top:4.2rem;height:min(48vh,92vw)}
   #fala{margin-top:auto;padding-bottom:1.6rem}
 }
 @media(max-height:520px){#mago{opacity:.35}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
-@media(max-width:640px){#numeros{display:none}input[type=range]{width:6rem}#app{margin-right:auto}}
+.estreita .numeros,.estreita .nivel{display:none}.estreita input[type=range]{width:4.5rem}.estreita .barra{gap:.4rem}.estreita .barra button{padding:.35rem .6rem;font-size:.85rem}
 </style>
 </head>
 <body>
@@ -80,20 +96,31 @@ input[type=range]{width:9rem;accent-color:var(--lilas)}
       <input id="nome" maxlength="24" autocomplete="nickname" placeholder="Seu nome" aria-label="Seu nome" required>
       <button>Entrar</button>
     </form>
+    <div id="escolha" class="lista" hidden></div>
     <div id="gente" hidden><span id="laminas" aria-hidden="true"></span><span id="quantos"></span></div>
   </div>
   <p id="rodape">Um projeto da cyberhex.</p>
 </main>
 <div id="tela" hidden>
-  <video id="v" playsinline autoplay></video>
+  <div id="grade"></div>
+  <div id="mais" hidden><span>Também na sala:</span><div id="outras" class="lista"></div></div>
   <button id="som" hidden>Ativar som</button>
-  <div id="barra">
-    <span id="app"></span><span id="numeros"></span>
-    <label id="controle"><span id="nivel">100%</span><input id="volume" type="range" min="0" max="300" step="5" value="100" list="marcas" aria-label="Volume"></label>
-    <datalist id="marcas"><option value="100"></option></datalist>
-    <button id="cheia">Tela cheia</button>
-  </div>
 </div>
+<datalist id="marcas"><option value="100"></option></datalist>
+<template id="molde">
+  <div class="fonte">
+    <video playsinline autoplay></video>
+    <p class="recado">Conectando</p>
+    <div class="barra">
+      <div class="titulo"><b></b><span class="numeros"></span></div>
+      <button class="mudo" aria-pressed="false">Silenciar</button>
+      <label class="controle"><span class="nivel">100%</span><input type="range" min="0" max="300" step="5" value="100" list="marcas"></label>
+      <button class="ampliar" aria-pressed="false">Ampliar</button>
+      <button class="fechar">Parar de ver</button>
+      <button class="cheia">Tela cheia</button>
+    </div>
+  </div>
+</template>
 <script>
 'use strict';
 const $ = i => document.getElementById(i), enc = new TextEncoder(), dec = new TextDecoder();
@@ -136,7 +163,7 @@ class Mqtt {
   publicar(bytes) { if (this.pronto) { const t = this.txt(this.publica), u = new Uint8Array(t.length + bytes.length); u.set(t); u.set(bytes, t.length); this.pacote(0x30, u); } }
 }
 
-let eu, nome, chave, linhas = [], vistos = [], pc = null, iceEspera = [], naSala = false, ice = [], ultimoSinal = 0;
+let eu, nome, chave, linhas = [], vistos = [], ultimoSinal = 0;
 
 const partes = location.hash.slice(1).split('&'), segredo = partes[0];
 const brokers = partes.slice(1).filter(p => p.startsWith('b=')).map(p => p.slice(2));
@@ -172,76 +199,19 @@ function ler(b) {
     await tratar(m);
   }).catch(e => console.error(e));
 }
-const oi = () => enviar({t: 'oi', nome});
+
+/* Cada pessoa transmitindo na sala é uma Fonte, com conexão, imagem e volume
+   próprios. Só abrimos conexão com as que a pessoa escolheu ver. */
+const fontes = new Map(), SUMIU = 35000;
+/* Antes da 0.3 só havia uma transmissão por sala, sem identificação. */
+const UNICA = 'unica';
+const oi = () => enviar({t: 'oi', nome, ver: [...fontes.values()].filter(f => f.quero).map(f => f.id)});
 function aoConectar() { oi(); }
-
-async function tratar(m) {
-  ultimoSinal = Date.now();
-  if (m.t === 'abriu') { if (!conectado()) recomecar(); }
-  else if (m.t === 'cheia') { naSala = false; dizer('Sala cheia', 'Todos os lugares estão ocupados. Você entra assim que alguém sair.', true); }
-  else if (m.t === 'fechou') { naSala = false; desligar(); dizer('A sala fechou', 'Deixe esta página aberta: ela volta sozinha quando a sala reabrir.', true); }
-  else if (m.t === 'caiu') recomecar();
-  else if (m.t === 'sala') {
-    naSala = true; lugares(m.gente);
-    ice = m.stun ? [{urls: 'stun:' + m.stun}] : [];
-    const t = /^(turns?):\/\/([^:]*):([^@]*)@(.+)$/.exec(m.turn || '');
-    if (t) ice.push({urls: `${t[1]}:${t[4]}`, username: decodeURIComponent(t[2]), credential: decodeURIComponent(t[3])});
-    $('app').textContent = m.no_ar || '';
-    if (!m.no_ar) { $('tela').hidden = true; dizer('Você está na sala', 'A transmissão aparece aqui assim que começar.'); }
-    else if (conectado()) $('tela').hidden = false;
-    else dizer('Conectando', 'Abrindo a conexão direta com quem está transmitindo.');
-  }
-  else if (m.t === 'oferta') await atender(m.sdp);
-  else if (m.t === 'ice') {
-    const c = {candidate: m.c, sdpMLineIndex: m.m};
-    if (pc && pc.remoteDescription) await pc.addIceCandidate(c).catch(() => {}); else iceEspera.push(c);
-  }
-}
-const conectado = () => pc && pc.connectionState === 'connected';
-function desligar() { if (pc) { pc.onconnectionstatechange = null; pc.close(); pc = null; } iceEspera = []; $('tela').hidden = true; }
-function recomecar() { desligar(); eu = aleatorio(); oi(); }
-
-async function atender(sdp) {
-  const espera = iceEspera; desligar();
-  const p = pc = new RTCPeerConnection({iceServers: ice, bundlePolicy: 'max-bundle'});
-  const midia = new MediaStream(); $('v').srcObject = midia;
-  p.ontrack = e => {
-    midia.addTrack(e.track);
-    // Na imagem, o menor buffer possível. No som, uma folga curta: na internet
-    // os pacotes chegam irregulares e um buffer zerado vira estalo.
-    const folga = e.track.kind === 'audio' ? 60 : 0;
-    try { e.receiver.jitterBufferTarget = folga; } catch {}
-    try { e.receiver.playoutDelayHint = folga / 1000; } catch {}
-  };
-  p.onicecandidate = e => e.candidate && e.candidate.candidate && enviar({t: 'ice', m: e.candidate.sdpMLineIndex, c: e.candidate.candidate});
-  p.onconnectionstatechange = () => {
-    if (p !== pc) return;
-    if (p.connectionState === 'connected') { $('tela').hidden = false; tocar(); }
-    if (p.connectionState === 'failed') {
-      enviar({t: 'tchau'}); desligar();
-      dizer('Não deu para conectar direto', 'A sua rede ou a de quem transmite bloqueia conexões P2P. Nova tentativa em instantes.', true);
-      setTimeout(recomecar, 5000);
-    }
-  };
-  await p.setRemoteDescription({type: 'offer', sdp});
-  const r = await p.createAnswer();
-  r.sdp = r.sdp.replace(/(a=fmtp:97 [^\r\n]*)/, (l) => /stereo=1/.test(l) ? l : l + ';stereo=1');
-  await p.setLocalDescription(r);
-  await enviar({t: 'resposta', sdp: p.localDescription.sdp});
-  for (const c of espera.concat(iceEspera)) await p.addIceCandidate(c).catch(() => {});
-  iceEspera = [];
-}
-async function tocar() {
-  const v = $('v');
-  try { v.muted = false; await v.play(); $('som').hidden = true; aplicarVolume(); }
-  catch { v.muted = true; $('som').hidden = false; v.play().catch(() => {}); }
-}
-
-$('som').onclick = tocar;
+const guardado = (k, v) => { try { if (v === undefined) return localStorage[k]; localStorage[k] = v; } catch {} };
 
 /* O <video> só vai até 100%. Acima disso o som passa por um amplificador do
    Web Audio, com um limitador no fim para não estourar nos picos do jogo. */
-let som = null;
+let ctx = null;
 function amplificador(ctx, origem) {
   const ganho = ctx.createGain(), teto = ctx.createDynamicsCompressor();
   const saida = ctx.createGain(), limite = -3, razao = 20;
@@ -252,56 +222,239 @@ function amplificador(ctx, origem) {
   origem.connect(ganho).connect(teto).connect(saida).connect(ctx.destination);
   return {ctx, ganho, saida, origem};
 }
-function aplicarVolume() {
-  const n = +$('volume').value, v = $('v');
-  $('nivel').textContent = n + '%'; $('tela').classList.toggle('reforco', n > 100);
-  if (n <= 100 && !som) { v.volume = n / 100; return; }
-  const midia = v.srcObject;
-  if (!midia || !midia.getAudioTracks().length || !$('som').hidden) return;
-  // Uma vez ligado, o amplificador continua: trocar de caminho daria estalo.
-  if (!som || som.midia !== midia) {
-    const ctx = som ? som.ctx : new AudioContext({latencyHint: 'interactive'});
-    if (som) { som.origem.disconnect(); som.saida.disconnect(); }
-    som = {...amplificador(ctx, ctx.createMediaStreamSource(midia)), midia};
+
+class Fonte {
+  constructor(id) {
+    Object.assign(this, {id, quem: '', app: null, quero: undefined, visto: 0, chegada: performance.now(), andou: 0, pc: null, sessao: 0, espera: [], ice: [], som: null, mudo: false, antes: {}});
+    const e = this.el = document.importNode($('molde').content.firstElementChild, true), q = c => e.querySelector(c);
+    this.v = q('video'); this.faixa = q('input');
+    this.faixa.oninput = () => { this.mudo = false; this.aplicarVolume(); guardado('volume:' + this.quem, this.faixa.value); };
+    q('.controle').ondblclick = () => { this.faixa.value = 100; this.faixa.oninput(); };
+    q('.mudo').onclick = () => { this.mudo = !this.mudo; this.aplicarVolume(); };
+    q('.fechar').onclick = () => this.ver(false);
+    q('.ampliar').onclick = () => this.ampliar();
+    q('.cheia').onclick = () => alternar(e);
+    this.v.ondblclick = () => alternar(e);
   }
-  som.ganho.gain.setTargetAtTime(n / 100, som.ctx.currentTime, 0.02);
-  som.ctx.resume().then(() => { v.muted = true; }).catch(() => {});
+  get ligada() { return this.pc?.connectionState === 'connected'; }
+  chegou(m) {
+    this.visto = Date.now();
+    if (m.t !== 'sala') return;
+    if (this.quem !== (m.quem || '')) { this.quem = m.quem || ''; this.faixa.value = guardado('volume:' + this.quem) || 100; this.aplicarVolume(); }
+    this.app = m.no_ar || null;
+    this.ice = m.stun ? [{urls: 'stun:' + m.stun}] : [];
+    const t = /^(turns?):\/\/([^:]*):([^@]*)@(.+)$/.exec(m.turn || '');
+    if (t) this.ice.push({urls: `${t[1]}:${t[4]}`, username: decodeURIComponent(t[2]), credential: decodeURIComponent(t[3])});
+    this.el.querySelector('b').textContent = this.nome;
+    this.faixa.setAttribute('aria-label', 'Volume de ' + this.nome);
+  }
+  get nome() { return this.quem ? `${this.quem}: ${this.app || ''}` : this.app || ''; }
+  recado(t) { const r = this.el.querySelector('.recado'); r.textContent = t; r.hidden = !t; }
+  ver(sim) {
+    this.quero = sim; this.recado('Conectando');
+    if (!sim) { this.desligar(); this.el.classList.remove('destaque'); }
+    oi(); desenhar();
+  }
+  ampliar() {
+    const sim = this.el.classList.toggle('destaque');
+    for (const f of fontes.values()) { if (f !== this) f.el.classList.remove('destaque'); f.el.querySelector('.ampliar').setAttribute('aria-pressed', f === this && sim); }
+    arrumar();
+  }
+  desligar() { if (this.pc) { this.pc.onconnectionstatechange = null; this.pc.close(); this.pc = null; } this.espera = []; this.antes = {}; }
+  recomecar() {
+    this.desligar(); this.recado('Conectando');
+    if (this.id === UNICA) { eu = aleatorio(); oi(); } else enviar({t: 'refazer', a: this.id, s: this.sessao});
+  }
+  responder(m) { return enviar(this.id === UNICA ? m : {...m, a: this.id, s: this.sessao}); }
+  async gelo(m) {
+    if (m.s !== undefined && m.s !== this.sessao) return;
+    const c = {candidate: m.c, sdpMLineIndex: m.m};
+    if (this.pc?.remoteDescription) await this.pc.addIceCandidate(c).catch(() => {}); else this.espera.push(c);
+  }
+  async atender(m) {
+    if (!this.quero) return;
+    const espera = m.s === undefined ? this.espera : []; this.desligar(); this.sessao = m.s; this.andou = Date.now();
+    const p = this.pc = new RTCPeerConnection({iceServers: this.ice, bundlePolicy: 'max-bundle'});
+    const midia = new MediaStream(); this.v.srcObject = midia;
+    p.ontrack = e => {
+      midia.addTrack(e.track);
+      // Na imagem, o menor buffer possível. No som, uma folga curta: na internet
+      // os pacotes chegam irregulares e um buffer zerado vira estalo.
+      const folga = e.track.kind === 'audio' ? 60 : 0;
+      try { e.receiver.jitterBufferTarget = folga; } catch {}
+      try { e.receiver.playoutDelayHint = folga / 1000; } catch {}
+    };
+    p.onicecandidate = e => e.candidate && e.candidate.candidate && this.responder({t: 'ice', m: e.candidate.sdpMLineIndex, c: e.candidate.candidate});
+    p.onconnectionstatechange = () => {
+      if (p !== this.pc) return;
+      if (p.connectionState === 'connected') { this.recado(''); desenhar(); this.tocar(); }
+      if (p.connectionState === 'failed') {
+        this.desligar();
+        this.recado('Não deu para conectar direto: a sua rede ou a de quem transmite bloqueia conexões P2P. Nova tentativa em instantes.');
+        setTimeout(() => { if (this.quero && !this.pc) this.recomecar(); }, 5000);
+      }
+    };
+    await p.setRemoteDescription({type: 'offer', sdp: m.sdp});
+    const r = await p.createAnswer();
+    r.sdp = r.sdp.replace(/(a=fmtp:97 [^\r\n]*)/, l => /stereo=1/.test(l) ? l : l + ';stereo=1');
+    await p.setLocalDescription(r);
+    await this.responder({t: 'resposta', sdp: p.localDescription.sdp});
+    for (const c of espera.concat(this.espera)) await p.addIceCandidate(c).catch(() => {});
+    this.espera = [];
+  }
+  async tocar() {
+    const v = this.v;
+    this.som = this.som?.midia === v.srcObject ? this.som : null;
+    try { v.muted = false; await v.play(); $('som').hidden = true; this.aplicarVolume(); }
+    catch (e) {
+      // Uma trilha chegando ou a grade mudando interrompe o play; não é bloqueio.
+      if (e.name === 'AbortError') { setTimeout(() => { if (this.pc && v.isConnected) this.tocar(); }, 150); return; }
+      v.muted = true; $('som').hidden = false; v.play().catch(() => {});
+    }
+  }
+  aplicarVolume() {
+    const n = +this.faixa.value, real = this.mudo ? 0 : n, v = this.v, b = this.el.querySelector('.mudo');
+    this.el.querySelector('.nivel').textContent = this.mudo ? 'mudo' : n + '%';
+    this.el.classList.toggle('reforco', real > 100);
+    b.setAttribute('aria-pressed', this.mudo); b.textContent = this.mudo ? 'Ouvir' : 'Silenciar';
+    if (n <= 100 && !this.som) { v.volume = real / 100; return; }
+    const midia = v.srcObject;
+    if (!midia || !midia.getAudioTracks().length || !$('som').hidden) return;
+    // Uma vez ligado, o amplificador continua: trocar de caminho daria estalo.
+    if (this.som?.midia !== midia) {
+      ctx ??= new AudioContext({latencyHint: 'interactive'});
+      if (this.som) { this.som.origem.disconnect(); this.som.saida.disconnect(); }
+      this.som = {...amplificador(ctx, ctx.createMediaStreamSource(midia)), midia};
+    }
+    this.som.ganho.gain.setTargetAtTime(real / 100, ctx.currentTime, 0.02);
+    ctx.resume().then(() => { v.muted = true; }).catch(() => {});
+  }
+  async medir() {
+    if (!this.ligada) return null;
+    const r = {};
+    (await this.pc.getStats()).forEach(s => {
+      if (s.type === 'inbound-rtp' && s.kind === 'video') Object.assign(r, {quadros: s.framesDecoded, bytes: s.bytesReceived, l: s.frameWidth, a: s.frameHeight, atraso: s.jitterBufferDelay, emitidos: s.jitterBufferEmittedCount, perdidos: s.packetsLost, congelou: s.freezeCount, t: s.timestamp, dec: s.totalDecodeTime});
+      if (s.type === 'inbound-rtp' && s.kind === 'audio') Object.assign(r, {audioBytes: s.bytesReceived, energia: s.totalAudioEnergy});
+      if (s.type === 'candidate-pair' && s.nominated && s.currentRoundTripTime != null) r.rtt = s.currentRoundTripTime * 1000;
+    });
+    return r;
+  }
+  async contar() {
+    const s = await this.medir(), antes = this.antes; if (!s || !s.quadros) return;
+    if (s.quadros !== antes.quadros) this.andou = Date.now();
+    const dt = (s.t - antes.t) / 1000;
+    if (dt > 0) {
+      const buf = (s.atraso - antes.atraso) / Math.max(1, s.emitidos - antes.emitidos) * 1000;
+      this.el.querySelector('.numeros').textContent = `${s.l}×${s.a}, ${Math.round((s.quadros - antes.quadros) / dt)} fps, ${((s.bytes - antes.bytes) * 8 / dt / 1e6).toFixed(1)} Mbps, rede ${Math.round((s.rtt || 0) / 2)} ms, buffer ${Math.round(buf)} ms`;
+    }
+    this.antes = s;
+  }
 }
-$('volume').oninput = () => { aplicarVolume(); try { localStorage.volume = $('volume').value; } catch {} };
-$('controle').ondblclick = () => { $('volume').value = 100; $('volume').oninput(); };
-try { if (localStorage.volume) $('volume').value = localStorage.volume; } catch {}
-aplicarVolume();
-const alternar = () => document.fullscreenElement ? document.exitFullscreen() : $('tela').requestFullscreen();
-$('cheia').onclick = alternar; $('v').ondblclick = alternar;
+
+function fechar(f) { f.desligar(); if (f.som) { f.som.origem.disconnect(); f.som.saida.disconnect(); } f.el.remove(); fontes.delete(f.id); }
+
+async function tratar(m) {
+  ultimoSinal = Date.now();
+  const id = m.de || UNICA;
+  let f = fontes.get(id);
+  if (m.t === 'sala') {
+    if (!f) {
+      fontes.set(id, f = new Fonte(id));
+      // Quem reabriu o app volta com outro id: continua valendo a escolha.
+      if (saudades.delete(m.quem || '')) f.quero = true;
+    }
+    f.chegou(m); pessoas = Math.max(m.gente + (m.v >= 3 ? 1 : 0), 1);
+    if (id === UNICA) f.quero = true;
+    // Um instante para as outras transmissões da sala também se apresentarem.
+    else if (f.app && f.quero === undefined) { clearTimeout(decide); decide = setTimeout(escolherUnica, 700); }
+    else if (f.quero && f.app && !f.pc) oi();
+  }
+  else if (m.t === 'abriu') { if (id === UNICA && f && !f.ligada) f.recomecar(); else oi(); }
+  else if (m.t === 'cheia') {
+    if (f) { f.quero = false; lotadas.add(id); }
+    else dizer('Sala cheia', 'Todos os lugares estão ocupados. Você entra assim que alguém sair.', true);
+  }
+  else if (m.t === 'fechou') { if (f) { if (f.quero && f.quem) saudades.add(f.quem); fechar(f); } }
+  else if (m.t === 'caiu') { if (f) { f.desligar(); if (id === UNICA) f.recomecar(); else if (f.quero) { f.recado('Conectando'); oi(); } } }
+  else if (m.t === 'oferta') { if (f) await f.atender(m); return; }
+  else if (m.t === 'ice') { if (f) await f.gelo(m); return; }
+  desenhar();
+}
+let decide;
+/* Com uma só transmissão na sala não há o que escolher. */
+function escolherUnica() {
+  const noAr = [...fontes.values()].filter(f => f.app);
+  if (noAr.length === 1 && [...fontes.values()].every(f => f.quero === undefined)) noAr[0].ver(true);
+}
+const saudades = new Set(), lotadas = new Set();
+let pessoas = 0;
+
+function botoes(alvo, lista) {
+  alvo.replaceChildren(...lista.map(f => {
+    const b = document.createElement('button'), s = document.createElement('span'), n = document.createElement('b'), a = document.createElement('small');
+    n.textContent = f.quem || f.app; a.textContent = lotadas.has(f.id) ? 'lugares ocupados' : f.quem ? f.app : '';
+    s.append(n, a); b.append(s, 'Assistir'); b.onclick = () => { lotadas.delete(f.id); f.ver(true); };
+    return b;
+  }));
+  alvo.hidden = !lista.length;
+}
+let desenhado = '';
+function desenhar() {
+  const noAr = [...fontes.values()].filter(f => f.app).sort((a, b) => a.nome.localeCompare(b.nome));
+  const vendo = noAr.filter(f => f.quero), resto = noAr.filter(f => !f.quero);
+  for (const f of fontes.values()) if (!vendo.includes(f)) f.el.remove();
+  for (const f of vendo) if (!f.el.isConnected) { $('grade').append(f.el); if (f.v.srcObject) f.tocar(); }
+  // Só mexe nos botões quando mudam, para não roubar o foco do teclado.
+  const agora = JSON.stringify([vendo.length > 0, resto.map(f => [f.id, f.nome, lotadas.has(f.id)])]);
+  if (agora !== desenhado) { desenhado = agora; botoes($('outras'), resto); botoes($('escolha'), resto); }
+  $('mais').hidden = !resto.length; $('tela').hidden = !vendo.length;
+  if (!vendo.length && fontes.size) {
+    lugares(pessoas);
+    if (resto.length) dizer('O que você quer ver?', resto.length === 1 ? 'Há uma transmissão na sala.' : 'Escolha uma ou mais transmissões.');
+    else dizer('Você está na sala', 'A transmissão aparece aqui assim que começar.');
+  } else if (!fontes.size && ultimoSinal) dizer('A sala fechou', 'Deixe esta página aberta: ela volta sozinha quando a sala reabrir.', true);
+  arrumar();
+}
+/* Quantas colunas deixam os vídeos 16:9 maiores neste formato de janela. */
+function arrumar() {
+  const g = $('grade'), n = g.children.length, {clientWidth: l, clientHeight: a} = g;
+  if (!n) return;
+  let melhor = 1, maior = 0;
+  for (let c = 1; c <= n; c++) { const w = Math.min(l / c, a / Math.ceil(n / c) * 16 / 9); if (w > maior) { maior = w; melhor = c; } }
+  g.style.gridTemplateColumns = `repeat(${melhor}, minmax(0, 1fr))`; g.style.gridAutoRows = 'minmax(0, 1fr)';
+  for (const f of fontes.values()) f.el.classList.toggle('estreita', (f.el.classList.contains('destaque') ? l : l / melhor) < 760);
+}
+addEventListener('resize', arrumar);
+
+$('som').onclick = () => { $('som').hidden = true; ctx?.resume(); for (const f of fontes.values()) if (f.pc) f.tocar(); };
+const alternar = e => document.fullscreenElement ? document.exitFullscreen() : e.requestFullscreen();
 let ocio; const mexeu = () => { $('tela').classList.remove('quieto'); clearTimeout(ocio); ocio = setTimeout(() => $('tela').classList.add('quieto'), 2500); };
 addEventListener('pointermove', mexeu); addEventListener('keydown', mexeu);
 addEventListener('pagehide', () => { if (chave) enviar({t: 'tchau'}); });
 addEventListener('hashchange', () => location.reload());
 
-let antes = {};
-async function medir() {
-  if (!conectado()) return null;
-  const r = {};
-  (await pc.getStats()).forEach(s => {
-    if (s.type === 'inbound-rtp' && s.kind === 'video') Object.assign(r, {quadros: s.framesDecoded, bytes: s.bytesReceived, l: s.frameWidth, a: s.frameHeight, atraso: s.jitterBufferDelay, emitidos: s.jitterBufferEmittedCount, perdidos: s.packetsLost, congelou: s.freezeCount, t: s.timestamp, dec: s.totalDecodeTime});
-    if (s.type === 'inbound-rtp' && s.kind === 'audio') Object.assign(r, {audioBytes: s.bytesReceived, energia: s.totalAudioEnergy});
-    if (s.type === 'candidate-pair' && s.nominated && s.currentRoundTripTime != null) r.rtt = s.currentRoundTripTime * 1000;
-  });
-  return r;
-}
-setInterval(async () => {
-  const s = await medir(); if (!s || !s.quadros) return;
-  const dt = (s.t - antes.t) / 1000;
-  if (dt > 0) {
-    const buf = (s.atraso - antes.atraso) / Math.max(1, s.emitidos - antes.emitidos) * 1000;
-    $('numeros').textContent = `${s.l}×${s.a}, ${Math.round((s.quadros - antes.quadros) / dt)} fps, ${((s.bytes - antes.bytes) * 8 / dt / 1e6).toFixed(1)} Mbps, rede ${Math.round((s.rtt || 0) / 2)} ms, buffer ${Math.round(buf)} ms`;
+/* Quem reabre o app depois de uma queda chega com outro id, e a transmissão
+   antiga ficaria congelada ao lado. A nova assume o lugar e a escolha. */
+function trocarQuemVoltou() {
+  for (const v of fontes.values()) {
+    if (!v.quem || v.quem === 'Alguém' || v.quero === undefined || (v.pc && Date.now() - v.andou < 2000)) continue;
+    const n = [...fontes.values()].find(n => n !== v && n.quem === v.quem && n.chegada > v.chegada);
+    if (!n) continue;
+    fechar(v); if (n.quero === undefined) { n.quero = v.quero; n.mudo = v.mudo; n.aplicarVolume(); } oi(); desenhar(); return;
   }
-  antes = s;
-}, 1000);
+}
+setInterval(() => { for (const f of fontes.values()) f.contar().catch(() => {}); trocarQuemVoltou(); }, 1000);
+let voltas = 0;
 setInterval(() => {
   if (!chave) return;
-  if (!conectado()) oi();
-  if (!conectado() && Date.now() - ultimoSinal > 12000) dizer('Sala fechada', 'Ninguém está com a sala aberta agora. Deixe esta página aberta: ela entra sozinha.', true);
+  const unica = fontes.get(UNICA);
+  // A 0.2 conta quem já conectou pela própria conexão; outro "oi" é inútil.
+  const calmo = fontes.size && [...fontes.values()].every(f => !f.quero || !f.app || f.ligada);
+  if (!calmo || (!unica && ++voltas % 2 === 0)) oi();
+  let saiu = false;
+  for (const f of [...fontes.values()]) if (!f.ligada && Date.now() - f.visto > SUMIU) { fechar(f); saiu = true; }
+  if (saiu) desenhar();
+  if (!fontes.size && Date.now() - ultimoSinal > 12000) dizer('Sala fechada', 'Ninguém está com a sala aberta agora. Deixe esta página aberta: ela entra sozinha.', true);
 }, 4000);
 
 function entrar(n) { nome = n; try { localStorage.nome = n; } catch {} eu = aleatorio(); $('entrar').hidden = true; dizer('Procurando a sala', 'Só um instante.'); ultimoSinal = Date.now(); preparar().catch(() => dizer('Link incompleto', 'Peça o link de novo para quem está transmitindo.', true)); }
