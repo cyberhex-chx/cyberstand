@@ -1,3 +1,6 @@
+# Publica uma versão quando a tag chega. Se aquele commit já tem uma rodada de
+# testar.yml inteira aprovada, publica os arquivos dela; senão, compila e testa
+# tudo antes. Rodado à mão, faz o mesmo caminho sem publicar.
 name: Release
 on:
   push:
@@ -5,195 +8,53 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-env:
-  GST_VERSAO: 1.28.10
-  AWS_LC_SYS_PREBUILT_NASM: 1
 jobs:
-  versao:
+  conferir:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      rodada: ${{ steps.aprovada.outputs.rodada }}
     steps:
       - uses: actions/checkout@v4
       # Tag diferente da versão faria o app se atualizar em círculos.
       - if: startsWith(github.ref, 'refs/tags/')
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/cache@v4
-        id: gst
-        with:
-          path: C:\gst
-          key: gst-${{ env.GST_VERSAO }}
-      - name: Instalar GStreamer
-        if: steps.gst.outputs.cache-hit != 'true'
-        run: |
-          f=gstreamer-1.0-msvc-x86_64-$GST_VERSAO.exe
-          u=https://gstreamer.freedesktop.org/data/pkg/windows/$GST_VERSAO/msvc/$f
-          curl -sSfLO $u && curl -sSfLO $u.sha256sum
-          sha256sum -c $f.sha256sum
-          powershell -Command "Start-Process -Wait ./$f -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TYPE=full','/DIR=C:\gst'"
-      - name: Localizar GStreamer
-        run: |
-          pc=$(find /c/gst -name gstreamer-webrtc-1.0.pc | head -1)
-          [ -n "$pc" ] || { find /c/gst -maxdepth 3 | head -50; exit 1; }
-          raiz=$(cygpath -m "$(dirname "$pc")/../..")
-          echo "GST=$raiz" >> $GITHUB_ENV
-          echo "PKG_CONFIG_PATH=$raiz/lib/pkgconfig" >> $GITHUB_ENV
-          [ -f "$raiz/bin/pkg-config.exe" ] && echo "PKG_CONFIG=$raiz/bin/pkg-config.exe" >> $GITHUB_ENV
-          ls "$raiz"
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked
-      - name: Testes
-        run: PATH="$(cygpath "$GST")/bin:$PATH" cargo test --locked
-      - name: Empacotar
-        run: |
-          pip install -q pefile
-          python windows/empacotar.py target/release/cyberstand.exe "$GST" pacote/cyberstand
-      - name: Transmitir do pacote e assistir no Edge
-        run: |
-          export CYBERSTAND_CONFIG=$RUNNER_TEMP/a.json
-          echo '{"pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $CYBERSTAND_CONFIG
-          mv /c/gst /c/gst-fora   # o pacote precisa bastar sozinho
-          pacote/cyberstand/cyberstand.exe --transmitir teste > t.log 2>&1 &
-          sleep 8
-          r=0; node testes/navegador.mjs "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "$(grep -m1 ^http t.log)" || r=1
-          taskkill //F //IM cyberstand.exe; tail -5 t.log
-          mv /c/gst-fora /c/gst
-          exit $r
-      - name: Capturar uma janela real
-        run: |
-          export CYBERSTAND_CONFIG=$RUNNER_TEMP/b.json
-          echo '{"pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $CYBERSTAND_CONFIG
-          notepad.exe & sleep 4
-          pacote/cyberstand/cyberstand.exe --listar
-          pacote/cyberstand/cyberstand.exe --miniaturas | tee mini.txt
-          grep -i '^notepad.*média' mini.txt && grep '^[0-9]*×.*média' mini.txt
-          pacote/cyberstand/cyberstand.exe --transmitir notepad > j.log 2>&1 &
-          sleep 8
-          r=0; node testes/navegador.mjs "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "$(grep -m1 ^http j.log)" --sem-som || r=1
-          taskkill //F //IM cyberstand.exe; head -5 j.log; tail -5 j.log
-          exit $r
-      - name: Capturar a tela inteira e abrir o Discord no meio
-        run: |
-          export CYBERSTAND_CONFIG=$RUNNER_TEMP/c.json
-          echo '{"pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $CYBERSTAND_CONFIG
-          pacote/cyberstand/cyberstand.exe --transmitir "tela 1" > c.log 2>&1 &
-          sleep 6
-          # imitação: só o nome do processo importa
-          cp /c/Windows/System32/PING.EXE Discord.exe
-          ./Discord.exe -n 60 127.0.0.1 > /dev/null &
-          sleep 4
-          r=0; node testes/navegador.mjs "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "$(grep -m1 ^http c.log)" --sem-som || r=1
-          pid=$(tasklist //FI "IMAGENAME eq Discord.exe" //FO CSV //NH | tr -d '"\r' | cut -d, -f2)
-          taskkill //F //IM cyberstand.exe; taskkill //F //IM Discord.exe
-          grep 'áudio:' c.log; tail -4 c.log
-          [ "$(grep -c 'áudio: TudoMenos' c.log)" = 2 ] && grep -q "áudio: TudoMenos($pid)" c.log || { echo "o Discord não foi excluído (pid $pid)"; r=1; }
-          exit $r
-      - name: Assistir no app e transmitir a tela sem eco
-        run: |
-          export CYBERSTAND_SOM=fakesink
-          for n in Ana Bia; do echo '{"nome":"'$n'","pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $RUNNER_TEMP/$n.json; done
-          CYBERSTAND_CONFIG=$RUNNER_TEMP/Ana.json pacote/cyberstand/cyberstand.exe --transmitir teste > ana.log 2>&1 &
-          sleep 6
-          ./Discord.exe -n 60 127.0.0.1 > /dev/null &
-          CYBERSTAND_CONFIG=$RUNNER_TEMP/Bia.json pacote/cyberstand/cyberstand.exe --assistir "$(grep -m1 ^http ana.log)" "tela 1" > bia.log 2>&1 &
-          sleep 30
-          taskkill //F //IM cyberstand.exe; taskkill //F //IM Discord.exe
-          tail -4 ana.log; grep -v 'na sala' bia.log | tail -12
-          grep -q 'áudio: Soma' bia.log   # Discord e nós de fora ao mesmo tempo
-          grep -qE 'Ana .*: [1-9][0-9]* fps, .*ligada true' bia.log
-      - name: Criar o instalador
-        run: |
-          versao=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Qp "-DVersao=$versao" windows/instalador.iss
-          ls -l *.exe
-      - name: Instalar, abrir e desinstalar
-        run: |
-          export MSYS2_ARG_CONV_EXCL='*'
-          ./cyberstand-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
-          d="$(cygpath "$LOCALAPPDATA")/Programs/cyberstand"
-          export CYBERSTAND_CONFIG=$RUNNER_TEMP/d.json
-          "$d/cyberstand.exe" --listar | head -3
-          reg query 'HKCU\Software\Classes\cyberstand\shell\open\command' | grep -F 'cyberstand.exe" "%1"'
-          # Atualiza de verdade, com este mesmo instalador fazendo papel de versão nova.
-          h=$(sha256sum cyberstand-windows-x64.exe | cut -d' ' -f1)
-          echo '{"tag_name":"v99.0.0","assets":[{"name":"cyberstand-windows-x64.exe","digest":"sha256:'$h'","browser_download_url":"http://127.0.0.1:8123/cyberstand-windows-x64.exe"}]}' > latest.json
-          python -m http.server 8123 --bind 127.0.0.1 > /dev/null 2>&1 &
-          sleep 2; rm "$d/LEIA-ME.txt"
-          CYBERSTAND_ATUALIZACAO=http://127.0.0.1:8123/latest.json "$d/cyberstand.exe" --atualizar | cat
-          for i in $(seq 30); do [ -e "$d/LEIA-ME.txt" ] && break; sleep 1; done
-          [ -e "$d/LEIA-ME.txt" ] || { echo "a atualização não instalou"; exit 1; }
-          sleep 5; "$d/cyberstand.exe" --versao | cat
-          "$d/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART; sleep 5
-          [ ! -e "$d/cyberstand.exe" ]
-          ! reg query 'HKCU\Software\Classes\cyberstand'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: cyberstand-windows-x64.exe
-          if-no-files-found: error
-  linux:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo sh linux/dependencias.sh
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked
-      - name: Empacotar
-        run: linux/empacotar.sh target/release/cyberstand cyberstand-linux-x86_64.AppImage
-      - name: Testes
-        run: cargo test --locked
-      - name: Transmitir do AppImage e assistir no Chrome
-        run: |
-          export CYBERSTAND_CONFIG=$RUNNER_TEMP/a.json
-          echo '{"pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $CYBERSTAND_CONFIG
-          sudo mv /usr/lib/x86_64-linux-gnu/gstreamer-1.0 /tmp/gst-fora   # o AppImage precisa bastar sozinho
-          APPIMAGE_EXTRACT_AND_RUN=1 ./cyberstand-linux-x86_64.AppImage --transmitir teste > t.log 2>&1 &
-          sleep 8
-          r=0; node testes/navegador.mjs "$(command -v google-chrome)" "$(grep -m1 ^http t.log)" || r=1
-          head -5 t.log; tail -3 t.log
-          exit $r
-      - name: Atualizar o AppImage
-        run: |
-          mkdir at && cp cyberstand-linux-x86_64.AppImage at/meu.AppImage && cp cyberstand-linux-x86_64.AppImage at/novo && echo >> at/novo
-          h=$(sha256sum at/novo | cut -d' ' -f1)
-          echo '{"tag_name":"v99.0.0","assets":[{"name":"cyberstand-linux-x86_64.AppImage","digest":"sha256:'$h'","browser_download_url":"http://127.0.0.1:8123/novo"}]}' > at/latest.json
-          python3 -m http.server 8123 --bind 127.0.0.1 -d at > /dev/null 2>&1 &
-          sleep 2
-          CYBERSTAND_ATUALIZACAO=http://127.0.0.1:8123/latest.json APPIMAGE_EXTRACT_AND_RUN=1 at/meu.AppImage --atualizar
-          cmp at/meu.AppImage at/novo && APPIMAGE_EXTRACT_AND_RUN=1 at/meu.AppImage --versao
-      - name: Assistir no app
-        run: |
-          export CYBERSTAND_CONFIG=$RUNNER_TEMP/b.json CYBERSTAND_SOM=fakesink APPIMAGE_EXTRACT_AND_RUN=1
-          echo '{"nome":"Bia","pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $CYBERSTAND_CONFIG
-          timeout 20 ./cyberstand-linux-x86_64.AppImage --assistir "$(grep -m1 ^http t.log)" teste > b.log 2>&1 || true
-          tail -8 b.log; grep -qE '[1-9][0-9]* fps, .*ligada true' b.log
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux
-          path: cyberstand-linux-x86_64.AppImage
-          if-no-files-found: error
+      - name: Procurar uma rodada aprovada deste commit
+        id: aprovada
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 testes/aprovada.py "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  testar:
+    needs: conferir
+    if: needs.conferir.outputs.rodada == ''
+    uses: ./.github/workflows/testar.yml
   publicar:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [versao, windows, linux]
+    needs: [conferir, testar]
+    # Ou a rodada antiga foi aprovada, ou a de agora foi. Nada além disso.
+    if: >-
+      !cancelled() && needs.conferir.result == 'success' &&
+      ((needs.conferir.outputs.rodada != '' && needs.testar.result == 'skipped') ||
+       (needs.conferir.outputs.rodada == '' && needs.testar.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          pattern: final-*
           merge-multiple: true
           path: pacotes
-      - env:
+          run-id: ${{ needs.conferir.outputs.rodada || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Conferir os arquivos
+        run: |
+          [ "$(ls pacotes | sort | xargs)" = "cyberstand-linux-x86_64.AppImage cyberstand-windows-x64.exe" ]
+          cd pacotes && ls -l && sha256sum *
+      - if: startsWith(github.ref, 'refs/tags/')
+        env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" pacotes/* --title "cyberstand. $GITHUB_REF_NAME" --notes-file marca/NOTAS.md

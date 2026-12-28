@@ -26,19 +26,27 @@ const cdp = (method, params = {}) => new Promise(r => { pendentes.set(++n, r); s
 const js = async expression => (await cdp('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true}))?.result?.value;
 
 await cdp('Page.navigate', {url: link});
-await dorme(1500);
+for (let i = 0; i < 150 && !(await js(`typeof fontes === 'object' && !!$('entrar').onsubmit`)); i++) await dorme(100);
 await js(`$('nome').value='Robô';$('entrar').requestSubmit()`);
 const inicio = Date.now();
 while (Date.now() - inicio < 45000 && !(await js(`[...fontes.values()].some(f=>f.ligada&&f.v.videoWidth>0)`))) await dorme(100);
 console.log('primeira imagem em', Date.now() - inicio, 'ms');
 console.log('estado:', await js(`JSON.stringify({linhas: linhas.map(l => [l.url, l.pronto, l.ws?.readyState]), fontes: [...fontes.values()].map(f => [f.quem, f.app, f.quero, f.pc?.connectionState]), silencio: Date.now() - ultimoSinal})`));
-await dorme(8000);
-const r = JSON.parse(await js(`(async()=>{const r={titulo:$('titulo').textContent,numeros:[...fontes.values()].map(f=>f.el.querySelector('.numeros').textContent).join()};
+const medir = async () => JSON.parse(await js(`(async()=>{const r={titulo:$('titulo').textContent,numeros:[...fontes.values()].map(f=>f.el.querySelector('.numeros').textContent).join()};
   const pc=[...fontes.values()][0]?.pc;if(pc)(await pc.getStats()).forEach(s=>{if(s.type==='inbound-rtp')r[s.kind]=s});
   return JSON.stringify(r)})()`));
-const quadros = r.video?.framesDecoded ?? 0;
-const som = r.audio?.totalSamplesReceived ?? 0, falho = som ? r.audio.concealedSamples / som : 1;
+// Termina assim que houver imagem e som suficientes para julgar: mais de 60
+// quadros e 5 s de som, com menos de 5% dele remendado.
+const medida = Date.now();
+let r, quadros, som, falho, ok;
+do {
+  await dorme(250);
+  r = await medir();
+  quadros = r.video?.framesDecoded ?? 0;
+  som = r.audio?.totalSamplesReceived ?? 0;
+  falho = som ? r.audio.concealedSamples / som : 1;
+  ok = quadros > 60 && (opcao === '--sem-som' || (som > 5 * 48000 && falho < 0.05));
+} while (!ok && Date.now() - medida < 15000);
 console.log(r.titulo, '|', r.numeros, '|', quadros, 'quadros |', `som falho ${(falho * 100).toFixed(1)}%`);
-const ok = quadros > 60 && (opcao === '--sem-som' || falho < 0.05);
 console.log(ok ? 'OK' : 'FALHOU');
 process.exit(ok ? 0 : 1);

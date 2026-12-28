@@ -1,0 +1,179 @@
+# Compila e testa nos dois sistemas. Uma rodada inteira aprovada serve para
+# publicar aquele commit (veja release.yml), então nenhum teste daqui pode ser
+# opcional.
+name: Testar
+on:
+  push:
+    branches: [main, 'v[0-9]*']
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: testar-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+env:
+  GST_VERSAO: 1.28.10
+  AWS_LC_SYS_PREBUILT_NASM: 1
+defaults:
+  run:
+    shell: bash
+jobs:
+  # O pacote e os testes de unidade usam compilações diferentes: em máquinas
+  # separadas, uma não espera a outra.
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: [pacote, unidade]
+    name: windows (${{ matrix.parte }})
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        id: gst
+        with:
+          path: C:\gst
+          key: gst-${{ env.GST_VERSAO }}
+      - name: Instalar GStreamer
+        if: steps.gst.outputs.cache-hit != 'true'
+        run: |
+          f=gstreamer-1.0-msvc-x86_64-$GST_VERSAO.exe
+          u=https://gstreamer.freedesktop.org/data/pkg/windows/$GST_VERSAO/msvc/$f
+          curl -sSfLO $u && curl -sSfLO $u.sha256sum
+          sha256sum -c $f.sha256sum
+          powershell -Command "Start-Process -Wait ./$f -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TYPE=full','/DIR=C:\gst'"
+          rm $f
+      - name: Localizar GStreamer
+        run: |
+          pc=$(find /c/gst -name gstreamer-webrtc-1.0.pc | head -1)
+          [ -n "$pc" ] || { find /c/gst -maxdepth 3 | head -50; exit 1; }
+          raiz=$(cygpath -m "$(dirname "$pc")/../..")
+          echo "GST=$raiz" >> $GITHUB_ENV
+          echo "PKG_CONFIG_PATH=$raiz/lib/pkgconfig" >> $GITHUB_ENV
+          [ -f "$raiz/bin/pkg-config.exe" ] && echo "PKG_CONFIG=$raiz/bin/pkg-config.exe" >> $GITHUB_ENV
+          ls "$raiz"
+      # Guardado logo aqui, para valer mesmo se algo abaixo falhar.
+      - uses: actions/cache/save@v4
+        if: steps.gst.outputs.cache-hit != 'true' && matrix.parte == 'pacote'
+        with:
+          path: C:\gst
+          key: gst-${{ env.GST_VERSAO }}
+      # O cache do main serve a todos os branches e tags. O de uma tag não
+      # serviria a ninguém e só tomaria o espaço dos outros.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-${{ matrix.parte }}
+          cache-on-failure: true
+          save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - name: Testes de unidade
+        if: matrix.parte == 'unidade'
+        run: PATH="$(cygpath "$GST")/bin:$PATH" cargo test --locked
+      - name: Compilar
+        if: matrix.parte == 'pacote'
+        run: cargo build --release --locked
+      - name: Empacotar
+        if: matrix.parte == 'pacote'
+        run: |
+          pip install -q pefile
+          python windows/empacotar.py target/release/cyberstand.exe "$GST" pacote/cyberstand
+          versao=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Qp "-DVersao=$versao" windows/instalador.iss
+          ls -l *.exe
+      - uses: actions/upload-artifact@v4
+        if: matrix.parte == 'pacote'
+        with:
+          name: pasta-windows
+          path: pacote
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: matrix.parte == 'pacote'
+        with:
+          name: final-windows-${{ github.sha }}
+          path: cyberstand-windows-x64.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  # Cada teste numa máquina própria: todos mexem na tela, no som ou nos
+  # processos, e juntos um estragaria o outro.
+  windows-uso:
+    needs: windows
+    strategy:
+      fail-fast: false
+      matrix:
+        teste: [navegador, janela, tela, eco, instalador]
+    name: windows (${{ matrix.teste }})
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        if: matrix.teste != 'instalador'
+        with:
+          name: pasta-windows
+          path: pacote
+      - uses: actions/download-artifact@v4
+        if: matrix.teste == 'instalador'
+        with:
+          name: final-windows-${{ github.sha }}
+      - name: Testar
+        run: . testes/windows/${{ matrix.teste }}.sh
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo sh linux/dependencias.sh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux
+          cache-on-failure: true
+          save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - run: cargo build --release --locked
+      - name: Empacotar
+        run: linux/empacotar.sh target/release/cyberstand cyberstand-linux-x86_64.AppImage
+      - name: Testes de unidade
+        run: cargo test --locked
+      - name: Transmitir do AppImage e assistir no Chrome
+        run: |
+          . testes/esperar.sh
+          export CYBERSTAND_CONFIG=$RUNNER_TEMP/a.json
+          ajustes $CYBERSTAND_CONFIG Ana
+          sudo mv /usr/lib/x86_64-linux-gnu/gstreamer-1.0 /tmp/gst-fora   # o AppImage precisa bastar sozinho
+          APPIMAGE_EXTRACT_AND_RUN=1 ./cyberstand-linux-x86_64.AppImage --transmitir teste > t.log 2>&1 &
+          ate 30 "no ar" no_ar t.log
+          node testes/navegador.mjs "$(command -v google-chrome)" "$(link t.log)"
+      - name: Atualizar o AppImage
+        run: |
+          . testes/esperar.sh
+          mkdir at && cp cyberstand-linux-x86_64.AppImage at/meu.AppImage && cp cyberstand-linux-x86_64.AppImage at/novo && echo >> at/novo
+          h=$(sha256sum at/novo | cut -d' ' -f1)
+          echo '{"tag_name":"v99.0.0","assets":[{"name":"cyberstand-linux-x86_64.AppImage","digest":"sha256:'$h'","browser_download_url":"http://127.0.0.1:8123/novo"}]}' > at/latest.json
+          python3 -m http.server 8123 --bind 127.0.0.1 -d at > /dev/null 2>&1 &
+          ate 20 "servidor" curl -sf http://127.0.0.1:8123/latest.json
+          CYBERSTAND_ATUALIZACAO=http://127.0.0.1:8123/latest.json APPIMAGE_EXTRACT_AND_RUN=1 at/meu.AppImage --atualizar
+          cmp at/meu.AppImage at/novo
+          APPIMAGE_EXTRACT_AND_RUN=1 at/meu.AppImage --versao
+      - name: Assistir no app
+        run: |
+          . testes/esperar.sh
+          export CYBERSTAND_CONFIG=$RUNNER_TEMP/b.json CYBERSTAND_SOM=fakesink APPIMAGE_EXTRACT_AND_RUN=1
+          ajustes $CYBERSTAND_CONFIG Bia
+          ./cyberstand-linux-x86_64.AppImage --assistir "$(link t.log)" teste > b.log 2>&1 &
+          ate 40 "vendo a Ana" grep -E '[1-9][0-9]* fps, .*ligada true' b.log
+          tail -8 b.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-linux-${{ github.sha }}
+          path: cyberstand-linux-x86_64.AppImage
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
