@@ -37,6 +37,18 @@ pub struct Config {
     pub discord: bool,
     /// Com o link da sala num botão, visível para quem vê o perfil dela.
     pub discord_entrar: bool,
+    /// Salas de amigos visitadas, da mais nova para a mais antiga.
+    pub recentes: Vec<Recente>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Recente {
+    pub segredo: String,
+    pub link: String,
+    pub nomes: Vec<String>,
+    /// Segundos desde 1970.
+    pub quando: u64,
 }
 
 /// Página do espectador publicada pelo GitHub Pages deste repositório.
@@ -70,6 +82,7 @@ impl Default for Config {
             atualizar: true,
             discord: false,
             discord_entrar: true,
+            recentes: vec![],
         }
     }
 }

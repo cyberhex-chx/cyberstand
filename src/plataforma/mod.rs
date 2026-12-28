@@ -53,7 +53,7 @@ pub fn e_discord(texto: &str) -> bool {
 
 impl Janela {
     pub fn de_tela(id: &str, titulo: String, largura: u32, altura: u32) -> Self {
-        Self { id: format!("{TELA}{id}"), titulo, app: format!("{largura}×{altura}, com todo o som menos o do Discord"), pid: 0 }
+        Self { id: format!("{TELA}{id}"), titulo, app: format!("{largura}×{altura}"), pid: 0 }
     }
 
     /// Identificador do monitor, se isto for uma tela inteira.
@@ -75,6 +75,37 @@ impl Janela {
 
     pub fn de_teste() -> Self {
         Self { id: TESTE.into(), titulo: "Transmissão de teste".into(), app: "Teste".into(), pid: 0 }
+    }
+}
+
+/// Imagem pequena de uma janela ou monitor, para a pessoa reconhecer o que vai
+/// transmitir. Fica só neste computador.
+pub struct Miniatura {
+    pub largura: usize,
+    pub altura: usize,
+    pub rgb: Vec<u8>,
+}
+
+impl Miniatura {
+    /// Reduz pela média de alguns pontos de cada bloco. `ponto` devolve RGB.
+    pub fn reduzir(l: usize, a: usize, largura_max: usize, ponto: impl Fn(usize, usize) -> [u8; 3]) -> Self {
+        let largura = l.min(largura_max).max(1);
+        let altura = (a * largura / l.max(1)).max(1);
+        let mut rgb = Vec::with_capacity(largura * altura * 3);
+        const N: usize = 4;
+        for y in 0..altura {
+            for x in 0..largura {
+                let mut soma = [0u32; 3];
+                for k in 0..N * N {
+                    let (px, py) = ((x * N + k % N) * l / (largura * N), (y * N + k / N) * a / (altura * N));
+                    for (s, v) in soma.iter_mut().zip(ponto(px, py)) {
+                        *s += v as u32;
+                    }
+                }
+                rgb.extend(soma.map(|s| (s / (N * N) as u32) as u8));
+            }
+        }
+        Self { largura, altura, rgb }
     }
 }
 

@@ -1,0 +1,204 @@
+//! Cores e peças comuns a todas as telas.
+
+use super::icones::{self, Icone};
+use eframe::egui::{self, vec2, Align2, Color32, CornerRadius, Frame, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui};
+use std::sync::Arc;
+
+// Tirada do logotipo da cyberhex: roxo do chapéu, cinzas da barba, contorno branco.
+pub const PRETO: Color32 = Color32::from_rgb(0x0a, 0x08, 0x0d);
+pub const LATERAL: Color32 = Color32::from_rgb(0x10, 0x0d, 0x14);
+pub const CARVAO: Color32 = Color32::from_rgb(0x17, 0x14, 0x1c);
+pub const GRAFITE: Color32 = Color32::from_rgb(0x2b, 0x26, 0x33);
+pub const CHUMBO: Color32 = Color32::from_rgb(0x3a, 0x34, 0x45);
+pub const CINZA: Color32 = Color32::from_rgb(0xaa, 0xa4, 0xb3);
+pub const BRANCO: Color32 = Color32::from_rgb(0xf5, 0xf3, 0xf7);
+pub const ROXO: Color32 = Color32::from_rgb(0x70, 0x20, 0x90);
+pub const ROXO_VIVO: Color32 = Color32::from_rgb(0x86, 0x30, 0xaa);
+pub const LILAS: Color32 = Color32::from_rgb(0xc1, 0x8a, 0xe0);
+
+pub const FORTE: &str = "forte";
+pub const CANTO: u8 = 6;
+
+pub fn fonte_forte(tamanho: f32) -> egui::FontId {
+    egui::FontId::new(tamanho, egui::FontFamily::Name(FORTE.into()))
+}
+
+pub fn forte(t: impl Into<String>, tamanho: f32) -> RichText {
+    RichText::new(t).font(fonte_forte(tamanho))
+}
+
+pub fn fraco(t: impl Into<String>) -> RichText {
+    RichText::new(t).color(CINZA).small()
+}
+
+pub fn paragrafo(ui: &mut Ui, t: impl Into<String>) -> Response {
+    ui.add(egui::Label::new(fraco(t)).wrap())
+}
+
+pub fn vestir(ctx: &egui::Context) {
+    let mut fontes = egui::FontDefinitions::default();
+    let texto: &[u8] = include_bytes!("../../marca/fontes/Saira-Texto.ttf");
+    let titulo: &[u8] = include_bytes!("../../marca/fontes/Saira-Forte.ttf");
+    fontes.font_data.insert("texto".into(), Arc::new(egui::FontData::from_static(texto)));
+    fontes.font_data.insert(FORTE.into(), Arc::new(egui::FontData::from_static(titulo)));
+    let comum = fontes.families.entry(egui::FontFamily::Proportional).or_default();
+    // As fontes padrão ficam de reserva para títulos de janela em outras escritas.
+    let reserva = comum.clone();
+    comum.insert(0, "texto".into());
+    fontes.families.insert(egui::FontFamily::Name(FORTE.into()), [vec![FORTE.to_string()], reserva].concat());
+    ctx.set_fonts(fontes);
+
+    let mut v = egui::Visuals::dark();
+    v.panel_fill = PRETO;
+    v.window_fill = CARVAO;
+    v.window_stroke = Stroke::new(1.0, GRAFITE);
+    v.extreme_bg_color = PRETO;
+    v.override_text_color = Some(BRANCO);
+    v.selection.bg_fill = ROXO;
+    v.selection.stroke = Stroke::new(1.5, LILAS);
+    v.hyperlink_color = LILAS;
+    v.menu_corner_radius = CornerRadius::same(CANTO);
+    for (w, cor) in [(&mut v.widgets.inactive, GRAFITE), (&mut v.widgets.hovered, CHUMBO), (&mut v.widgets.active, ROXO), (&mut v.widgets.open, CHUMBO)] {
+        w.bg_fill = cor;
+        w.weak_bg_fill = cor;
+        w.corner_radius = CornerRadius::same(CANTO);
+        w.bg_stroke = Stroke::NONE;
+        w.expansion = 0.0;
+    }
+    // Só aparece nos campos de texto: nos botões tem a cor do fundo deles.
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, GRAFITE);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, CHUMBO);
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.set_visuals(v);
+    ctx.all_styles_mut(|s| {
+        s.spacing.item_spacing = vec2(8.0, 8.0);
+        s.spacing.button_padding = vec2(12.0, 7.0);
+        s.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(15.5));
+        s.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(15.5));
+        s.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(13.5));
+    });
+}
+
+/// Contorno de foco do teclado, igual em todas as peças.
+pub fn foco(ui: &Ui, r: &Response) {
+    if r.has_focus() {
+        ui.painter().rect_stroke(r.rect, CANTO, Stroke::new(2.0, BRANCO), StrokeKind::Inside);
+    }
+}
+
+fn botao(ui: &mut Ui, icone: Option<Icone>, t: &str, cor: Color32, sobre: Color32) -> Response {
+    let texto = ui.painter().layout_no_wrap(t.into(), fonte_forte(15.0), BRANCO);
+    let extra = if icone.is_some() { 26.0 } else { 0.0 };
+    let (r, resp) = ui.allocate_exact_size(vec2(texto.size().x + extra + 28.0, 38.0), Sense::click());
+    let ativo = ui.is_enabled();
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ativo, t));
+    ui.painter().rect_filled(r, CANTO, if resp.hovered() && ativo { sobre } else { cor });
+    let mut x = r.left() + 14.0;
+    if let Some(i) = icone {
+        icones::no_centro(ui.painter(), egui::pos2(x + 9.0, r.center().y), 18.0, i, BRANCO);
+        x += extra;
+    }
+    ui.painter().galley(egui::pos2(x, r.center().y - texto.size().y / 2.0), texto, BRANCO);
+    foco(ui, &resp);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A ação mais importante da tela.
+pub fn principal(ui: &mut Ui, icone: Option<Icone>, t: &str) -> Response {
+    botao(ui, icone, t, ROXO, ROXO_VIVO)
+}
+
+pub fn secundario(ui: &mut Ui, icone: Option<Icone>, t: &str) -> Response {
+    botao(ui, icone, t, GRAFITE, CHUMBO)
+}
+
+/// Só o ícone; o nome aparece ao parar o ponteiro e para leitores de tela.
+pub fn so_icone(ui: &mut Ui, icone: Icone, nome: &str, ligado: bool) -> Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(36.0, 34.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, ligado, nome));
+    let fundo = match (ligado, resp.hovered()) {
+        (true, _) => ROXO,
+        (_, true) => CHUMBO,
+        _ => Color32::TRANSPARENT,
+    };
+    ui.painter().rect_filled(r, CANTO, fundo);
+    icones::no_centro(ui.painter(), r.center(), 20.0, icone, BRANCO);
+    foco(ui, &resp);
+    resp.on_hover_text(nome).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+pub fn chave(ui: &mut Ui, ligada: &mut bool, nome: &str) -> Response {
+    let (r, mut resp) = ui.allocate_exact_size(vec2(44.0, 24.0), Sense::click());
+    if resp.clicked() {
+        *ligada = !*ligada;
+        resp.mark_changed();
+    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *ligada, nome));
+    let t = ui.ctx().animate_bool(resp.id, *ligada);
+    ui.painter().rect_filled(r, 12, if *ligada { ROXO_VIVO } else { CHUMBO });
+    ui.painter().circle_filled(egui::pos2(egui::lerp(r.left() + 12.0..=r.right() - 12.0, t), r.center().y), 8.5, BRANCO);
+    if resp.has_focus() {
+        ui.painter().rect_stroke(r.expand(2.0), 13, Stroke::new(2.0, BRANCO), StrokeKind::Outside);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Alternador entre poucas opções, como abas.
+pub fn abas<T: PartialEq + Copy>(ui: &mut Ui, atual: &mut T, opcoes: &[(T, Icone, String)]) {
+    Frame::new().fill(PRETO).corner_radius(CANTO + 3).inner_margin(Margin::same(3)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            for (v, i, t) in opcoes {
+                let ligada = *atual == *v;
+                let r = botao(ui, Some(*i), t, if ligada { GRAFITE } else { PRETO }, if ligada { GRAFITE } else { CARVAO });
+                r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, ligada, t));
+                if r.clicked() {
+                    *atual = *v;
+                }
+            }
+        });
+    });
+}
+
+/// Lâmina com a inicial da pessoa. Cheia: assiste a nós. Vazada: está na sala.
+pub fn lamina(ui: &mut Ui, nome: &str, cheia: bool) -> Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(36.0, 24.0), Sense::hover());
+    let d = 9.0;
+    let forma = vec![r.left_top() + vec2(d, 0.0), r.right_top(), r.right_bottom() - vec2(d, 0.0), r.left_bottom()];
+    let (fundo, letra) = if cheia { (BRANCO, PRETO) } else { (CARVAO, LILAS) };
+    ui.painter().add(egui::Shape::convex_polygon(forma, fundo, Stroke::new(1.5, if cheia { BRANCO } else { LILAS })));
+    let inicial = nome.trim().chars().next().unwrap_or('?').to_uppercase().to_string();
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, inicial, fonte_forte(13.5), letra);
+    resp
+}
+
+/// Faixa no alto do conteúdo. O que não é escolha da pessoa vai com contorno claro.
+pub fn faixa(ui: &mut Ui, borda: Color32, conteudo: impl FnOnce(&mut Ui)) {
+    Frame::new().fill(CARVAO).stroke(Stroke::new(1.0, borda)).corner_radius(CANTO).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        conteudo(ui);
+    });
+}
+
+pub fn aviso(ui: &mut Ui, t: &str) {
+    faixa(ui, BRANCO, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(forte("!", 18.0));
+            ui.add(egui::Label::new(t).wrap());
+        });
+    });
+}
+
+/// Texto numa linha só, cortado com reticências para caber.
+pub fn cortado(ui: &Ui, onde: egui::Pos2, largura: f32, t: &str, fonte: egui::FontId, cor: Color32) {
+    let mut job = egui::text::LayoutJob::simple_singleline(t.into(), fonte, cor);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(largura);
+    let g = ui.painter().layout_job(job);
+    ui.painter().galley(onde, g, cor);
+}
+
+/// Encaixa uma imagem no retângulo sem distorcer.
+pub fn encaixar(r: Rect, tamanho: egui::Vec2) -> Rect {
+    let k = (r.width() / tamanho.x.max(1.0)).min(r.height() / tamanho.y.max(1.0));
+    Rect::from_center_size(r.center(), tamanho * k)
+}

@@ -1,0 +1,184 @@
+use super::{pecas::*, App};
+use crate::{
+    atualizar::{self, Estado},
+    config::novo_segredo,
+    discord,
+    plataforma::Janela,
+    sala::{Evento, Painel},
+};
+use eframe::egui::{self, Frame, Margin, Ui};
+use std::sync::atomic::Ordering;
+
+fn secao(ui: &mut Ui, titulo: &str, conteudo: impl FnOnce(&mut Ui)) {
+    ui.add_space(14.0);
+    ui.label(forte(titulo, 18.0));
+    Frame::new().fill(CARVAO).corner_radius(CANTO).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 14.0;
+        conteudo(ui);
+    });
+}
+
+/// Nome e explicação à esquerda, controle à direita, alinhados pelo meio.
+fn linha(ui: &mut Ui, nome: &str, explica: &str, controle: impl FnOnce(&mut Ui)) {
+    // O texto vem antes, então usa a largura que o controle teve no quadro anterior.
+    let id = ui.scope_id().with(("controle", nome));
+    let largura = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(150.0);
+    ui.horizontal(|ui| {
+        let texto = (ui.available_width() - largura - 16.0).max(80.0);
+        ui.allocate_ui_with_layout(egui::vec2(texto, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_width(texto);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add(egui::Label::new(nome).wrap());
+            if !explica.is_empty() {
+                paragrafo(ui, explica);
+            }
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let direita = ui.max_rect().right();
+            controle(ui);
+            let agora = direita - ui.min_rect().left();
+            if (agora - largura).abs() > 0.5 {
+                ui.data_mut(|d| d.insert_temp(id, agora));
+                ui.ctx().request_repaint();
+            }
+        });
+    });
+}
+
+impl App {
+    /// Resolução, quadros e qualidade. Aparece no seletor e nos ajustes.
+    pub(super) fn qualidade_de_envio(&mut self, ui: &mut Ui, p: &Painel) {
+        let antes = self.qualidade();
+        let caixa = |ui: &mut Ui, nome: &str, atual: String, opcoes: &mut dyn FnMut(&mut Ui)| {
+            let r = egui::ComboBox::from_id_salt(nome).width(84.0).selected_text(atual).show_ui(ui, |ui| opcoes(ui)).response;
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, nome));
+            r.on_hover_text(nome);
+        };
+        ui.horizontal(|ui| {
+            let c = &mut self.cfg;
+            caixa(ui, "Resolução", format!("{}p", c.altura_max), &mut |ui| {
+                for a in [720, 1080, 1440, 2160] {
+                    ui.selectable_value(&mut c.altura_max, a, format!("{a}p"));
+                }
+            });
+            caixa(ui, "Quadros por segundo", format!("{} fps", c.fps), &mut |ui| {
+                for f in [30, 60, 120] {
+                    ui.selectable_value(&mut c.fps, f, format!("{f} fps"));
+                }
+            });
+            caixa(ui, "Qualidade", format!("{} Mbps", c.kbps / 1000), &mut |ui| {
+                for m in [3, 5, 8, 10, 15, 20, 30] {
+                    ui.selectable_value(&mut c.kbps, m * 1000, format!("{m} Mbps"));
+                }
+            });
+        });
+        if self.qualidade() != antes {
+            self.salvar();
+            if let Some(j) = &p.no_ar {
+                let _ = self.tx.send(Evento::Transmitir(j.clone(), self.qualidade()));
+            }
+        }
+    }
+
+    pub(super) fn pagina_ajustes(&mut self, ui: &mut Ui, p: &Painel) {
+        self.titulo(ui, "Ajustes", "");
+        secao(ui, "Perfil", |ui| {
+            linha(ui, "Seu nome na sala", "É como seus amigos veem você.", |ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut self.cfg.nome).char_limit(24).hint_text("Alguém").desired_width(150.0));
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Seu nome na sala"));
+                if r.lost_focus() {
+                    self.salvar();
+                    let _ = self.tx.send(Evento::Nome(self.cfg.nome.clone()));
+                }
+            });
+        });
+        secao(ui, "Transmissão", |ui| {
+            let n = p.pessoas.iter().filter(|x| x.assistindo).count().max(1) as u32;
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.label("Resolução, quadros e qualidade");
+                self.qualidade_de_envio(ui, p);
+                paragrafo(ui, format!("Com {n} assistindo, usa até {} Mbps do seu upload.", n * self.cfg.kbps / 1000));
+            });
+            linha(ui, "Transmissão de teste", "Envia uma imagem animada e um tom baixo, sem capturar nada.", |ui| {
+                if secundario(ui, None, "Testar").clicked() {
+                    let _ = self.tx.send(Evento::Transmitir(Janela::de_teste(), self.qualidade()));
+                }
+            });
+        });
+        secao(ui, "Minha sala", |ui| {
+            linha(ui, "Trocar o link da sala", "O link antigo para de funcionar e todos são desconectados.", |ui| {
+                if p.visita.is_some() {
+                    ui.label(fraco("Volte à sua sala para trocar"));
+                } else if !self.trocar_link {
+                    self.trocar_link = secundario(ui, None, "Trocar").clicked();
+                } else {
+                    if principal(ui, None, "Trocar e desconectar").clicked() {
+                        self.trocar_link = false;
+                        self.cfg.segredo = novo_segredo();
+                        self.salvar();
+                        let _ = self.tx.send(Evento::NovoLink(self.cfg.clone()));
+                    }
+                    if secundario(ui, None, "Cancelar").clicked() {
+                        self.trocar_link = false;
+                    }
+                }
+            });
+        });
+        if discord::aplicativo().is_some() {
+            secao(ui, "Discord", |ui| {
+                let antes = (self.cfg.discord, self.cfg.discord_entrar);
+                linha(ui, "Mostrar minha atividade", "O que você está transmitindo ou vendo aparece no seu perfil.", |ui| {
+                    chave(ui, &mut self.cfg.discord, "Mostrar minha atividade no Discord");
+                });
+                if self.cfg.discord {
+                    linha(ui, "Botão para entrar na minha sala", "Quem puder ver sua atividade pode entrar, e quem entra pode ver seu endereço IP. Para barrar depois, troque o link da sala.", |ui| {
+                        chave(ui, &mut self.cfg.discord_entrar, "Botão para entrar na minha sala");
+                    });
+                }
+                if antes != (self.cfg.discord, self.cfg.discord_entrar) {
+                    self.salvar();
+                }
+            });
+        }
+        secao(ui, "Atualizações", |ui| {
+            linha(ui, "Atualizar sozinho", "Baixa a versão nova e instala quando você fechar o app.", |ui| {
+                if chave(ui, &mut self.cfg.atualizar, "Atualizar sozinho").changed() {
+                    self.atualiza_sozinho.store(self.cfg.atualizar, Ordering::Relaxed);
+                    self.salvar();
+                }
+            });
+            let e = self.atualizacao.lock().unwrap().clone();
+            let parado = matches!(e, Estado::EmDia | Estado::Falhou(_));
+            let t = match e {
+                Estado::Procurando => "Procurando…".into(),
+                Estado::Baixando(v) => format!("Baixando a {v}…"),
+                Estado::Falhou(e) => format!("Não consegui procurar: {e}"),
+                Estado::Pronta(v) | Estado::Manual(v) => format!("A {v} está disponível."),
+                Estado::EmDia => String::new(),
+            };
+            linha(ui, &format!("Versão {}", atualizar::VERSAO), &t, |ui| {
+                ui.add_enabled_ui(parado, |ui| {
+                    if secundario(ui, None, "Procurar agora").clicked() {
+                        if let Some(a) = &self.atualizador {
+                            a.procurar_agora();
+                        }
+                    }
+                });
+            });
+        });
+        secao(ui, "Avançado", |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                let nome = ui.label("Endereço da página da sala").id;
+                paragrafo(ui, "Só mude se você publicou uma cópia da página. Vazio usa a oficial.");
+                let r = ui.add(egui::TextEdit::singleline(&mut self.cfg.pagina).hint_text(crate::config::PAGINA).desired_width(f32::INFINITY));
+                if r.labelled_by(nome).lost_focus() {
+                    self.salvar();
+                }
+            });
+        });
+        ui.add_space(20.0);
+    }
+}

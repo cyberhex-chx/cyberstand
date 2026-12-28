@@ -1,0 +1,278 @@
+use super::*;
+use crate::{config::Recente, espectador::Medicao, sala::Pessoa};
+use egui::accesskit::Role::{Button, CheckBox};
+use egui_kittest::{kittest::Queryable, Harness};
+
+const LINK: &str = "https://x/#AAECAwQFBgcICQoLDA0ODw";
+
+fn app(painel: Painel) -> (App, Receiver<Evento>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let j = |i: &str, t: &str, a: &str| Janela { id: i.into(), titulo: t.into(), app: a.into(), pid: 1 };
+    let a = App::novo(Config { segredo: "x".into(), ..Default::default() }, 1, tx, Arc::new(Mutex::new(painel)));
+    a.vitrine.lock().unwrap().janelas = Some(Ok(vec![
+        Janela::de_tela("DP-2", "Tela DP-2".into(), 1920, 1080),
+        Janela::de_tela("HDMI-A-2", "Tela HDMI-A-2".into(), 2560, 2880),
+        j("1", "Team Fortress 2", "gamescope"),
+        j("2", "Elden Ring", "steam_app_1245620"),
+        j("3", "Um título de janela comprido demais para caber num cartão só", "navegador"),
+        j("4", "Bloco de notas", "editor"),
+        j("5", "Terminal", "kitty"),
+    ]));
+    (a, rx)
+}
+
+/// As fontes só valem no quadro seguinte ao que as instala.
+fn janela(tam: [f32; 2], a: App) -> Harness<'static, App> {
+    com(Harness::builder().with_size(tam), a)
+}
+
+fn com(b: egui_kittest::HarnessBuilder<App>, a: App) -> Harness<'static, App> {
+    let mut vestida = false;
+    let mut h = b.build_ui_state(
+        move |ui, a: &mut App| {
+            if std::mem::replace(&mut vestida, true) {
+                a.desenhar(ui);
+            } else {
+                vestir(ui.ctx());
+            }
+        },
+        a,
+    );
+    h.run_steps(4);
+    h
+}
+
+fn clicar(h: &mut Harness<'static, App>, nome: &str) {
+    h.get_by_role_and_label(Button, nome).click();
+    h.run_steps(4);
+}
+
+fn fonte(id: &str, quem: &str, vendo: bool) -> Transmissao {
+    Transmissao { id: id.into(), quem: quem.into(), app: "Elden Ring".into(), vendo, volume: 1.0, ..Default::default() }
+}
+
+#[test]
+fn entra_na_sala_do_link_colado_e_a_guarda() {
+    let (mut a, rx) = app(Painel::default());
+    a.convidado = format!(" {LINK} ");
+    let mut h = janela([1120.0, 720.0], a);
+    clicar(&mut h, "Entrar em outra sala");
+    clicar(&mut h, "Entrar");
+    assert!(matches!(rx.try_recv(), Ok(Evento::Entrar(Some(l))) if l == LINK));
+    assert_eq!(h.state().pagina, Pagina::Sala);
+    assert_eq!(h.state().cfg.recentes[0].link, LINK);
+}
+
+#[test]
+fn link_errado_explica_e_nao_sai_da_pagina() {
+    let (mut a, rx) = app(Painel::default());
+    (a.convidado, a.pagina) = ("https://exemplo.com".into(), Pagina::Entrar);
+    let mut h = janela([1120.0, 720.0], a);
+    clicar(&mut h, "Entrar");
+    assert!(rx.try_recv().is_err() && h.state().link_ruim && h.state().pagina == Pagina::Entrar);
+    assert!(h.state().cfg.recentes.is_empty());
+}
+
+#[test]
+fn sala_recente_ganha_os_nomes_e_nao_se_repete() {
+    let (mut a, rx) = app(Painel { transmissoes: vec![fonte("a", "Bia", false)], visita: Some("AAECAwQFBgcICQoLDA0ODw".into()), ..Default::default() });
+    assert!(a.entrar_em(LINK) && a.entrar_em("cyberstand://sala/AAECAwQFBgcICQoLDA0ODw"));
+    let p = a.painel.lock().unwrap().clone();
+    a.lembrar_nomes(&p);
+    assert_eq!((a.cfg.recentes.len(), &a.cfg.recentes[0].nomes), (1, &vec!["Bia".to_string()]));
+    a.lembrar_nomes(&Painel { transmissoes: vec![], ..p });
+    assert_eq!(a.cfg.recentes[0].nomes, ["Bia"], "quem sai não apaga o nome da sala");
+    while rx.try_recv().is_ok() {}
+    a.painel.lock().unwrap().visita = None;
+    a.pagina = Pagina::Entrar;
+    let mut h = janela([1120.0, 720.0], a);
+    clicar(&mut h, "Entrar de novo");
+    assert!(matches!(rx.try_recv(), Ok(Evento::Entrar(Some(_)))));
+}
+
+#[test]
+fn cada_transmissao_tem_os_proprios_controles() {
+    let (a, rx) = app(Painel { transmissoes: vec![fonte("a", "Bia", true), fonte("b", "Caio", false)], ..Default::default() });
+    let mut h = janela([1360.0, 900.0], a);
+    clicar(&mut h, "Assistir");
+    assert!(matches!(rx.try_recv(), Ok(Evento::Assistir(id, true)) if id == "b"));
+    clicar(&mut h, "Silenciar");
+    assert!(matches!(rx.try_recv(), Ok(Evento::Mudo(id, true)) if id == "a"));
+    clicar(&mut h, "Parar de ver");
+    assert!(matches!(rx.try_recv(), Ok(Evento::Assistir(id, false)) if id == "a"));
+}
+
+#[test]
+fn escolhe_a_janela_e_transmite() {
+    let (a, rx) = app(Painel::default());
+    let vitrine = a.vitrine.clone();
+    let mut h = janela([1120.0, 720.0], a);
+    assert!(!vitrine.lock().unwrap().aberta, "não fotografa janelas à toa");
+    clicar(&mut h, "Transmitir");
+    assert!(vitrine.lock().unwrap().aberta);
+    clicar(&mut h, "Elden Ring");
+    assert!(rx.try_recv().is_err(), "escolher ainda não põe no ar");
+    // O da barra fica atrás do seletor.
+    h.get_all_by_role_and_label(Button, "Transmitir").last().unwrap().click();
+    h.run_steps(4);
+    assert!(matches!(rx.try_recv(), Ok(Evento::Transmitir(j, _)) if j.id == "2"));
+    assert!(!vitrine.lock().unwrap().aberta && !h.state().escolhendo);
+}
+
+#[test]
+fn telas_ficam_em_aba_propria_e_fechar_nao_transmite() {
+    let (a, rx) = app(Painel::default());
+    let mut h = janela([1120.0, 720.0], a);
+    clicar(&mut h, "Transmitir");
+    assert!(h.query_by_label("Tela DP-2").is_none());
+    clicar(&mut h, "Telas (2)");
+    assert!(h.query_by_label("Elden Ring").is_none());
+    clicar(&mut h, "Tela DP-2");
+    clicar(&mut h, "Fechar");
+    assert!(rx.try_recv().is_err() && !h.state().vitrine.lock().unwrap().aberta);
+}
+
+#[test]
+fn botao_copia_o_link() {
+    let (a, _rx) = app(Painel::default());
+    let link = a.cfg.link(1);
+    let mut h = janela([560.0, 720.0], a);
+    h.get_by_label("Convidar").click();
+    let mut copiou = false;
+    for _ in 0..4 {
+        h.step();
+        copiou |= h.output().platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(t) if *t == link));
+    }
+    assert!(copiou);
+}
+
+#[test]
+fn discord_so_liga_com_um_clique_e_avisa() {
+    let (mut a, _rx) = app(Painel::default());
+    assert!(!a.cfg.discord && !escolha_do_discord(&a.cfg, 1).mostrar);
+    a.pagina = Pagina::Ajustes;
+    let mut h = janela([1120.0, 1400.0], a);
+    h.get_by_role_and_label(CheckBox, "Mostrar minha atividade no Discord").click();
+    h.run_steps(4);
+    let e = h.state().no_discord.lock().unwrap().clone();
+    assert!(e.mostrar && e.link.is_some());
+    h.get_by_role_and_label(CheckBox, "Botão para entrar na minha sala").click();
+    h.run_steps(4);
+    assert!(h.state().no_discord.lock().unwrap().link.is_none());
+}
+
+#[test]
+fn convite_entra_direto_mas_pergunta_a_quem_transmite() {
+    let abrir = |p: Painel| {
+        let (mut a, rx) = app(p);
+        let (tx, convites) = std::sync::mpsc::channel();
+        a.convites = convites;
+        tx.send(LINK.to_string()).unwrap();
+        (janela([560.0, 900.0], a), rx)
+    };
+    let (_h, rx) = abrir(Painel::default());
+    assert!(matches!(rx.try_recv(), Ok(Evento::Entrar(Some(l))) if l == LINK));
+    let (mut h, rx) = abrir(Painel { no_ar: Some(Janela::de_teste()), ..Default::default() });
+    assert!(rx.try_recv().is_err(), "não troca de sala sem perguntar");
+    clicar(&mut h, "Trocar de sala");
+    assert!(matches!(rx.try_recv(), Ok(Evento::Entrar(Some(l))) if l == LINK));
+}
+
+/// Desenho qualquer no lugar das janelas de verdade.
+fn foto(ctx: &egui::Context, l: usize, a: usize, n: usize) -> egui::TextureHandle {
+    let cor = [[70, 110, 90], [150, 90, 50], [60, 80, 150], [120, 120, 130], [30, 30, 40], [90, 50, 110]][n % 6];
+    let px = (0..l * a).map(|i| {
+        let (x, y) = (i % l, i / l);
+        let k = if (x / 40 + y / 40) % 2 == 0 { 1.0 } else { 0.8 } * (0.5 + y as f32 / a as f32 / 2.0);
+        Color32::from_rgb((cor[0] as f32 * k) as u8, (cor[1] as f32 * k) as u8, (cor[2] as f32 * k) as u8)
+    });
+    ctx.load_texture("t", egui::ColorImage::new([l, a], px.collect()), egui::TextureOptions::LINEAR)
+}
+
+/// Gera imagens da interface sem abrir janela: ARQ_IMAGENS=/pasta cargo test
+#[test]
+fn imagens() {
+    let Some(pasta) = std::env::var_os("ARQ_IMAGENS") else { return };
+    let pes = |n: &str, a| Pessoa { nome: n.into(), assistindo: a, medicao: Medicao { perda: 0.002, rtt_ms: 24.0 } };
+    let gente = vec![pes("Bia", true), pes("Caio", true), pes("Duda", false)];
+    let parado = Painel { sinal_ok: true, ..Default::default() };
+    let ao_vivo = Painel {
+        no_ar: Some(Janela { id: "1".into(), titulo: "Team Fortress 2".into(), app: "gamescope".into(), pid: 1 }),
+        com_audio: true,
+        pessoas: gente.clone(),
+        kbps: 10_000,
+        fps: 60.0,
+        ..parado.clone()
+    };
+    let visita = Painel { visita: Some("AAECAwQFBgcICQoLDA0ODw".into()), pessoas: gente, ..parado.clone() };
+    let vendo = Painel { transmissoes: vec![fonte("a", "Bia", true), fonte("b", "Caio", true), fonte("c", "Duda", false)], ..visita.clone() };
+    let (g, p) = ([1120.0, 720.0], [520.0, 760.0]);
+    use Pagina::*;
+    for (nome, painel, pagina, sel, tam) in [
+        ("sala", parado.clone(), Sala, false, g),
+        ("no-ar", ao_vivo.clone(), Sala, false, g),
+        ("escolher", Painel { transmissoes: vec![fonte("a", "Bia", false), fonte("b", "Caio", false)], ..visita.clone() }, Sala, false, g),
+        ("vendo", vendo.clone(), Sala, false, g),
+        ("janelas", parado.clone(), Sala, true, g),
+        ("telas", ao_vivo.clone(), Sala, true, g),
+        ("entrar", visita, Entrar, false, g),
+        ("ajustes", parado.clone(), Ajustes, false, [1120.0, 1240.0]),
+        ("faixas", Painel { aviso: Some("falha na captura: a janela foi fechada".into()), ..parado.clone() }, Sala, false, g),
+        ("p-sala", ao_vivo, Sala, false, p),
+        ("p-janelas", parado.clone(), Sala, true, p),
+        ("p-vendo", vendo, Sala, false, p),
+        ("p-ajustes", parado, Ajustes, false, p),
+    ] {
+        let (mut a, _rx) = app(painel);
+        a.pagina = pagina;
+        a.cfg.discord = nome.contains("ajustes");
+        let r = |s: &str, n: &[&str], h: u64| Recente { segredo: s.into(), link: LINK.into(), nomes: n.iter().map(|x| x.to_string()).collect(), quando: std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() - h * 3600 };
+        a.cfg.recentes = vec![r("AAECAwQFBgcICQoLDA0ODw", &["Bia", "Caio", "Duda"], 0), r("b", &["Edu"], 30), r("c", &[], 200)];
+        if nome == "faixas" {
+            *a.atualizacao.lock().unwrap() = Estado::Pronta("9.0.0".into());
+        }
+        let mut h = com(Harness::builder().with_size(tam).wgpu(), a);
+        let ctx = h.ctx.clone();
+        {
+            let v = h.state().vitrine.clone();
+            let mut v = v.lock().unwrap();
+            for (n, id) in ["tela:DP-2", "tela:HDMI-A-2", "1", "2", "3", "4"].iter().enumerate() {
+                let (l, al) = [(480, 270), (480, 540), (480, 270), (480, 270), (480, 555), (480, 300)][n];
+                v.fotos.insert(id.to_string(), (n != 5).then(|| foto(&ctx, l, al, n)));
+            }
+        }
+        if sel {
+            let p = h.state().painel.lock().unwrap().clone();
+            h.state_mut().abrir_seletor(&p);
+            if nome == "telas" {
+                h.state_mut().aba = Aba::Telas;
+            } else {
+                h.state_mut().escolhida = Some(Janela { id: "2".into(), ..Default::default() });
+            }
+        }
+        h.run_steps(12);
+        h.render().unwrap().save(std::path::Path::new(&pasta).join(format!("{nome}.png"))).unwrap();
+    }
+}
+
+/// Usa a sessão de verdade, mas só confere números: `cargo test -- --ignored vitrine`
+#[test]
+#[ignore]
+fn vitrine_fotografa_so_enquanto_aberta() {
+    let v: Arc<Mutex<Vitrine>> = Default::default();
+    let ctx: Arc<OnceLock<egui::Context>> = Default::default();
+    let _ = ctx.set(Default::default());
+    seletor::vigiar(v.clone(), ctx);
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(v.lock().unwrap().janelas.is_none());
+    let antes = Instant::now();
+    v.lock().unwrap().aberta = true;
+    while v.lock().unwrap().janelas.is_none() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    println!("lista em {} ms", antes.elapsed().as_millis());
+    std::thread::sleep(Duration::from_secs(5));
+    let s = v.lock().unwrap();
+    println!("{} itens, {} fotos", s.janelas.clone().unwrap().unwrap().len(), s.fotos.values().filter(|f| f.is_some()).count());
+    assert!(s.fotos.values().any(|f| f.is_some()));
+}

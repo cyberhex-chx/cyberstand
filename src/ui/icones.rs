@@ -1,0 +1,126 @@
+//! Ícones de traço, desenhados num quadro de 24×24.
+
+use eframe::egui::{self, pos2, Color32, Painter, Pos2, Rect, Shape, Stroke};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Icone {
+    Sala,
+    Entrar,
+    Ajustes,
+    Tela,
+    Janela,
+    Link,
+    Certo,
+    Fechar,
+    Parar,
+    Trocar,
+    Som,
+    Mudo,
+    Ampliar,
+    Cheia,
+    SoVideo,
+    Voltar,
+}
+
+pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
+    let k = r.width() / 24.0;
+    let em = |x: f32, y: f32| r.min + egui::vec2(x, y) * k;
+    let traco = Stroke::new((1.9 * k).max(1.3), cor);
+    let linha = |v: &[(f32, f32)]| {
+        p.add(Shape::line(v.iter().map(|(x, y)| em(*x, *y)).collect(), traco));
+    };
+    let quadro = |x: f32, y: f32, x2: f32, y2: f32| {
+        p.rect_stroke(Rect::from_min_max(em(x, y), em(x2, y2)), 2.0 * k, traco, egui::StrokeKind::Middle);
+    };
+    let arco = |c: (f32, f32), raio: f32, de: f32, ate: f32| {
+        let v: Vec<Pos2> = (0..=16)
+            .map(|i| (de + (ate - de) * i as f32 / 16.0).to_radians())
+            .map(|g| em(c.0 + raio * g.cos(), c.1 + raio * g.sin()))
+            .collect();
+        p.add(Shape::line(v, traco));
+    };
+    let caixa_de_som = || {
+        p.add(Shape::closed_line([(4.0, 9.5), (8.0, 9.5), (12.5, 5.5), (12.5, 18.5), (8.0, 14.5), (4.0, 14.5)].map(|(x, y)| em(x, y)).to_vec(), traco));
+    };
+    match icone {
+        Icone::Tela => {
+            quadro(3.0, 4.0, 21.0, 16.5);
+            linha(&[(12.0, 16.5), (12.0, 20.5)]);
+            linha(&[(8.0, 20.5), (16.0, 20.5)]);
+        }
+        Icone::Janela => {
+            quadro(3.0, 4.5, 21.0, 19.5);
+            linha(&[(3.0, 9.0), (21.0, 9.0)]);
+        }
+        Icone::Sala => {
+            quadro(3.0, 5.0, 21.0, 19.0);
+            p.add(Shape::convex_polygon(vec![em(10.0, 8.8), em(15.5, 12.0), em(10.0, 15.2)], cor, Stroke::NONE));
+        }
+        Icone::Entrar => {
+            linha(&[(13.0, 4.0), (20.0, 4.0), (20.0, 20.0), (13.0, 20.0)]);
+            linha(&[(3.5, 12.0), (14.5, 12.0)]);
+            linha(&[(10.5, 8.0), (14.5, 12.0), (10.5, 16.0)]);
+        }
+        Icone::Ajustes => {
+            // Dois controles deslizantes: lê melhor que uma engrenagem em 20 px.
+            for (y, x) in [(7.5, 15.5), (16.5, 8.5)] {
+                linha(&[(3.0, y), (x - 3.0, y)]);
+                linha(&[(x + 3.0, y), (21.0, y)]);
+                p.circle_stroke(em(x, y), 3.0 * k, traco);
+            }
+        }
+        Icone::Link => {
+            arco((8.0, 12.0), 4.2, 60.0, 300.0);
+            arco((16.0, 12.0), 4.2, -120.0, 120.0);
+            linha(&[(8.5, 12.0), (15.5, 12.0)]);
+        }
+        Icone::Certo => linha(&[(4.5, 12.5), (10.0, 18.0), (20.0, 6.5)]),
+        Icone::Fechar => {
+            linha(&[(6.0, 6.0), (18.0, 18.0)]);
+            linha(&[(18.0, 6.0), (6.0, 18.0)]);
+        }
+        Icone::Parar => {
+            p.rect_filled(Rect::from_min_max(em(6.0, 6.0), em(18.0, 18.0)), 2.0 * k, cor);
+        }
+        Icone::Trocar => {
+            linha(&[(4.0, 8.5), (19.0, 8.5)]);
+            linha(&[(15.5, 5.0), (19.0, 8.5), (15.5, 12.0)]);
+            linha(&[(20.0, 15.5), (5.0, 15.5)]);
+            linha(&[(8.5, 12.0), (5.0, 15.5), (8.5, 19.0)]);
+        }
+        Icone::Som => {
+            caixa_de_som();
+            arco((12.5, 12.0), 4.0, -45.0, 45.0);
+            arco((12.5, 12.0), 7.5, -45.0, 45.0);
+        }
+        Icone::Mudo => {
+            caixa_de_som();
+            linha(&[(16.0, 9.5), (21.0, 14.5)]);
+            linha(&[(21.0, 9.5), (16.0, 14.5)]);
+        }
+        Icone::Ampliar => {
+            quadro(3.0, 5.0, 21.0, 19.0);
+            p.rect_filled(Rect::from_min_max(em(6.0, 8.0), em(14.5, 16.0)), 1.0 * k, cor);
+        }
+        Icone::Cheia => {
+            for (x, y, dx, dy) in [(4.0, 4.0, 1.0, 1.0), (20.0, 4.0, -1.0, 1.0), (20.0, 20.0, -1.0, -1.0), (4.0, 20.0, 1.0, -1.0)] {
+                linha(&[(x + 5.0 * dx, y), (x, y), (x, y + 5.0 * dy)]);
+            }
+        }
+        Icone::SoVideo => {
+            quadro(3.0, 5.0, 21.0, 19.0);
+            linha(&[(9.0, 5.0), (9.0, 19.0)]);
+            linha(&[(16.5, 9.5), (14.0, 12.0), (16.5, 14.5)]);
+        }
+        Icone::Voltar => {
+            linha(&[(20.0, 12.0), (4.5, 12.0)]);
+            linha(&[(10.5, 6.0), (4.5, 12.0), (10.5, 18.0)]);
+        }
+    }
+}
+
+pub fn no_centro(p: &Painter, c: Pos2, lado: f32, icone: Icone, cor: Color32) {
+    // Alinhado ao pixel, para os traços retos não borrarem.
+    let c = pos2(c.x.round(), c.y.round());
+    desenhar(p, Rect::from_center_size(c, egui::Vec2::splat(lado)), icone, cor);
+}

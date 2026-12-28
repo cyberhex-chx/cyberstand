@@ -1,7 +1,7 @@
 //! Captura de janela por `ext-image-copy-capture-v1`: o compositor copia a
 //! janela direto para um DMABuf nosso, que vai ao encoder sem passar pela CPU.
 
-use super::{elemento, tamanho_de_saida, Janela, Qualidade, TELA};
+use super::{elemento, tamanho_de_saida, Janela, Miniatura, Qualidade, TELA};
 use anyhow::{anyhow, bail, Context, Result};
 use gst::prelude::*;
 use gst_allocators::prelude::*;
@@ -10,7 +10,7 @@ use std::{
     fs::File,
     io::{Read, Write},
     os::{
-        fd::{AsFd, AsRawFd, IntoRawFd},
+        fd::{AsFd, AsRawFd, FromRawFd, IntoRawFd},
         unix::{fs::MetadataExt, net::UnixStream},
     },
     sync::{
@@ -25,6 +25,8 @@ use wayland_client::{
         wl_buffer::WlBuffer,
         wl_output::{self, WlOutput},
         wl_registry,
+        wl_shm::{self, WlShm},
+        wl_shm_pool::WlShmPool,
     },
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
 };
@@ -89,6 +91,8 @@ struct Restricoes {
     altura: u32,
     dispositivo: u64,
     formatos: Vec<(u32, Vec<u64>)>,
+    /// Formatos aceitos em memória comum, usada só nas miniaturas.
+    comuns: Vec<wl_shm::Format>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -187,6 +191,7 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for Estado {
                 s.lendo.formatos.retain(|(f, _)| *f != format);
                 s.lendo.formatos.push((format, mods));
             }
+            sessao::Event::ShmFormat { format: WEnum::Value(f) } => s.lendo.comuns.push(f),
             sessao::Event::Done => s.restricoes = Some(s.lendo.clone()),
             sessao::Event::Stopped => s.encerrada = true,
             _ => {}
@@ -217,6 +222,8 @@ delegate_noop!(Estado: GerenteMapa);
 delegate_noop!(Estado: ignore ZwpLinuxDmabufV1);
 delegate_noop!(Estado: ignore ZwpLinuxBufferParamsV1);
 delegate_noop!(Estado: ignore WlBuffer);
+delegate_noop!(Estado: ignore WlShm);
+delegate_noop!(Estado: ignore WlShmPool);
 
 struct Sessao {
     conexao: Connection,
@@ -260,6 +267,17 @@ impl Sessao {
         let nome = I::interface().name;
         let (id, v) = self.e.globais.get(nome).ok_or_else(|| anyhow!("o compositor não oferece {nome}"))?;
         Ok(self.registro.bind(*id, (*v).min(versao_max), &self.fila.handle(), ()))
+    }
+
+    fn origem(&self, id: &str) -> Result<ExtImageCaptureSourceV1> {
+        let qh = self.fila.handle();
+        Ok(if let Some(nome) = id.strip_prefix(TELA) {
+            let m = self.e.monitores.iter().find(|m| m.nome == nome).ok_or_else(|| anyhow!("o monitor não está mais ligado"))?;
+            self.global::<GerenteFonteTela>(1)?.create_source(&m.saida, &qh, ())
+        } else {
+            let topo = self.e.topos.iter().find(|t| t.id == id).ok_or_else(|| anyhow!("a janela não existe mais"))?;
+            self.global::<GerenteFonte>(1)?.create_source(&topo.handle, &qh, ())
+        })
     }
 
     /// Processa eventos até a condição valer ou o prazo acabar.
@@ -317,7 +335,7 @@ pub fn listar() -> Result<Vec<Janela>> {
     let pids = pids_do_hyprland().unwrap_or_default();
     let eu = std::process::id();
     let mut telas: Vec<Janela> =
-        s.e.monitores.iter().map(|m| Janela::de_tela(&m.nome, format!("Tela inteira ({})", m.nome), m.largura, m.altura)).collect();
+        s.e.monitores.iter().map(|m| Janela::de_tela(&m.nome, format!("Tela {}", m.nome), m.largura, m.altura)).collect();
     telas.sort_by(|a, b| a.id.cmp(&b.id));
     let janelas = s.e.topos
         .iter()
@@ -329,6 +347,110 @@ pub fn listar() -> Result<Vec<Janela>> {
         })
         .filter(|j| j.pid != eu);
     Ok(telas.into_iter().chain(janelas).collect())
+}
+
+/// Memória comum dividida com o compositor.
+struct Comum {
+    fd: std::os::fd::OwnedFd,
+    dados: *mut u8,
+    tam: usize,
+}
+
+impl Comum {
+    fn nova(tam: usize) -> Result<Self> {
+        unsafe {
+            let fd = libc::memfd_create(c"cyberstand".as_ptr(), libc::MFD_CLOEXEC);
+            if fd < 0 {
+                bail!(std::io::Error::last_os_error());
+            }
+            let fd = std::os::fd::OwnedFd::from_raw_fd(fd);
+            if libc::ftruncate(fd.as_raw_fd(), tam as _) != 0 {
+                bail!(std::io::Error::last_os_error());
+            }
+            let dados = libc::mmap(std::ptr::null_mut(), tam, libc::PROT_READ, libc::MAP_SHARED, fd.as_raw_fd(), 0);
+            if dados == libc::MAP_FAILED {
+                bail!(std::io::Error::last_os_error());
+            }
+            Ok(Self { fd, dados: dados as *mut u8, tam })
+        }
+    }
+
+    fn ler(&self) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self.dados, self.tam) }
+    }
+}
+
+impl Drop for Comum {
+    fn drop(&mut self) {
+        unsafe { libc::munmap(self.dados as *mut _, self.tam) };
+    }
+}
+
+/// Fotografa cada item da lista, um por vez. `cada` devolve falso para parar.
+pub fn miniaturas(lista: &[Janela], largura_max: usize, mut cada: impl FnMut(&Janela, Option<Miniatura>) -> bool) -> Result<()> {
+    let mut s = Sessao::abrir()?;
+    for j in lista {
+        let m = miniatura(&mut s, &j.id, largura_max).map_err(|e| eprintln!("miniatura de {}: {e:#}", j.app)).ok();
+        if !cada(j, m) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn miniatura(s: &mut Sessao, id: &str, largura_max: usize) -> Result<Miniatura> {
+    use wl_shm::Format::*;
+    let qh = s.fila.handle();
+    (s.e.lendo, s.e.restricoes, s.e.encerrada, s.e.situacao) = (Default::default(), None, false, Situacao::Aguardando);
+    let origem = s.origem(id)?;
+    let gerente = s.global::<GerenteCaptura>(1)?;
+    let sessao = gerente.create_session(&origem, Options::empty(), &qh, ());
+    let shm = s.global::<WlShm>(1)?;
+    let mut tirar = || -> Result<Miniatura> {
+        s.esperar(Instant::now() + Duration::from_millis(500), |e| e.restricoes.is_some() || e.encerrada)?;
+        let r = s.e.restricoes.take().ok_or_else(|| anyhow!("sem resposta do compositor"))?;
+        let (l, a) = (r.largura as usize, r.altura as usize);
+        if l == 0 || a == 0 {
+            bail!("janela sem tamanho");
+        }
+        let formato = [Xrgb8888, Argb8888, Xbgr8888, Abgr8888, Xrgb2101010, Argb2101010, Xbgr2101010, Abgr2101010]
+            .into_iter()
+            .find(|f| r.comuns.contains(f))
+            .ok_or_else(|| anyhow!("formatos desconhecidos: {:?}", r.comuns))?;
+        let mem = Comum::nova(l * a * 4)?;
+        let pool = shm.create_pool(mem.fd.as_fd(), (l * a * 4) as i32, &qh, ());
+        let buffer = pool.create_buffer(0, l as i32, a as i32, (l * 4) as i32, formato, &qh, ());
+        pool.destroy();
+        let f = sessao.create_frame(&qh, ());
+        f.attach_buffer(&buffer);
+        f.damage_buffer(0, 0, l as i32, a as i32);
+        f.capture();
+        let r = s.esperar(Instant::now() + Duration::from_millis(500), |e| e.situacao != Situacao::Aguardando || e.encerrada);
+        f.destroy();
+        buffer.destroy();
+        r?;
+        if s.e.situacao != Situacao::Pronto {
+            bail!("a janela não entregou imagem");
+        }
+        let d = mem.ler();
+        Ok(Miniatura::reduzir(l, a, largura_max, |x, y| {
+            let i = (y * l + x) * 4;
+            let p = u32::from_le_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]]);
+            let (alto, meio, baixo) = match formato {
+                Xrgb8888 | Argb8888 | Xbgr8888 | Abgr8888 => (p >> 16, p >> 8, p),
+                _ => (p >> 22, p >> 12, p >> 2),
+            };
+            match formato {
+                Xrgb8888 | Argb8888 | Xrgb2101010 | Argb2101010 => [alto as u8, meio as u8, baixo as u8],
+                _ => [baixo as u8, meio as u8, alto as u8],
+            }
+        }))
+    };
+    let r = tirar();
+    sessao.destroy();
+    origem.destroy();
+    gerente.destroy();
+    r
 }
 
 fn abrir_gpu(dev: u64) -> Result<gbm::Device<File>> {
@@ -529,13 +651,7 @@ pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar:
 fn capturar(id: &str, q: Qualidade, fonte: &gst_app::AppSrc, tamanho: &gst::Element, parar: &AtomicBool) -> Result<()> {
     let mut s = Sessao::abrir()?;
     let qh = s.fila.handle();
-    let origem = if let Some(nome) = id.strip_prefix(TELA) {
-        let m = s.e.monitores.iter().find(|m| m.nome == nome).ok_or_else(|| anyhow!("o monitor não está mais ligado"))?;
-        s.global::<GerenteFonteTela>(1)?.create_source(&m.saida, &qh, ())
-    } else {
-        let topo = s.e.topos.iter().find(|t| t.id == id).ok_or_else(|| anyhow!("a janela não existe mais"))?;
-        s.global::<GerenteFonte>(1)?.create_source(&topo.handle, &qh, ())
-    };
+    let origem = s.origem(id)?;
     let dmabuf = s.global::<ZwpLinuxDmabufV1>(3)?;
     let sessao = s.global::<GerenteCaptura>(1)?.create_session(&origem, Options::PaintCursors, &qh, ());
     if !s.esperar(Instant::now() + Duration::from_secs(3), |e| e.restricoes.is_some() || e.encerrada)? {

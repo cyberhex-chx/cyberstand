@@ -7,10 +7,12 @@
 
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Copiar link da sala".
 
-**Correção**
-- Linux: o AppImage agora aparece no menu de aplicativos e com ícone na janela, depois de aberto uma vez.
+**Novidades**
+- Interface nova: a sala, entrar em outra sala e os ajustes têm lugar próprio, e os controles da transmissão ficam sempre à mão.
+- Escolha o que transmitir vendo miniaturas das janelas e dos monitores.
+- Salas recentes: volte à sala de um amigo sem procurar o link.
 
-Quem tem a 0.4.0 recebe esta versão sozinho.
+Quem tem a 0.4 recebe esta versão sozinho.
 
 Quem entra na sala pode ver o seu endereço IP, porque a conexão é direta.
 

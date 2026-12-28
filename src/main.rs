@@ -120,6 +120,22 @@ fn executar() -> Result<()> {
     gst::init()?;
 
     match args.first().map(String::as_str) {
+        // Só números: serve para conferir a captura sem expor o que está na tela.
+        Some("--miniaturas") => {
+            let lista = plataforma::listar()?;
+            let antes = std::time::Instant::now();
+            plataforma::miniaturas(&lista, 480, |j, m| {
+                match m {
+                    Some(m) => {
+                        let mut soma = [0u64; 3];
+                        m.rgb.chunks_exact(3).for_each(|p| soma.iter_mut().zip(p).for_each(|(s, v)| *s += *v as u64));
+                        println!("{}\t{}x{}\tmédia {:?}\t{} ms", j.app, m.largura, m.altura, soma.map(|s| s / (m.largura * m.altura) as u64), antes.elapsed().as_millis());
+                    }
+                    None => println!("{}\tsem imagem", j.app),
+                }
+                true
+            })
+        }
         Some("--listar") => {
             for j in plataforma::listar()? {
                 println!("{}\tpid {}\t{}\t{}", j.id, j.pid, j.app, j.titulo);

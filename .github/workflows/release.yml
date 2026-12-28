@@ -74,6 +74,8 @@ jobs:
           echo '{"pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $CYBERSTAND_CONFIG
           notepad.exe & sleep 4
           pacote/cyberstand/cyberstand.exe --listar
+          pacote/cyberstand/cyberstand.exe --miniaturas | tee mini.txt
+          grep -i '^notepad.*média' mini.txt && grep '^[0-9]*×.*média' mini.txt
           pacote/cyberstand/cyberstand.exe --transmitir notepad > j.log 2>&1 &
           sleep 8
           r=0; node testes/navegador.mjs "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "$(grep -m1 ^http j.log)" --sem-som || r=1

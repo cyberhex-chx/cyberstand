@@ -1,7 +1,7 @@
 //! Captura no Windows: janela por Windows Graphics Capture e som por WASAPI
 //! process loopback (Windows 10 2004 ou mais novo), tudo em memória D3D11.
 
-use super::{e_discord, elemento, openh264, tamanho_de_saida, OPUS, PONTE, Janela, Qualidade};
+use super::{e_discord, elemento, openh264, tamanho_de_saida, OPUS, PONTE, Janela, Miniatura, Qualidade};
 use anyhow::{bail, Result};
 use std::{
     ffi::c_void,
@@ -15,7 +15,11 @@ use windows::{
     core::Interface,
     Win32::{
         Foundation::{CloseHandle, HWND, LPARAM, RECT, TRUE},
-        Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO},
+        Graphics::Gdi::{
+            BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC, GetDIBits, GetMonitorInfoW,
+            ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HDC, HMONITOR, MONITORINFO, SRCCOPY,
+        },
+        Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS},
         Media::Audio::{
             eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
         },
@@ -24,7 +28,7 @@ use windows::{
         Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS},
         System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION},
         UI::WindowsAndMessaging::{
-            EnumWindows, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, GWL_EXSTYLE,
+            EnumWindows, GetWindowLongW, GetWindowTextW, GetWindowRect, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible, GWL_EXSTYLE,
             WS_EX_TOOLWINDOW,
         },
     },
@@ -110,11 +114,84 @@ pub fn listar() -> Result<Vec<Janela>> {
         .enumerate()
         .map(|(i, (m, r))| {
             let (l, a) = ((r.right - r.left) as u32, (r.bottom - r.top) as u32);
-            Janela::de_tela(&(m.0 as usize).to_string(), format!("Tela inteira ({})", i + 1), l, a)
+            Janela::de_tela(&(m.0 as usize).to_string(), format!("Tela {}", i + 1), l, a)
         })
         .collect();
     unsafe { EnumWindows(Some(visitar), LPARAM(&mut v as *mut _ as isize))? };
     Ok(v)
+}
+
+/// Fotografa cada item da lista, um por vez. `cada` devolve falso para parar.
+pub fn miniaturas(lista: &[Janela], largura_max: usize, mut cada: impl FnMut(&Janela, Option<Miniatura>) -> bool) -> Result<()> {
+    for j in lista {
+        if !cada(j, unsafe { miniatura(j, largura_max) }) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+unsafe fn miniatura(j: &Janela, largura_max: usize) -> Option<Miniatura> {
+    let id: usize = j.tela().unwrap_or(&j.id).parse().ok()?;
+    let tela = GetDC(None);
+    let dc = CreateCompatibleDC(Some(tela));
+    // O retângulo da janela inclui uma borda invisível, que fica de fora.
+    let (r, corte, h) = if j.tela().is_some() {
+        let r = area_do_monitor(HMONITOR(id as *mut c_void)).unwrap_or_default();
+        (r, r, None)
+    } else {
+        let h = HWND(id as *mut c_void);
+        let (mut r, mut c) = (RECT::default(), RECT::default());
+        // Uma janela travada nos travaria junto.
+        if !IsIconic(h).as_bool() && !IsHungAppWindow(h).as_bool() {
+            let _ = GetWindowRect(h, &mut r);
+            c = r;
+            let _ = DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut c as *mut RECT as *mut c_void, size_of::<RECT>() as u32);
+        }
+        (r, c, Some(h))
+    };
+    let (l, a) = (r.right - r.left, r.bottom - r.top);
+    let mut pontos = vec![];
+    if l > 0 && a > 0 {
+        let bmp = CreateCompatibleBitmap(tela, l, a);
+        let antes = SelectObject(dc, bmp.into());
+        let ok = match h {
+            // 2 = PW_RENDERFULLCONTENT: sem isto, o que a GPU desenha sai preto.
+            Some(h) => PrintWindow(h, dc, PRINT_WINDOW_FLAGS(2)).as_bool(),
+            None => BitBlt(dc, 0, 0, l, a, Some(tela), r.left, r.top, SRCCOPY).is_ok(),
+        };
+        SelectObject(dc, antes);
+        if ok {
+            pontos = vec![0u8; (l * a * 4) as usize];
+            let mut i = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: l,
+                    biHeight: -a, // De cima para baixo.
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            if GetDIBits(dc, bmp, 0, a as u32, Some(pontos.as_mut_ptr() as *mut c_void), &mut i, DIB_RGB_COLORS) == 0 {
+                pontos.clear();
+            }
+        }
+        let _ = DeleteObject(bmp.into());
+    }
+    let _ = DeleteDC(dc);
+    ReleaseDC(None, tela);
+    // Tudo preto é o que devolvem programas que não se deixam fotografar.
+    if pontos.chunks_exact(4).all(|p| p[..3] == [0, 0, 0]) {
+        return None;
+    }
+    let (x0, y0) = ((corte.left - r.left).clamp(0, l - 1), (corte.top - r.top).clamp(0, a - 1));
+    let (lc, ac) = ((corte.right - corte.left).clamp(1, l - x0), (corte.bottom - corte.top).clamp(1, a - y0));
+    Some(Miniatura::reduzir(lc as usize, ac as usize, largura_max, |x, y| {
+        let i = ((y + y0 as usize) * l as usize + x + x0 as usize) * 4;
+        [pontos[i + 2], pontos[i + 1], pontos[i]]
+    }))
 }
 
 /// Encoders H.264 em ordem de preferência. Os de GPU só ficam registrados no
