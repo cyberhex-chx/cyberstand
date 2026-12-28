@@ -44,32 +44,55 @@ pub fn repassar(link: &str) -> bool {
     tentar().is_ok()
 }
 
-/// O instalador do Windows registra o esquema. O AppImage não é instalado,
-/// então ele mesmo se apresenta ao sistema, e de novo se mudar de lugar.
+/// O instalador do Windows cria atalho, ícone e esquema. O AppImage não é
+/// instalado, então ele mesmo se apresenta ao sistema, e de novo se mudar de
+/// lugar. No Wayland, é deste atalho que sai o ícone da janela.
 #[cfg(target_os = "linux")]
 pub fn registrar() -> Result<()> {
     let Some(app) = crate::atualizar::appimage() else { return Ok(()) };
-    let pasta = dirs::data_dir().context("pasta de dados")?.join("applications");
-    let p = pasta.join("cyberstand-link.desktop");
-    let texto = entrada(&app.to_string_lossy());
-    if std::fs::read_to_string(&p).is_ok_and(|t| t == texto) {
-        return Ok(());
-    }
-    std::fs::create_dir_all(&pasta)?;
-    std::fs::write(&p, texto)?;
-    let _ = std::process::Command::new("xdg-mime").args(["default", "cyberstand-link.desktop", "x-scheme-handler/cyberstand"]).status();
-    let _ = std::process::Command::new("update-desktop-database").arg(&pasta).status();
+    let dados = dirs::data_dir().context("pasta de dados")?;
+    let Some(nome) = apresentar(&dados, &app.to_string_lossy())? else { return Ok(()) };
+    let _ = std::process::Command::new("xdg-mime").args(["default", nome, "x-scheme-handler/cyberstand"]).status();
+    let _ = std::process::Command::new("update-desktop-database").arg(dados.join("applications")).status();
     Ok(())
 }
+
+/// Grava o atalho e o ícone. Devolve o nome do atalho se algo mudou.
+#[cfg(target_os = "linux")]
+fn apresentar(dados: &std::path::Path, app: &str) -> Result<Option<&'static str>> {
+    let pasta = dados.join("applications");
+    let (principal, so_links) = ("cyberstand.desktop", "cyberstand-link.desktop");
+    // Um atalho feito pela pessoa fica como está; aí só cuidamos dos links.
+    let alheio = std::fs::read_to_string(pasta.join(principal)).is_ok_and(|t| !t.contains(MARCA));
+    let nome = if alheio { so_links } else { principal };
+    let icone = dados.join("icons/hicolor/256x256/apps/cyberstand.png");
+    let texto = entrada(app, alheio);
+    if icone.exists() && std::fs::read_to_string(pasta.join(nome)).is_ok_and(|t| t == texto) {
+        return Ok(None);
+    }
+    std::fs::create_dir_all(icone.parent().context("pasta de ícones")?)?;
+    std::fs::write(&icone, include_bytes!("../linux/cyberstand.png"))?;
+    std::fs::create_dir_all(&pasta)?;
+    std::fs::write(pasta.join(nome), texto)?;
+    if !alheio {
+        let _ = std::fs::remove_file(pasta.join(so_links)); // Da 0.4.0.
+    }
+    Ok(Some(nome))
+}
+
 #[cfg(not(target_os = "linux"))]
 pub fn registrar() -> Result<()> {
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
-fn entrada(app: &str) -> String {
+const MARCA: &str = "X-Cyberstand-AppImage=true";
+
+#[cfg(target_os = "linux")]
+fn entrada(app: &str, oculta: bool) -> String {
     let app: String = app.chars().flat_map(|c| if "\"`$\\".contains(c) { vec!['\\', '\\', c] } else if c == '%' { vec!['%', '%'] } else { vec![c] }).collect();
-    format!("[Desktop Entry]\nType=Application\nName=cyberstand.\nExec=\"{app}\" %u\nNoDisplay=true\nMimeType=x-scheme-handler/cyberstand;\n")
+    let base = include_str!("../linux/cyberstand.desktop").replace("Exec=cyberstand %u", &format!("Exec=\"{app}\" %u"));
+    format!("{}\n{MARCA}\n{}", base.trim_end(), if oculta { "NoDisplay=true\n" } else { "" })
 }
 
 /// O argumento veio do navegador ou da pessoa: só passa se for mesmo uma sala.
@@ -104,6 +127,23 @@ mod testes {
     #[cfg(target_os = "linux")]
     #[test]
     fn caminho_estranho_nao_quebra_a_entrada() {
-        assert!(entrada("/a b/100%$x.AppImage").contains("Exec=\"/a b/100%%\\\\$x.AppImage\" %u\n"));
+        assert!(entrada("/a b/100%$x.AppImage", false).contains("Exec=\"/a b/100%%\\\\$x.AppImage\" %u\n"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appimage_ganha_atalho_e_icone_sem_mexer_no_da_pessoa() {
+        let d = std::env::temp_dir().join(format!("cyberstand-{:x}", rand::random::<u64>()));
+        let a = d.join("applications");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::write(a.join("cyberstand-link.desktop"), "velho").unwrap();
+        assert_eq!(apresentar(&d, "/x.AppImage").unwrap(), Some("cyberstand.desktop"));
+        assert!(d.join("icons/hicolor/256x256/apps/cyberstand.png").exists() && !a.join("cyberstand-link.desktop").exists());
+        assert_eq!(apresentar(&d, "/x.AppImage").unwrap(), None);
+        assert_eq!(apresentar(&d, "/y.AppImage").unwrap(), Some("cyberstand.desktop"), "mudou de lugar");
+        std::fs::write(a.join("cyberstand.desktop"), "da pessoa").unwrap();
+        assert_eq!(apresentar(&d, "/y.AppImage").unwrap(), Some("cyberstand-link.desktop"));
+        assert_eq!(std::fs::read_to_string(a.join("cyberstand.desktop")).unwrap(), "da pessoa");
+        std::fs::remove_dir_all(d).unwrap();
     }
 }

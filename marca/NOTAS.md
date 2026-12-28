@@ -7,12 +7,10 @@
 
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Copiar link da sala".
 
-**Novidades**
-- O app se atualiza sozinho: baixa a versão nova quando você não está transmitindo nem assistindo e instala ao fechar. Dá para desligar em Ajustes.
-- Atividade no Discord, com botão para entrar na sala. Vem desligada; ligue em Ajustes.
-- O botão do Discord e "Abrir no app", na página da sala, abrem o app de quem tem; os outros seguem no navegador.
+**Correção**
+- Linux: o AppImage agora aparece no menu de aplicativos e com ícone na janela, depois de aberto uma vez.
 
-Esta é a última versão que precisa ser instalada à mão. Para transmitir na sala de um amigo, todos precisam da 0.3 ou mais nova.
+Quem tem a 0.4.0 recebe esta versão sozinho.
 
 Quem entra na sala pode ver o seu endereço IP, porque a conexão é direta.
 
