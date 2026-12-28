@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Cyberstand
+Name=cyberstand.
 GenericName=Transmissão de tela
 Comment=Transmite uma janela ou jogo, com o som dele, para os amigos
 Exec=cyberstand

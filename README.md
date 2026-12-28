@@ -1,4 +1,4 @@
-# Cyberstand
+# cyberstand.
 
 Um projeto da cyberhex.
 

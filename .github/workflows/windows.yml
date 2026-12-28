@@ -49,13 +49,13 @@ jobs:
       - name: Empacotar
         run: |
           pip install -q pefile
-          python windows/empacotar.py target/release/cyberstand.exe "$GST" pacote/Cyberstand
+          python windows/empacotar.py target/release/cyberstand.exe "$GST" pacote/cyberstand
       - name: Transmitir do pacote e assistir no Edge
         run: |
           export CYBERSTAND_CONFIG=$RUNNER_TEMP/a.json
           echo '{"pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $CYBERSTAND_CONFIG
           mv /c/gst /c/gst-fora   # o pacote precisa bastar sozinho
-          pacote/Cyberstand/cyberstand.exe --transmitir teste > t.log 2>&1 &
+          pacote/cyberstand/cyberstand.exe --transmitir teste > t.log 2>&1 &
           sleep 8
           r=0; node testes/navegador.mjs "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "$(grep -m1 ^http t.log)" || r=1
           taskkill //F //IM cyberstand.exe; tail -5 t.log
@@ -66,14 +66,14 @@ jobs:
           export CYBERSTAND_CONFIG=$RUNNER_TEMP/b.json
           echo '{"pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $CYBERSTAND_CONFIG
           notepad.exe & sleep 4
-          pacote/Cyberstand/cyberstand.exe --listar
-          pacote/Cyberstand/cyberstand.exe --transmitir notepad > j.log 2>&1 &
+          pacote/cyberstand/cyberstand.exe --listar
+          pacote/cyberstand/cyberstand.exe --transmitir notepad > j.log 2>&1 &
           sleep 8
           r=0; node testes/navegador.mjs "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "$(grep -m1 ^http j.log)" --sem-som || r=1
           taskkill //F //IM cyberstand.exe; head -5 j.log; tail -5 j.log
           exit $r
       - name: Compactar
-        run: cd pacote && 7z a -mx=7 ../cyberstand-windows-x64.zip Cyberstand && ls -l ..
+        run: cd pacote && 7z a -mx=7 ../cyberstand-windows-x64.zip cyberstand && ls -l ..
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -82,4 +82,4 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" cyberstand-windows-x64.zip --title "Cyberstand $GITHUB_REF_NAME" --notes-file windows/NOTAS.md
+        run: gh release create "$GITHUB_REF_NAME" cyberstand-windows-x64.zip --title "cyberstand. $GITHUB_REF_NAME" --notes-file windows/NOTAS.md

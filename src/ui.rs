@@ -62,7 +62,7 @@ pub fn abrir(cfg: Config, porta: u16) -> Result<()> {
         ..Default::default()
     };
     eframe::run_native(
-        "Cyberstand",
+        "cyberstand.",
         opcoes,
         Box::new(|cc| {
             vestir(&cc.egui_ctx);
@@ -199,8 +199,8 @@ impl App {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.add_space(8.0);
-                ui.label(forte("Cyberstand", 21.0));
-                ui.label(RichText::new("Um projeto da cyberhex").color(CINZA).small());
+                ui.label(forte("cyberstand.", 21.0));
+                ui.label(RichText::new("Um projeto da cyberhex.").color(CINZA).small());
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // Cheio quando os amigos já conseguem entrar, vazado enquanto não.

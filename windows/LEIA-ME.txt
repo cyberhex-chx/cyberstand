@@ -1,4 +1,4 @@
-CYBERSTAND
+cyberstand.
 
 1. Extraia a pasta inteira (não rode de dentro do zip).
 2. Abra cyberstand.exe.
