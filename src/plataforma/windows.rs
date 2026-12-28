@@ -6,12 +6,12 @@ use anyhow::{bail, Result};
 use std::{
     ffi::c_void,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, Ordering}, Mutex,
         Arc,
     },
 };
 use windows::{
-    core::{BOOL, PWSTR},
+    core::{HSTRING, BOOL, PWSTR},
     core::Interface,
     Win32::{
         Foundation::{CloseHandle, HWND, LPARAM, RECT, TRUE},
@@ -19,6 +19,7 @@ use windows::{
             BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC, GetDIBits, GetMonitorInfoW,
             ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HDC, HMONITOR, MONITORINFO, SRCCOPY,
         },
+        Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
         Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS},
         Media::Audio::{
             eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
@@ -43,8 +44,32 @@ fn nome_do_processo(pid: u32) -> Option<String> {
         let _ = CloseHandle(h);
         r.ok()?;
         let c = String::from_utf16_lossy(&b[..n as usize]);
-        let arq = c.rsplit('\\').next()?;
-        Some(arq.strip_suffix(".exe").unwrap_or(arq).to_string())
+        Some(super::nomes::do_executavel(&c, || escrito_no_executavel(&c)))
+    }
+}
+
+/// Descrição e nome do produto que quem fez o programa gravou nele.
+fn escrito_no_executavel(caminho: &str) -> Vec<String> {
+    let caminho = HSTRING::from(caminho);
+    unsafe {
+        let n = GetFileVersionInfoSizeW(&caminho, None);
+        let mut dados = vec![0u8; n as usize];
+        if n == 0 || GetFileVersionInfoW(&caminho, None, n, dados.as_mut_ptr() as *mut c_void).is_err() {
+            return vec![];
+        }
+        // O ponteiro devolvido aponta para dentro de `dados`.
+        let ler = |chave: &str| -> Option<&[u16]> {
+            let (mut p, mut n) = (std::ptr::null_mut(), 0u32);
+            VerQueryValueW(dados.as_ptr() as *const c_void, &HSTRING::from(chave), &mut p, &mut n).as_bool().then_some(())?;
+            (!p.is_null() && n > 0).then(|| std::slice::from_raw_parts(p as *const u16, n as usize))
+        };
+        // Aqui o tamanho vem em bytes: dois números de 16 bits por idioma.
+        let idioma = ler("\\VarFileInfo\\Translation").filter(|t| t.len() >= 4).map_or((0x0409, 0x04b0), |t| (t[0], t[1]));
+        ["FileDescription", "ProductName"]
+            .iter()
+            .filter_map(|c| ler(&format!("\\StringFileInfo\\{:04x}{:04x}\\{c}", idioma.0, idioma.1)))
+            .map(|t| String::from_utf16_lossy(t.split(|c| *c == 0).next().unwrap_or_default()))
+            .collect()
     }
 }
 
@@ -210,21 +235,49 @@ unsafe fn miniatura(j: &Janela, largura_max: usize) -> Option<Miniatura> {
     }))
 }
 
-/// Encoders H.264 em ordem de preferência. Os de GPU só ficam registrados no
-/// GStreamer quando a placa correspondente existe.
 /// Encoder para imagens NV12 que já estão na memória comum.
 pub fn codificar_da_memoria(q: Qualidade) -> Result<String> {
-    Ok(format!("d3d11upload ! d3d11convert ! video/x-raw(memory:D3D11Memory),format=NV12 ! {}", encoder(q)?))
+    let (l, a) = (q.altura_max * 16 / 9 & !1, q.altura_max & !1);
+    Ok(format!("{SUBIR} ! {}", encoder(q, l, a)?))
 }
 
-fn encoder(q: Qualidade) -> Result<String> {
+const SUBIR: &str = "d3d11upload ! d3d11convert ! video/x-raw(memory:D3D11Memory),format=NV12";
+
+/// O primeiro encoder que codifica de verdade neste computador. Estar
+/// registrado não basta: uma placa pode recusar o tamanho, o formato ou estar
+/// com o driver ruim. O que foi aprovado vale até o app fechar.
+fn encoder(q: Qualidade, l: u32, a: u32) -> Result<String> {
+    static APROVADOS: Mutex<Vec<((u32, u32, u32), usize)>> = Mutex::new(vec![]);
+    let (lista, chave) = (encoders(q)?, (l, a, q.fps));
+    let sabido = APROVADOS.lock().unwrap().iter().find(|x| x.0 == chave).map(|x| x.1);
+    if let Some(e) = sabido.and_then(|i| lista.get(i)) {
+        return Ok(e.clone());
+    }
+    for (i, e) in lista.iter().enumerate() {
+        let nome = e.split_whitespace().find(|p| p.ends_with("enc")).unwrap_or_default();
+        match super::codifica(&format!("{SUBIR} ! {e}"), l, a, q.fps) {
+            Ok(()) => {
+                crate::anotar!("encoder {nome} aprovado para {l}×{a}");
+                APROVADOS.lock().unwrap().push((chave, i));
+                return Ok(e.clone());
+            }
+            Err(m) => crate::anotar!("encoder {nome} recusado para {l}×{a}: {m}"),
+        }
+    }
+    bail!("nenhum codificador de vídeo deste computador funcionou; envie o registro para nós")
+}
+
+/// Encoders H.264 em ordem de preferência. Os de GPU só ficam registrados no
+/// GStreamer quando a placa correspondente existe.
+fn encoders(q: Qualidade) -> Result<Vec<String>> {
     let tem = |n: &str| gst::ElementFactory::find(n).is_some();
     let s = |v: &str| v.to_string();
     let (k, vbv) = (q.kbps.to_string(), (q.kbps * 5 / 2 / q.fps).to_string());
     let comum = [("name", s("enc")), ("bitrate", k), ("b-frames", s("0")), ("bframes", s("0")), ("low-latency", s("true"))];
     let com = |extra: &[(&'static str, String)]| [&comum[..], extra].concat();
+    let mut lista = vec![];
     if tem("nvd3d11h264enc") {
-        return elemento(
+        lista.push(elemento(
             "nvd3d11h264enc",
             &com(&[
                 ("preset", s("p4")),
@@ -238,23 +291,28 @@ fn encoder(q: Qualidade) -> Result<String> {
                 ("spatial-aq", s("true")),
                 ("repeat-sequence-header", s("true")),
             ]),
-        );
+        )?);
     }
     if tem("amfh264enc") {
-        return elemento("amfh264enc", &com(&[("usage", s("ultra-low-latency")), ("rate-control", s("cbr")), ("gop-size", s("1024"))]));
+        let e = elemento("amfh264enc", &com(&[("usage", s("ultra-low-latency")), ("rate-control", s("cbr")), ("gop-size", s("1024"))]))?;
+        // Nas AMD que também codificam entrelaçado, como a RX 580, o GStreamer
+        // (1.28 e o atual) anuncia só entrelaçado e recusa a tela. Pedindo o
+        // perfil básico, que não tem entrelaçado, ele volta a aceitar.
+        let basico = format!("{e} ! video/x-h264,profile=(string){{constrained-baseline,baseline}}");
+        lista.extend([e, basico]);
     }
     if tem("qsvh264enc") {
-        return elemento("qsvh264enc", &com(&[("rate-control", s("cbr")), ("gop-size", s("1024"))]));
+        lista.push(elemento("qsvh264enc", &com(&[("rate-control", s("cbr")), ("gop-size", s("1024"))]))?);
     }
     // Daqui para baixo pode não haver GPU de vídeo: entregar em memória comum.
-    let enc = if tem("mfh264enc") {
-        elemento("mfh264enc", &com(&[("rc-mode", s("cbr")), ("gop-size", s("1024"))]))?
-    } else if tem("openh264enc") {
-        openh264(q)?
-    } else {
-        bail!("nenhum encoder H.264 disponível");
-    };
-    Ok(format!("d3d11download ! video/x-raw,format=NV12 ! {enc}"))
+    const DESCER: &str = "d3d11download ! video/x-raw,format=NV12";
+    if tem("mfh264enc") {
+        lista.push(format!("{DESCER} ! {}", elemento("mfh264enc", &com(&[("rc-mode", s("cbr")), ("gop-size", s("1024"))]))?));
+    }
+    if tem("openh264enc") {
+        lista.push(format!("{DESCER} ! {}", openh264(q)?));
+    }
+    Ok(lista)
 }
 
 pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar: impl FnOnce(String) + Send + 'static) -> Result<gst::Bin> {
@@ -295,18 +353,27 @@ pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar:
                 &[
                     ("capture-api", "wgc".into()),
                     (if tela { "monitor-handle" } else { "window-handle" }, id.to_string()),
-                    ("show-cursor", "true".into()),
+                    ("name", "origem".into()),
+                    ("show-cursor", super::CURSOR.load(Ordering::Relaxed).to_string()),
                     ("show-border", "false".into()),
                 ],
             )?,
             q.fps,
-            encoder(q)?
+            encoder(q, l, a)?
         ),
         true,
     )?;
     let b = bin.clone();
     std::thread::Builder::new().name("captura".into()).spawn(move || {
-        super::repetir(&b, || !parar.load(Ordering::Relaxed) && existe());
+        use gst::prelude::*;
+        let origem = b.by_name("origem").unwrap();
+        super::repetir(&b, || {
+            let cursor = super::CURSOR.load(Ordering::Relaxed);
+            if origem.property::<bool>("show-cursor") != cursor {
+                origem.set_property("show-cursor", cursor);
+            }
+            !parar.load(Ordering::Relaxed) && existe()
+        });
         if !parar.load(Ordering::Relaxed) {
             ao_fechar(if tela { "o monitor foi desligado" } else { "a janela foi fechada" }.into());
         }
@@ -431,4 +498,16 @@ pub fn montar_audio(j: &Janela, parar: Arc<AtomicBool>, refazer: impl Fn() + Sen
 pub fn mostrar_erro(texto: &str) {
     use windows::{core::HSTRING, Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR}};
     unsafe { MessageBoxW(None, &HSTRING::from(texto), &HSTRING::from("cyberstand."), MB_ICONERROR) };
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn le_o_nome_gravado_no_executavel() {
+        let v = escrito_no_executavel(r"C:\Windows\explorer.exe");
+        assert!(v.len() == 2 && v[0].contains("Explorer") && v[1].contains("Windows"), "{v:?}");
+        assert!(escrito_no_executavel(r"C:\nada.exe").is_empty());
+    }
 }

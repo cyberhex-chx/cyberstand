@@ -14,12 +14,12 @@ tempo se quiser, com volume próprio para cada uma.
     cargo build --release
     ./target/release/cyberstand
 
-Clique na janela para transmitir e em "Copiar link da sala". Trocar de janela
-não derruba ninguém. O link é fixo até você usar "Trocar o link da sala"; quem
-tem o link entra.
+Clique na janela para transmitir e em "Convidar", que copia o link da sala. No app
+basta o código dela, como `k7m2p-9xq4t`. Trocar de janela não derruba ninguém. O
+código é fixo até você o trocar em Ajustes; quem o tem entra.
 
 Sem interface: `--listar` e `--transmitir <app ou título>`. `--transmitir teste`
-envia uma imagem gerada, sem capturar nada nem tocar som. `--assistir <link> [app
+envia uma imagem gerada, sem capturar nada nem tocar som. `--assistir <código ou link> [app
 ou título]` entra numa sala e, se pedido, transmite nela. `cyberstand <link>` abre
 a janela já na sala. `CYBERSTAND_SOM=fakesink` assiste sem tocar som.
 
@@ -48,7 +48,14 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
 - **Recepção no app:** decodifica na placa de vídeo quando há suporte e desenha o
   quadro sem convertê-lo no processador (`src/palco.rs`).
 - **Encontro:** brokers MQTT públicos levam só as ofertas de conexão, cifradas
-  (AES-256-GCM) com o segredo do link. Vídeo e som nunca passam por eles.
+  (AES-256-GCM) com o código da sala. Vídeo e som nunca passam por eles. O código
+  tem 50 bits e passa por 600 mil voltas de PBKDF2, para não valer a pena
+  adivinhá-lo; os de 22 caracteres, de antes da 1.0, continuam valendo.
+- **Presença:** cada abertura do app ganha um id. O campo `c` das mensagens diz que
+  dois ids são a mesma cópia, e o antigo sai na hora.
+- **Latência:** quem transmite conta a demora da captura e a ida e volta; quem
+  assiste compara os relógios pelos relatórios RTCP (`src/latencia.rs`). A imagem
+  de teste traz a hora desenhada, e com ela os testes conferem a conta.
 
 - **Atualização:** lê o último release do GitHub, confere o SHA-256 e instala ao
   fechar (`src/atualizar.rs`). Vale para o instalador do Windows e o AppImage; uma

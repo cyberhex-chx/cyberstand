@@ -14,9 +14,10 @@ use crate::{
     registro::{curto, rota},
     assistir::{Espelho, Imagem, Recepcao},
     config::{Broker, Config},
+    latencia::Medidor,
     espectador::{Espectador, Medicao},
     plataforma::{self, Janela, Qualidade},
-    sinal::{Direcao, Sinal},
+    sinal::{copia_na_sala, Direcao, Sinal},
 };
 use anyhow::{anyhow, Result};
 use gst::prelude::*;
@@ -79,6 +80,7 @@ pub struct Transmissao {
     pub vendo: bool,
     pub ligada: bool,
     pub imagem: Option<Arc<Imagem>>,
+    pub medidor: Option<Arc<Medidor>>,
     pub volume: f64,
     pub mudo: bool,
     pub problema: Option<String>,
@@ -102,6 +104,8 @@ pub struct Painel {
 
 struct Presente {
     nome: String,
+    /// A mesma cópia do app volta com outro id, mas com este igual. Vazio antes da 1.0.
+    copia: String,
     visto: Instant,
     conexao: Option<Arc<Espectador>>,
     sessao: u64,
@@ -116,6 +120,7 @@ struct Presente {
 /// Outro app na sala, transmitindo ou não.
 struct Outro {
     nome: String,
+    copia: String,
     no_ar: Option<String>,
     chegou: Instant,
     visto: Instant,
@@ -163,6 +168,8 @@ fn em_tempo_corrido(s: gst::Sample) -> Option<gst::Sample> {
 
 /// Tempo sem notícias até considerar que alguém saiu.
 const AUSENCIA: Duration = Duration::from_secs(35);
+/// Dois "oi" perdidos: basta quando há outra pessoa com o mesmo nome.
+const CALADO: Duration = Duration::from_secs(20);
 /// Teto de pessoas na sala; o de conexões por transmissão está nos ajustes.
 const PRESENTES_MAX: usize = 64;
 
@@ -182,6 +189,8 @@ struct Captura {
     saida: gst_app::AppSink,
     parar: Arc<AtomicBool>,
     quadros: Arc<AtomicU64>,
+    /// Da captura ao envio, em microssegundos.
+    demora: Arc<AtomicU64>,
     q: Qualidade,
     kbps: u32,
 }
@@ -194,6 +203,7 @@ impl Captura {
         pipeline.set_base_time(base);
         let parar = Arc::new(AtomicBool::new(false));
         let quadros = Arc::new(AtomicU64::new(0));
+        let demora = Arc::new(AtomicU64::new(0));
 
         let t = tx.clone();
         let teste = j.id == plataforma::TESTE;
@@ -208,6 +218,7 @@ impl Captura {
         };
         let encoder = vb.by_name("enc");
         let parse = gst::ElementFactory::make("h264parse").build()?;
+        let (dm, rl) = (demora.clone(), relogio.clone());
         let (pl, rf, qd, t) = (plateia.clone(), reflexo.clone(), quadros.clone(), tx.clone());
         let saida = gst_app::AppSink::builder()
             .sync(false)
@@ -218,6 +229,10 @@ impl Captura {
                         let s = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
                         let Some(s) = em_tempo_corrido(s) else { return Ok(gst::FlowSuccess::Ok) };
                         qd.fetch_add(1, Ordering::Relaxed);
+                        if let Some(d) = s.buffer().and_then(|b| b.pts()).and_then(|p| rl.time().checked_sub(base + p)) {
+                            let antes = dm.load(Ordering::Relaxed);
+                            dm.store(if antes == 0 { d.useconds() } else { (antes * 15 + d.useconds()) / 16 }, Ordering::Relaxed);
+                        }
                         let mut falta = false;
                         for e in pl.read().unwrap().iter() {
                             falta |= !e.enviar_video(&s);
@@ -280,7 +295,7 @@ impl Captura {
             }
             gst::BusSyncReply::Drop
         });
-        let c = Self { pipeline, encoder, saida, parar, quadros, q, kbps: q.kbps };
+        let c = Self { pipeline, encoder, saida, parar, quadros, demora, q, kbps: q.kbps };
         c.pipeline.set_state(gst::State::Playing).map_err(|_| anyhow!(if camera { CAMERA_OCUPADA } else { "não foi possível iniciar a captura" }))?;
         Ok((c, com_audio))
     }
@@ -354,6 +369,7 @@ impl Sala {
     pub fn abrir(cfg: Config, avisar: Arc<dyn Fn() + Send + Sync>) -> Result<Self> {
         let (tx, rx) = channel();
         let painel = Arc::new(Mutex::new(Painel::default()));
+        plataforma::CURSOR.store(cfg.cursor, Ordering::Relaxed);
         crate::endereco::vigiar(&cfg.stun);
         let sinal = ligar_sinal(&cfg.segredo, &cfg.brokers, 0, &tx)?;
         let (t, p) = (tx.clone(), painel.clone());
@@ -411,6 +427,7 @@ struct Motor {
     quer_chave: bool,
     ultima_chave: Instant,
     ultimo_resumo: Instant,
+    ultima_rede: Instant,
     tocar: fn(Aviso),
     /// Quem já foi anunciado como vendo a nossa transmissão, e quando a viu por último.
     na_plateia: HashMap<String, Instant>,
@@ -418,16 +435,22 @@ struct Motor {
     ao_vivo: HashSet<String>,
     /// Quando o sinal desta sala se ligou.
     na_sala: Option<Instant>,
+    /// Quem saiu há pouco. Uma mensagem atrasada por outro broker não o traz de volta.
+    partiram: HashMap<String, Instant>,
+    copia: String,
 }
 
 impl Motor {
     fn novo(cfg: Config, sinal: Sinal, tx: Sender<Evento>, painel: Arc<Mutex<Painel>>, avisar: Arc<dyn Fn() + Send + Sync>) -> Self {
         let relogio = gst::SystemClock::obtain();
         let base = relogio.time();
+        let copia = copia_na_sala(&cfg.copia, &cfg.segredo);
         Self {
             regulador: Regulador::novo(cfg.kbps),
             cfg,
             eu: novo_id(),
+            partiram: HashMap::new(),
+            copia,
             entrada: 0,
             visita: None,
             outros: HashMap::new(),
@@ -449,6 +472,7 @@ impl Motor {
             quer_chave: false,
             ultima_chave: Instant::now(),
             ultimo_resumo: Instant::now(),
+            ultima_rede: Instant::now(),
             tocar: crate::avisos::tocar,
             na_plateia: HashMap::new(),
             ao_vivo: HashSet::new(),
@@ -676,7 +700,7 @@ impl Motor {
         let app = self.painel.lock().unwrap().no_ar.as_ref().map(|j| j.nome().to_string());
         self.falar(
             para,
-            json!({"t": "sala", "v": 3, "quem": self.nome(), "no_ar": app, "gente": self.presentes.len(), "stun": crate::endereco::stun(&self.cfg.stun), "turn": self.cfg.turn}),
+            json!({"t": "sala", "v": 3, "c": self.copia, "quem": self.nome(), "no_ar": app, "gente": self.presentes.len(), "stun": crate::endereco::stun(&self.cfg.stun), "turn": self.cfg.turn}),
         );
     }
 
@@ -702,7 +726,7 @@ impl Motor {
     fn oi(&mut self) {
         self.ultimo_oi = Instant::now();
         let ver: Vec<&String> = self.outros.iter().filter(|(_, o)| o.escolha == Some(true)).map(|(i, _)| i).collect();
-        self.pedir("", json!({"t": "oi", "nome": self.nome(), "ver": ver}));
+        self.pedir("", json!({"t": "oi", "nome": self.nome(), "ver": ver, "c": self.copia}));
     }
 
     fn despedir(&self) {
@@ -723,6 +747,8 @@ impl Motor {
         self.entrada += 1;
         self.sinal = sinal;
         self.eu = novo_id();
+        self.copia = copia_na_sala(&self.cfg.copia, &segredo);
+        self.partiram.clear();
         self.visita = (segredo != self.cfg.segredo).then_some(segredo);
         self.presentes.clear();
         self.outros.clear();
@@ -749,7 +775,7 @@ impl Motor {
             return self.oi();
         }
         let id = v["d"].as_str().unwrap_or_default().to_string();
-        if id.is_empty() || id.len() > 64 || id == self.eu || v["a"].as_str().is_some_and(|a| a != self.eu) {
+        if id.is_empty() || id.len() > 64 || id == self.eu || self.partiram.contains_key(&id) || v["a"].as_str().is_some_and(|a| a != self.eu) {
             return;
         }
         // Resposta a uma conexão que já foi refeita.
@@ -759,7 +785,22 @@ impl Motor {
                 let agora = Instant::now();
                 let quer = v["ver"].as_array().is_none_or(|l| l.iter().any(|x| x.as_str() == Some(&self.eu)));
                 let nome = Some(limpo(&v["nome"], 24)).filter(|n| !n.is_empty()).unwrap_or_else(|| "Convidado".into());
+                let copia = limpo(&v["c"], 32);
                 let novo = !self.presentes.contains_key(&id);
+                if novo && !copia.is_empty() {
+                    if let Some(velho) = self.presentes.iter().find(|(_, p)| p.copia == copia).map(|(i, _)| i.clone()) {
+                        anotar!("{} voltou como {}", curto(&velho), curto(&id));
+                        // Recarregou: para quem transmite, não saiu nem entrou.
+                        if let Some(t) = self.na_plateia.remove(&velho) {
+                            self.na_plateia.insert(id.clone(), t);
+                        }
+                        self.remover(&velho);
+                        // Se também transmite, a troca se completa quando se anunciar.
+                        if !self.outros.contains_key(&velho) {
+                            self.partiram.insert(velho, Instant::now());
+                        }
+                    }
+                }
                 if novo && self.presentes.len() >= PRESENTES_MAX {
                     return self.falar(&id, json!({"t": "cheia"}));
                 }
@@ -768,6 +809,7 @@ impl Motor {
                 }
                 let p = self.presentes.entry(id.clone()).or_insert_with(|| Presente {
                     nome: String::new(),
+                    copia: copia.clone(),
                     visto: agora,
                     conexao: None,
                     sessao: 0,
@@ -805,14 +847,17 @@ impl Motor {
                     self.atender(&id);
                 }
             }
-            "tchau" => self.remover(&id),
+            "tchau" => {
+                self.remover(&id);
+                self.partiram.insert(id, Instant::now());
+            }
             _ => {}
         }
     }
 
     fn de_quem_transmite(&mut self, v: Value) {
         let id = v["de"].as_str().unwrap_or_default().to_string();
-        if id.is_empty() || id.len() > 64 || id == self.eu || v["p"].as_str().is_some_and(|p| !p.is_empty() && p != self.eu) {
+        if id.is_empty() || id.len() > 64 || id == self.eu || self.partiram.contains_key(&id) || v["p"].as_str().is_some_and(|p| !p.is_empty() && p != self.eu) {
             return;
         }
         match v["t"].as_str().unwrap_or_default() {
@@ -823,6 +868,17 @@ impl Motor {
             }
             "sala" => {
                 let agora = Instant::now();
+                let copia = limpo(&v["c"], 32);
+                let velho = self.outros.iter().find(|(i, o)| !copia.is_empty() && o.copia == copia && **i != id).map(|(i, _)| i.clone());
+                let anterior = velho.and_then(|velho| {
+                    if self.ao_vivo.remove(&velho) {
+                        self.ao_vivo.insert(id.clone());
+                    }
+                    self.remover(&velho);
+                    let o = self.outros.remove(&velho);
+                    self.partiram.insert(velho, agora);
+                    o
+                });
                 if !self.outros.contains_key(&id) && self.outros.len() >= PRESENTES_MAX {
                     return;
                 }
@@ -830,6 +886,7 @@ impl Motor {
                 let acompanhando = self.outros.contains_key(&id) || self.na_sala.is_some_and(|d| d.elapsed() > Duration::from_secs(5));
                 let o = self.outros.entry(id.clone()).or_insert_with(|| Outro {
                     nome: String::new(),
+                    copia: copia.clone(),
                     no_ar: None,
                     chegou: agora,
                     visto: agora,
@@ -847,6 +904,10 @@ impl Motor {
                     resumido: 0,
                 });
                 o.visto = agora;
+                let herdou = anterior.as_ref().is_some_and(|a| o.escolha.is_none() && a.escolha.is_some());
+                if let Some(a) = anterior.filter(|_| herdou) {
+                    (o.escolha, o.volume, o.mudo) = (a.escolha, a.volume, a.mudo);
+                }
                 let no_ar = v["no_ar"].as_str().is_some();
                 if no_ar != o.no_ar.is_some() {
                     anotar!("{} {} transmitir", curto(&id), if no_ar { "começou a" } else { "parou de" });
@@ -860,6 +921,15 @@ impl Motor {
                 } else if self.ao_vivo.insert(id.clone()) && acompanhando {
                     (self.tocar)(Aviso::AoVivo);
                 }
+                if herdou {
+                    self.oi();
+                }
+            }
+            "rede" => {
+                if let Some(r) = self.outros.get(&id).and_then(|o| o.recepcao.as_ref()) {
+                    r.medidor.remoto(v["volta"].as_f64().unwrap_or(-1.0), v["captura"].as_f64().unwrap_or(-1.0));
+                }
+                return;
             }
             "cheia" => {
                 if let Some(o) = self.outros.get_mut(&id) {
@@ -960,6 +1030,7 @@ impl Motor {
                     vendo: o.escolha == Some(true),
                     ligada: o.ligada,
                     imagem: o.recepcao.as_ref().map(|r| r.imagem.clone()),
+                    medidor: o.recepcao.as_ref().map(|r| r.medidor.clone()),
                     volume: o.volume,
                     mudo: o.mudo,
                     problema: o.problema.clone(),
@@ -1073,8 +1144,16 @@ impl Motor {
         if self.na_sala.is_none() && self.sinal.conectados() > 0 {
             self.na_sala = Some(Instant::now());
         }
-        let sumidos: Vec<String> =
+        self.partiram.retain(|_, t| t.elapsed() < Duration::from_secs(60));
+        let mut sumidos: Vec<String> =
             self.presentes.iter().filter(|(_, p)| (!p.ligado || !p.antigo) && p.visto.elapsed() > AUSENCIA).map(|(i, _)| i.clone()).collect();
+        // Antes da 1.0 ninguém dizia que era a mesma cópia. Um homônimo que
+        // continua falando enquanto este se calou é a mesma pessoa de volta.
+        let calados = self.presentes.iter().filter(|(i, p)| {
+            let volta = |(j, o): (&String, &Presente)| j != *i && o.nome == p.nome && o.visto.elapsed() < CALADO / 2;
+            p.copia.is_empty() && !p.ligado && p.visto.elapsed() > CALADO && !["Convidado", SEM_NOME].contains(&p.nome.as_str()) && self.presentes.iter().any(volta)
+        });
+        sumidos.extend(calados.map(|(i, _)| i.clone()));
         for id in sumidos {
             self.remover(&id);
         }
@@ -1120,6 +1199,14 @@ impl Motor {
             pessoas.push(Pessoa { id: id.clone(), nome: p.nome.clone(), assistindo: p.ligado, medicao: m });
         }
         pessoas.sort_by(|a, b| a.nome.cmp(&b.nome));
+        // Poucos bytes, e sem isto quem assiste não teria como saber a parte de cá.
+        if let (Some(c), true) = (&self.captura, self.ultima_rede.elapsed() > Duration::from_secs(3)) {
+            self.ultima_rede = Instant::now();
+            let captura = c.demora.load(Ordering::Relaxed) as f64 / 1000.0;
+            for x in pessoas.iter().filter(|x| x.assistindo && x.medicao.rtt_ms > 0.0) {
+                self.falar(&x.id, json!({"t": "rede", "volta": x.medicao.rtt_ms, "captura": captura}));
+            }
+        }
         self.avisar_plateia();
         let mut painel = self.painel.lock().unwrap();
         painel.pessoas = pessoas;
@@ -1256,6 +1343,53 @@ mod testes {
         m.tratar(Evento::Parar);
         m.avisar_plateia();
         assert_eq!(tocados(), [Aviso::Encerrei]);
+    }
+
+    #[test]
+    fn quem_volta_com_outro_id_nao_aparece_duas_vezes() {
+        let (mut m, _rx) = motor();
+        let oi = |m: &mut Motor, id: &str, c: &str| m.de_quem_assiste(json!({"t": "oi", "d": id, "nome": "Ana", "ver": [], "c": c}));
+        let sala = |m: &mut Motor, id: &str, c: &str| m.de_quem_transmite(json!({"t": "sala", "de": id, "quem": "Ana", "no_ar": "Elden Ring", "c": c}));
+        let ids = |m: &Motor| {
+            let mut v: Vec<String> = m.presentes.keys().chain(m.outros.keys()).cloned().collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        // O app caiu e reabriu: a escolha e o volume passam para o id novo.
+        oi(&mut m, "a1", "ana");
+        sala(&mut m, "a1", "ana");
+        let o = m.outros.get_mut("a1").unwrap();
+        (o.escolha, o.volume) = (Some(true), 1.5);
+        oi(&mut m, "a2", "ana");
+        sala(&mut m, "a2", "ana");
+        assert_eq!(ids(&m), ["a2"]);
+        assert_eq!((m.outros["a2"].escolha, m.outros["a2"].volume), (Some(true), 1.5));
+        // Mensagens atrasadas do id antigo, ou de quem já saiu, não contam.
+        oi(&mut m, "a1", "ana");
+        sala(&mut m, "a1", "ana");
+        assert_eq!(ids(&m), ["a2"]);
+        m.de_quem_transmite(json!({"t": "fechou", "de": "a2"}));
+        m.de_quem_assiste(json!({"t": "tchau", "d": "a2"}));
+        oi(&mut m, "a2", "ana");
+        assert!(ids(&m).is_empty());
+        // Só assistindo, sem nunca se anunciar.
+        oi(&mut m, "p1", "pagina");
+        oi(&mut m, "p2", "pagina");
+        assert_eq!(ids(&m), ["p2"]);
+        // Duas pessoas de mesmo nome continuam sendo duas.
+        oi(&mut m, "x", "outra");
+        m.cada_segundo(1.0);
+        assert_eq!(ids(&m), ["p2", "x"]);
+        // Versão antiga: o que se calou sai antes, se o homônimo está falando.
+        m.presentes.remove("p2");
+        for id in ["v1", "v2"] {
+            m.de_quem_assiste(json!({"t": "oi", "d": id, "nome": "Leo", "ver": []}));
+        }
+        m.presentes.get_mut("v1").unwrap().visto = Instant::now() - Duration::from_secs(21);
+        m.presentes.get_mut("x").unwrap().visto = Instant::now() - Duration::from_secs(21);
+        m.cada_segundo(1.0);
+        assert_eq!(ids(&m), ["v2", "x"]);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! pipeline, então uma ruim não trava as outras.
 
 use crate::{
+    latencia::Medidor,
     registro::{curto, rota},
     sala::Evento,
 };
@@ -35,6 +36,7 @@ pub struct Recepcao {
     pipeline: gst::Pipeline,
     webrtc: gst::Element,
     pub imagem: Arc<Imagem>,
+    pub medidor: Arc<Medidor>,
     ganho: Arc<Mutex<f64>>,
 }
 
@@ -77,6 +79,7 @@ impl Recepcao {
         pipeline.add(&webrtc)?;
         let imagem = Arc::new(Imagem::default());
         let ganho = Arc::new(Mutex::new(ganho));
+        let medidor = Arc::new(Medidor::default());
 
         webrtc.connect("on-new-transceiver", false, |v| {
             let t = v[1].get::<WebRTCRTPTransceiver>().unwrap();
@@ -98,12 +101,13 @@ impl Recepcao {
         });
         let (fraco, img, g) = (pipeline.downgrade(), imagem.clone(), ganho.clone());
         let (t, eu) = (tx.clone(), de.to_string());
-        webrtc.connect_pad_added(move |_, pad| {
+        let md = medidor.clone();
+        webrtc.connect_pad_added(move |w, pad| {
             let Some(p) = fraco.upgrade() else { return };
             if pad.direction() != gst::PadDirection::Src {
                 return;
             }
-            if let Err(e) = ligar(&p, pad, &img, &g, &avisar) {
+            if let Err(e) = ligar(&p, w, pad, &img, &md, &g, &avisar) {
                 let _ = t.send(Evento::FalhaAoReceber(eu.clone(), sessao, format!("{e:#}")));
             }
         });
@@ -146,7 +150,7 @@ impl Recepcao {
             w.emit_by_name::<()>("create-answer", &[&None::<gst::Structure>, &p]);
         });
         webrtc.emit_by_name::<()>("set-remote-description", &[&o, &aceita]);
-        Ok(Arc::new(Self { pipeline, webrtc, imagem, ganho }))
+        Ok(Arc::new(Self { pipeline, webrtc, imagem, medidor, ganho }))
     }
 
     pub fn candidato(&self, m: u32, c: &str) {
@@ -163,11 +167,14 @@ impl Recepcao {
 }
 
 /// Monta o caminho de uma trilha recebida até a tela ou a caixa de som.
-fn ligar(p: &gst::Pipeline, pad: &gst::Pad, imagem: &Arc<Imagem>, ganho: &Mutex<f64>, avisar: &Arc<dyn Fn() + Send + Sync>) -> Result<()> {
+fn ligar(p: &gst::Pipeline, webrtc: &gst::Element, pad: &gst::Pad, imagem: &Arc<Imagem>, medidor: &Arc<Medidor>, ganho: &Mutex<f64>, avisar: &Arc<dyn Fn() + Send + Sync>) -> Result<()> {
     let caps = pad.current_caps().unwrap_or_else(|| pad.query_caps(None));
     let tipo = caps.structure(0).and_then(|s| s.get::<String>("media").ok()).unwrap_or_default();
     let bin = if tipo == "video" {
-        caminho_da_tela("rtph264depay request-keyframe=true wait-for-keyframe=true ! ", imagem, avisar)?
+        if let Some(ssrc) = caps.structure(0).and_then(|s| s.get::<u32>("ssrc").ok()) {
+            medidor.observar(webrtc, pad, ssrc);
+        }
+        caminho_da_tela("rtph264depay request-keyframe=true wait-for-keyframe=true ! ", imagem, Some(medidor.clone()), avisar)?
     } else {
         gst::parse::bin_from_description(
             &format!(
@@ -186,7 +193,7 @@ fn ligar(p: &gst::Pipeline, pad: &gst::Pad, imagem: &Arc<Imagem>, ganho: &Mutex<
 }
 
 /// Decodifica H.264 e deixa cada quadro pronto para ser desenhado.
-fn caminho_da_tela(antes: &str, imagem: &Arc<Imagem>, avisar: &Arc<dyn Fn() + Send + Sync>) -> Result<gst::Bin> {
+fn caminho_da_tela(antes: &str, imagem: &Arc<Imagem>, medidor: Option<Arc<Medidor>>, avisar: &Arc<dyn Fn() + Send + Sync>) -> Result<gst::Bin> {
         let (i, d) = decodificador()?;
         crate::anotar!("decodificando com {d}");
         let bin = gst::parse::bin_from_description(
@@ -205,6 +212,9 @@ fn caminho_da_tela(antes: &str, imagem: &Arc<Imagem>, avisar: &Arc<dyn Fn() + Se
                     let s = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
                     if let Some(i) = s.caps().and_then(|c| gst_video::VideoInfo::from_caps(c).ok()) {
                         *imagem.tamanho.lock().unwrap() = (i.width(), i.height());
+                    }
+                    if let Some(m) = &medidor {
+                        m.quadro_na_mao(&s);
                     }
                     *imagem.quadro.lock().unwrap() = Some(s);
                     imagem.numero.fetch_add(1, Ordering::Relaxed);
@@ -231,7 +241,7 @@ impl Espelho {
         let pipeline = gst::Pipeline::new();
         let imagem = Arc::new(Imagem::default());
         let video = gst_app::AppSrc::builder().is_live(true).format(gst::Format::Time).build();
-        let bin = caminho_da_tela("", &imagem, avisar)?;
+        let bin = caminho_da_tela("", &imagem, None, avisar)?;
         pipeline.add_many([video.upcast_ref::<gst::Element>(), bin.upcast_ref()])?;
         video.link(&bin)?;
         pipeline.bus().unwrap().set_sync_handler(move |_, m| {

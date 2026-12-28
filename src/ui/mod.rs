@@ -1,6 +1,7 @@
 //! A janela do app: navegação à esquerda, conteúdo no meio, controles embaixo.
 
 mod ajustes;
+pub mod arranjo;
 mod entrar;
 mod icones;
 mod pecas;
@@ -18,6 +19,7 @@ use crate::{
 };
 use anyhow::{anyhow, Result};
 use eframe::egui::{self, vec2, Align2, Color32, Frame, Margin, Rect, Sense, Ui};
+use arranjo::Modo;
 use icones::Icone;
 use pecas::*;
 use seletor::{Aba, Vitrine};
@@ -51,6 +53,7 @@ struct App {
     aba: Aba,
     escolhida: Option<Janela>,
     copiado: Option<Instant>,
+    codigo_copiado: Option<Instant>,
     mago: Option<egui::TextureHandle>,
     trocar_link: bool,
     /// Links abertos no navegador ou no Discord.
@@ -68,6 +71,8 @@ struct App {
     pintor: Arc<Mutex<Pintor>>,
     /// Transmissão que ocupa o palco inteiro.
     ampliada: Option<String>,
+    /// A grande no arranjo de destaque.
+    grande: Option<String>,
     painel_oculto: bool,
     tela_cheia: bool,
     /// Última vez que o ponteiro andou sobre o palco.
@@ -116,6 +121,7 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
     let (tx, painel) = (sala.tx.clone(), sala.painel.clone());
     let no_discord = Arc::new(Mutex::new(escolha_do_discord(&cfg, porta)));
     crate::avisos::LIGADOS.store(cfg.sons, Ordering::Relaxed);
+    crate::avisos::VOLUME.store(cfg.sons_volume, Ordering::Relaxed);
     let bandeja = crate::bandeja::Bandeja::abrir(sala.painel.clone(), tela.clone(), sala.tx.clone());
     discord::iniciar(no_discord.clone(), sala.painel.clone());
     let app = App {
@@ -224,6 +230,7 @@ impl App {
             aba: Aba::default(),
             escolhida: None,
             copiado: None,
+            codigo_copiado: None,
             mago: None,
             trocar_link: false,
             convites: std::sync::mpsc::channel().1,
@@ -234,6 +241,7 @@ impl App {
             registro_salvo: None,
             pintor: Default::default(),
             ampliada: None,
+            grande: None,
             painel_oculto: false,
             tela_cheia: false,
             mexeu: Instant::now(),
@@ -452,7 +460,11 @@ impl App {
     fn abrir_transmissao(&mut self, t: &Transmissao, p: &Painel) {
         self.pagina = Pagina::Sala;
         // Entre várias já abertas, clicar destaca a da pessoa.
-        self.ampliada = (t.vendo && p.transmissoes.iter().filter(|t| t.vendo).count() > 1).then(|| t.id.clone());
+        self.ampliada = None;
+        self.grande = Some(t.id.clone());
+        if self.cfg.modo != Modo::Destaque && t.vendo && p.transmissoes.iter().filter(|t| t.vendo).count() > 1 {
+            self.ampliada = Some(t.id.clone());
+        }
         if !t.vendo {
             let _ = self.tx.send(Evento::Assistir(t.id.clone(), true));
         }
@@ -530,16 +542,22 @@ impl App {
     }
 
     fn convidar(&mut self, ui: &mut Ui, p: &Painel, estreita: bool) {
-        let recente = self.copiado.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
-        let (icone, nome) = if recente { (Icone::Certo, "Link copiado") } else { (Icone::Link, "Convidar") };
+        let recente = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
+        let (icone, nome) = if recente(self.copiado) { (Icone::Certo, "Link copiado") } else { (Icone::Link, "Convidar") };
         let r = if estreita { so_icone(ui, icone, nome, false) } else { secundario(ui, Some(icone), nome) };
+        let mut c = self.cfg.clone();
+        if let Some(s) = &p.visita {
+            c.segredo = s.clone();
+        }
         if r.on_hover_text("Copia o link da sala para mandar aos amigos").clicked() {
-            let mut c = self.cfg.clone();
-            if let Some(s) = &p.visita {
-                c.segredo = s.clone();
-            }
             ui.ctx().copy_text(c.link(self.porta));
             self.copiado = Some(Instant::now());
+        }
+        // O código não aparece escrito: a pessoa pode estar transmitindo a tela.
+        let (icone, nome) = if recente(self.codigo_copiado) { (Icone::Certo, "Código copiado") } else { (Icone::Chave, "Copiar só o código da sala") };
+        if so_icone(ui, icone, nome, false).clicked() {
+            ui.ctx().copy_text(c.segredo);
+            self.codigo_copiado = Some(Instant::now());
         }
     }
 
@@ -621,6 +639,9 @@ impl App {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.label(forte(format!("Versão {v} disponível"), 15.5));
+                        if matches!(e, Estado::Manual(_)) {
+                            paragrafo(ui, "Esta cópia não se atualiza sozinha: baixe a nova versão e use-a no lugar desta.");
+                        }
                         if matches!(e, Estado::Pronta(_)) {
                             paragrafo(ui, if p.no_ar.is_some() { "Entra quando você fechar o app. Reiniciar agora interrompe a sua transmissão." } else { "Já baixada. Entra quando você fechar o app." });
                         }
@@ -723,10 +744,31 @@ impl App {
         if !acordado && self.tela_cheia {
             ui.ctx().set_cursor_icon(egui::CursorIcon::None);
         }
-        let mostrar: Vec<&&Transmissao> = vendo.iter().filter(|t| self.ampliada.as_ref().is_none_or(|a| *a == t.id)).collect();
-        for (t, r) in mostrar.iter().zip(palco::grade(area, mostrar.len(), 4.0)) {
+        let mut mostrar: Vec<&Transmissao> = vendo.iter().copied().filter(|t| self.ampliada.as_ref().is_none_or(|a| *a == t.id)).collect();
+        let modo = if mostrar.len() > 1 { self.cfg.modo } else { Modo::Grade };
+        let nomes: Vec<(&str, &str)> = mostrar.iter().map(|t| (t.id.as_str(), t.quem.as_str())).collect();
+        let mut divisorias = vec![];
+        let lugares = match modo {
+            Modo::Grade => palco::grade(area, mostrar.len(), 4.0),
+            Modo::Destaque => {
+                let i = mostrar.iter().position(|t| self.grande.as_ref() == Some(&t.id)).unwrap_or(0);
+                // As outras continuam na mesma ordem na faixa.
+                mostrar[..=i].rotate_right(1);
+                arranjo::destaque(area, mostrar.len())
+            }
+            Modo::Livre => {
+                self.cfg.livre.acomodar(&nomes, area);
+                let (l, d) = self.cfg.livre.dividir(&nomes, area);
+                divisorias = d;
+                mostrar.iter().map(|t| l.iter().find(|x| x.0 == t.id).map_or(Rect::NOTHING, |x| x.1)).collect()
+            }
+        };
+        let mut trocar = None;
+        for (i, (t, r)) in mostrar.iter().zip(&lugares).enumerate() {
+            let r = *r;
             let ponteiro = ui.rect_contains_pointer(r);
-            let fundo = ui.interact(r, egui::Id::unique(("fonte", &t.id)), Sense::click());
+            let sentido = if modo == Modo::Livre { Sense::click_and_drag() } else { Sense::click() };
+            let fundo = ui.interact(r, egui::Id::unique(("fonte", &t.id)), sentido);
             if let Some(i) = &t.imagem {
                 palco::desenhar(ui, r, &t.id, i, &self.pintor);
             }
@@ -734,12 +776,91 @@ impl App {
                 let g = ui.painter().layout(x.into(), egui::FontId::proportional(15.5), CINZA, (r.width() - 40.0).max(60.0));
                 ui.painter().galley(r.center() - g.size() / 2.0, g, CINZA);
             }
+            if self.cfg.latencia && t.id != MINHA && t.ligada {
+                latencia(ui, r, t);
+            }
+            if modo == Modo::Destaque && i > 0 {
+                let nome = format!("Destacar {}", t.quem);
+                fundo.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &nome));
+                if fundo.clicked() {
+                    self.grande = Some(t.id.clone());
+                }
+                if ponteiro {
+                    ui.painter().rect_stroke(r, 0, egui::Stroke::new(2.0, LILAS), egui::StrokeKind::Inside);
+                }
+                // Pequena demais para os controles: eles ficam na grande.
+                cortado(ui, r.left_bottom() + vec2(8.0, -24.0), r.width() - 16.0, &t.quem, fonte_forte(13.5), BRANCO);
+                continue;
+            }
             if fundo.double_clicked() {
                 self.cheia(ui, !self.tela_cheia);
             }
-            if acordado && (ponteiro || !t.ligada || ui.memory(|m| m.focused().is_some())) {
+            if fundo.dragged() || fundo.drag_stopped() {
+                ui.painter().rect_filled(r, 0, Color32::from_black_alpha(130));
+                let alvo = ui.ctx().pointer_interact_pos().and_then(|p| lugares.iter().position(|l| l.contains(p))).filter(|a| *a != i);
+                if let Some(a) = alvo {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                    if fundo.drag_stopped() {
+                        trocar = Some((t.id.clone(), mostrar[a].id.clone()));
+                    } else {
+                        ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("alvo"))).rect_stroke(lugares[a], 0, egui::Stroke::new(3.0, LILAS), egui::StrokeKind::Inside);
+                    }
+                }
+            } else if acordado && (ponteiro || !t.ligada || ui.memory(|m| m.focused().is_some())) {
                 self.controles(ui, r, t);
             }
+        }
+        let mut mudou = trocar.is_some();
+        if let Some((a, b)) = trocar {
+            self.cfg.livre.trocar(&a, &b);
+        }
+        for d in divisorias {
+            let r = ui.interact(d.onde.expand(3.0), egui::Id::unique(("divisoria", &d.caminho)), Sense::drag());
+            if r.hovered() || r.dragged() {
+                ui.painter().rect_filled(d.onde.shrink(1.0), 0, LILAS);
+                ui.ctx().set_cursor_icon(if d.lado_a_lado { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::ResizeVertical });
+            }
+            if let (true, Some(p)) = (r.dragged(), r.interact_pointer_pos()) {
+                let f = if d.lado_a_lado { (p.x - d.area.left()) / d.area.width() } else { (p.y - d.area.top()) / d.area.height() };
+                self.cfg.livre.ajustar(&d.caminho, f);
+            }
+            mudou |= r.drag_stopped();
+        }
+        if mudou {
+            self.salvar();
+        }
+        if acordado {
+            self.escolher_arranjo(ui, area, mostrar.len());
+        }
+    }
+
+    /// Como dividir a tela e se a latência aparece, no alto do palco.
+    fn escolher_arranjo(&mut self, ui: &mut Ui, area: Rect, quantas: usize) {
+        let n = if quantas > 1 { 4.0 } else { 1.0 };
+        let r = Rect::from_min_size(egui::pos2(area.right() - n * 40.0 - 14.0, area.top() + 8.0), vec2(n * 40.0 + 4.0, 42.0));
+        ui.painter().rect_filled(r, CANTO + 2, Color32::from_black_alpha(205));
+        let antes = (self.cfg.modo, self.cfg.latencia);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(r.shrink(4.0)).id_salt("arranjo"), |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if quantas > 1 {
+                    for (m, i, nome) in [
+                        (Modo::Grade, Icone::Grade, "Grade: todas do mesmo tamanho"),
+                        (Modo::Destaque, Icone::Destaque, "Destaque: uma grande, clique em outra para trocar"),
+                        (Modo::Livre, Icone::Livre, "Livre: arraste os vídeos e as divisórias"),
+                    ] {
+                        if so_icone(ui, i, nome, self.cfg.modo == m).clicked() {
+                            self.cfg.modo = m;
+                        }
+                    }
+                }
+                if so_icone(ui, Icone::Relogio, "Mostrar a latência", self.cfg.latencia).clicked() {
+                    self.cfg.latencia = !self.cfg.latencia;
+                }
+            });
+        });
+        if antes != (self.cfg.modo, self.cfg.latencia) {
+            self.salvar();
         }
     }
 
@@ -802,6 +923,20 @@ impl App {
                     let _ = self.tx.send(Evento::Mudo(t.id.clone(), !t.mudo));
                 }
     }
+}
+
+/// Quanto a imagem demora de lá até aqui, no canto do vídeo.
+fn latencia(ui: &mut Ui, r: Rect, t: &Transmissao) {
+    let l = t.medidor.as_ref().and_then(|m| m.ler());
+    let texto = l.map_or("– ms".into(), |l| format!("{:.0} ms", l.total()));
+    let g = ui.painter().layout_no_wrap(texto, fonte_forte(13.5), BRANCO);
+    let onde = Rect::from_min_size(r.min + vec2(8.0, 8.0), g.size() + vec2(14.0, 6.0));
+    ui.painter().rect_filled(onde, 4, Color32::from_black_alpha(190));
+    ui.painter().galley(onde.min + vec2(7.0, 3.0), g, BRANCO);
+    ui.interact(onde, egui::Id::unique(("latencia", &t.id)), Sense::hover()).on_hover_text(match l {
+        Some(l) => format!("Latência estimada, da captura até aqui\nCaptura e codificação: {:.0} ms\nRede: {:.0} ms\nDecodificação: {:.0} ms\nO monitor soma mais alguns.", l.captura, l.rede, l.decodificacao),
+        None => format!("Medindo. Se não aparecer, {} usa uma versão anterior à 1.0.", t.quem),
+    });
 }
 
 /// Lugar da navegação. Em janela estreita sobra só o ícone.

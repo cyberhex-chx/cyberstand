@@ -24,7 +24,7 @@ fn ha_quanto(quando: u64, agora: u64) -> String {
 }
 
 impl App {
-    /// Vai para a sala do link e a guarda entre as recentes. Falso se não é link.
+    /// Vai para a sala do link e a guarda entre as recentes. Falso se não é código nem link.
     pub(super) fn entrar_em(&mut self, link: &str) -> bool {
         let Ok((segredo, _)) = self.cfg.ler_link(link) else { return false };
         let propria = segredo == self.cfg.segredo;
@@ -58,12 +58,12 @@ impl App {
     }
 
     pub(super) fn pagina_entrar(&mut self, ui: &mut Ui, p: &Painel) {
-        self.titulo(ui, "Entrar em outra sala", "Cole o link que seu amigo mandou. Dá para assistir e também transmitir lá.");
+        self.titulo(ui, "Entrar em outra sala", "Digite o código da sala ou cole o link que seu amigo mandou. Dá para assistir e também transmitir lá.");
         let mut ir = None;
         ui.horizontal(|ui| {
-            let campo = egui::TextEdit::singleline(&mut self.convidado).hint_text("Link da sala").margin(egui::Margin::symmetric(12, 9)).desired_width(ui.available_width() - 90.0);
+            let campo = egui::TextEdit::singleline(&mut self.convidado).hint_text("Código ou link da sala").margin(egui::Margin::symmetric(12, 9)).desired_width(ui.available_width() - 90.0);
             let r = ui.add(campo);
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Link da sala do amigo"));
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Código ou link da sala do amigo"));
             if r.changed() {
                 self.link_ruim = false;
             }
@@ -73,7 +73,7 @@ impl App {
             }
         });
         if self.link_ruim {
-            aviso(ui, "Esse link não é de uma sala do cyberstand. Copie de novo e cole ele inteiro.");
+            aviso(ui, "Não reconheci esse código ou link. O código tem 10 letras e números, como k7m2p-9xq4t.");
         }
         if p.no_ar.is_some() {
             paragrafo(ui, "Você está transmitindo: a transmissão sai desta sala e passa a aparecer na outra.");

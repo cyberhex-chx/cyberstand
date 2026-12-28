@@ -22,6 +22,11 @@ pub enum Icone {
     Voltar,
     Olho,
     Camera,
+    Grade,
+    Destaque,
+    Livre,
+    Relogio,
+    Chave,
 }
 
 pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
@@ -117,6 +122,30 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
         Icone::Camera => {
             quadro(2.5, 6.0, 15.5, 18.0);
             linha(&[(15.5, 10.5), (21.5, 7.0), (21.5, 17.0), (15.5, 13.5)]);
+        }
+        Icone::Grade => {
+            for (x, y) in [(3.5, 5.0), (13.5, 5.0), (3.5, 13.5), (13.5, 13.5)] {
+                quadro(x, y, x + 7.0, y + 5.5);
+            }
+        }
+        Icone::Destaque => {
+            quadro(3.0, 5.0, 15.0, 19.0);
+            quadro(18.0, 5.0, 21.5, 10.5);
+            quadro(18.0, 13.5, 21.5, 19.0);
+        }
+        Icone::Livre => {
+            quadro(3.0, 5.0, 21.0, 19.0);
+            linha(&[(10.0, 5.0), (10.0, 19.0)]);
+            linha(&[(10.0, 10.5), (21.0, 10.5)]);
+        }
+        Icone::Chave => {
+            arco((7.5, 12.0), 4.0, 0.0, 360.0);
+            linha(&[(11.5, 12.0), (21.0, 12.0), (21.0, 16.0)]);
+            linha(&[(17.0, 12.0), (17.0, 15.0)]);
+        }
+        Icone::Relogio => {
+            arco((12.0, 12.0), 8.5, 0.0, 360.0);
+            linha(&[(12.0, 7.0), (12.0, 12.0), (15.5, 14.0)]);
         }
         Icone::Olho => {
             // Duas curvas que se encontram nos cantos, e a pupila.

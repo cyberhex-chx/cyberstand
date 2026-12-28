@@ -23,6 +23,8 @@ mod windows;
 #[cfg(windows)]
 pub use self::windows::*;
 
+mod nomes;
+
 mod camera;
 pub use camera::*;
 
@@ -39,6 +41,9 @@ pub struct Janela {
 /// Se este app está tocando a transmissão de alguém. Quem transmite a tela
 /// inteira precisa deixar esse som de fora, senão a sala ouve o próprio eco.
 pub static ASSISTINDO: AtomicBool = AtomicBool::new(false);
+
+/// Se o ponteiro do mouse aparece na transmissão. Vale na hora.
+pub static CURSOR: AtomicBool = AtomicBool::new(true);
 
 /// Transmissão de teste: imagem e tom gerados no próprio app, sem capturar nada
 /// nem tocar som neste computador.
@@ -174,6 +179,41 @@ pub fn repetir(bin: &gst::Bin, mut continua: impl FnMut() -> bool) {
     }
 }
 
+/// Codifica alguns quadros com `encoder` e diz por que não deu. A imagem chega
+/// com o formato já fechado, como a da `PONTE`; uma fonte flexível se adaptaria
+/// ao encoder e esconderia a recusa.
+#[cfg(any(windows, test))]
+pub fn codifica(encoder: &str, l: u32, a: u32, fps: u32) -> anyhow::Result<()> {
+    use gst::prelude::*;
+    let p = gst::parse::launch(&format!("appsrc name=entrada format=time ! {encoder} ! appsink name=saida sync=false"))?.downcast::<gst::Pipeline>().unwrap();
+    let info = gst_video::VideoInfo::builder(gst_video::VideoFormat::Nv12, l, a).fps(gst::Fraction::new(fps as i32, 1)).build()?;
+    let entrada = p.by_name("entrada").unwrap().downcast::<gst_app::AppSrc>().unwrap();
+    let saida = p.by_name("saida").unwrap().downcast::<gst_app::AppSink>().unwrap();
+    entrada.set_caps(Some(&info.to_caps()?));
+    let testar = || {
+        p.set_state(gst::State::Playing)?;
+        let passo = gst::ClockTime::SECOND / fps as u64;
+        for n in 0..10 {
+            let mut b = gst::Buffer::from_mut_slice(vec![128u8; info.size()]);
+            let r = b.get_mut().unwrap();
+            r.set_pts(passo * n);
+            r.set_duration(passo);
+            let _ = entrada.push_buffer(b);
+        }
+        let _ = entrada.end_of_stream();
+        if saida.try_pull_sample(gst::ClockTime::from_seconds(5)).is_some() {
+            return Ok(());
+        }
+        match p.bus().unwrap().pop_filtered(&[gst::MessageType::Error]).as_ref().map(|m| m.view()) {
+            Some(gst::MessageView::Error(e)) => anyhow::bail!("{} ({})", e.error(), e.debug().unwrap_or_default().lines().last().unwrap_or_default()),
+            _ => anyhow::bail!("não devolveu nenhum quadro"),
+        }
+    };
+    let r = testar();
+    let _ = p.set_state(gst::State::Null);
+    r
+}
+
 /// Encoder por software incluído no pacote do Windows; último recurso.
 pub fn openh264(q: Qualidade) -> anyhow::Result<String> {
     let s = |v: &str| v.to_string();
@@ -193,6 +233,7 @@ pub fn openh264(q: Qualidade) -> anyhow::Result<String> {
 }
 
 pub fn video_de_teste(q: Qualidade) -> anyhow::Result<gst::Bin> {
+    use gst::prelude::*;
     let tem = |n: &str| gst::ElementFactory::find(n).is_some();
     let enc = if tem("nvh264enc") {
         format!("nvh264enc name=enc preset=p4 tune=ultra-low-latency zerolatency=true rc-mode=cbr bitrate={} gop-size=-1 repeat-sequence-header=true", q.kbps)
@@ -202,10 +243,18 @@ pub fn video_de_teste(q: Qualidade) -> anyhow::Result<gst::Bin> {
         format!("x264enc name=enc tune=zerolatency speed-preset=veryfast bitrate={} key-int-max=1024", q.kbps)
     };
     let (l, a) = (q.altura_max * 16 / 9 & !1, q.altura_max & !1);
-    Ok(gst::parse::bin_from_description(
-        &format!("videotestsrc is-live=true pattern=ball ! video/x-raw,format=NV12,width={l},height={a},framerate={}/1 ! {enc}", q.fps),
+    let bin = gst::parse::bin_from_description(
+        &format!("videotestsrc is-live=true pattern=ball ! video/x-raw,format=NV12,width={l},height={a},framerate={}/1 ! identity name=relogio ! {enc}", q.fps),
         true,
-    )?)
+    )?;
+    let info = gst_video::VideoInfo::builder(gst_video::VideoFormat::Nv12, l, a).build()?;
+    bin.by_name("relogio").unwrap().static_pad("src").unwrap().add_probe(gst::PadProbeType::BUFFER, move |_, i| {
+        if let Some(b) = i.buffer_mut() {
+            crate::latencia::escrever_relogio(b.make_mut(), &info);
+        }
+        gst::PadProbeReturn::Ok
+    });
+    Ok(bin)
 }
 
 /// De som cru a Opus, igual em todos os sistemas. `perfect-timestamp` data os
@@ -276,6 +325,17 @@ mod testes {
         assert_eq!(j("discord", "conversa particular").nome(), "discord");
         assert_eq!(Janela { id: "camera:/dev/video0".into(), ..j("Câmera", "iPhone de Fulano") }.nome(), "Câmera");
         assert_eq!(Janela::de_tela("DP-2", "Tela DP-2".into(), 1920, 1080).nome(), "Tela inteira");
+    }
+
+    #[test]
+    fn encoder_que_recusa_a_imagem_e_descoberto_antes() {
+        gst::init().unwrap();
+        let q = Qualidade { altura_max: 360, fps: 30, kbps: 1000 };
+        let bom = if gst::ElementFactory::find("openh264enc").is_some() { openh264(q).unwrap() } else { "videoconvert ! x264enc tune=zerolatency".into() };
+        codifica(&bom, 640, 360, 30).unwrap();
+        // Como o amfh264enc numa RX 580: anuncia que só aceita entrelaçado.
+        let e = codifica(&format!("capsfilter caps=\"video/x-raw,interlace-mode=(string){{interleaved,mixed}}\" ! {bom}"), 640, 360, 30).unwrap_err();
+        assert!(e.to_string().contains("not-negotiated"), "{e}");
     }
 
     #[test]

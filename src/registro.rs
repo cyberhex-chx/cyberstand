@@ -61,6 +61,7 @@ pub fn esconder(texto: &str, apelido: &'static str) {
 /// Tudo que os ajustes têm de particular.
 pub fn esconder_ajustes(c: &Config) {
     esconder(&c.segredo, "<sala>");
+    esconder(&c.segredo.replace('-', ""), "<sala>");
     esconder(&c.turn, "<turn>");
     for r in &c.recentes {
         esconder(&r.segredo, "<sala>");
@@ -221,7 +222,7 @@ fn ouvir_gstreamer() {
     }
     gst::log::remove_default_log_function();
     gst::log::set_active(true);
-    gst::log::set_threshold_from_string("*:1,webrtc*:2,nice*:2,dtls*:2,nv*:2,cuda*:2,d3d11*:2,amf*:2,qsv*:2,mf*:2,va*:2,wasapi*:2,pulse*:2,gl*:1", true);
+    gst::log::set_threshold_from_string("*:1,webrtc*:2,nice*:2,dtls*:2,nv*:2,cuda*:2,d3d11*:2,amf*:2,qsv*:2,mf*:2,mfsourceobject:1,va*:2,wasapi*:2,pulse*:2,gl*:1", true);
     gst::log::add_log_function(|cat, nivel, arquivo, _, linha, _, m| {
         if let Some(t) = m.get() {
             let t: String = t.chars().take(600).collect();
