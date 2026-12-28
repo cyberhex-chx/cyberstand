@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<!-- Fonte de web/embed.png (1200x630), a imagem que Discord e WhatsApp mostram junto do link. -->
+<meta charset="utf-8">
+<style>
+@font-face{font-family:Saira;src:url(fontes/Saira-Texto.ttf);font-weight:450}
+@font-face{font-family:Saira;src:url(fontes/Saira-Forte.ttf);font-weight:700}
+*{box-sizing:border-box;margin:0}
+body{width:1200px;height:630px;overflow:hidden;background:#0a080d;color:#f5f3f7;font-family:Saira;position:relative}
+.feixe{position:absolute;top:0;bottom:0;transform:skewX(-20deg)}
+#mago{position:absolute;right:-84px;top:24px;height:582px}
+main{position:absolute;left:72px;top:0;bottom:0;width:560px;display:flex;flex-direction:column;justify-content:center}
+h1{font-size:88px;line-height:1;font-weight:700;letter-spacing:-.02em}
+p{font-size:37px;line-height:1.3;font-weight:450;color:#c9c4d1;margin-top:26px}
+.laminas{display:flex;gap:12px;margin-top:44px}
+.laminas i{width:46px;height:26px;transform:skewX(-20deg);background:#f5f3f7}
+.laminas .voce{background:#702090;outline:3px solid #c18ae0}
+</style>
+<div class="feixe" style="left:770px;width:250px;background:#702090"></div>
+<div class="feixe" style="left:1040px;width:40px;background:#3b1450"></div>
+<div class="feixe" style="left:1098px;width:300px;background:#17141c"></div>
+<img id="mago" src="mago.svg" alt="">
+<main>
+  <h1>cyberstand.</h1>
+  <p>Tem lugar pra você.<br>É só abrir o link.</p>
+  <div class="laminas"><i></i><i></i><i></i><i class="voce"></i></div>
+</main>
