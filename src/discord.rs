@@ -154,7 +154,7 @@ pub fn iniciar(escolha: Arc<Mutex<Escolha>>, painel: Arc<Mutex<Painel>>) {
                 tentar = Instant::now() + Duration::from_secs(20);
                 mostrada = Value::Null;
                 canal = conectar(&id).unwrap_or_else(|e| {
-                    eprintln!("discord: {e:#}");
+                    crate::anotar!("discord: {e:#}");
                     None
                 });
             }
@@ -162,7 +162,7 @@ pub fn iniciar(escolha: Arc<Mutex<Escolha>>, painel: Arc<Mutex<Painel>>) {
             let nova = atividade(&painel.lock().unwrap(), &e, desde);
             if nova != mostrada {
                 if let Err(e) = mostrar(&mut **c, &nova) {
-                    eprintln!("discord: {e:#}");
+                    crate::anotar!("discord: {e:#}");
                     canal = None;
                 } else {
                     mostrada = nova;

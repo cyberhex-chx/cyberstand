@@ -85,6 +85,7 @@ impl Sinal {
             }
             let (cliente, mut conexao) = Client::new(o, 256);
             clientes.push(cliente.clone());
+            let servidor = host.to_string();
             let (cofre, vistos, ao_receber, entradas, conectados, fim) =
                 (cofre.clone(), vistos.clone(), ao_receber.clone(), [aos_que_transmitem.clone(), aos_que_assistem.clone()], conectados.clone(), fim.clone());
             std::thread::Builder::new().name("sinal".into()).spawn(move || {
@@ -100,6 +101,7 @@ impl Sinal {
                         Ok(Event::Incoming(Packet::SubAck(_))) => {
                             if !std::mem::replace(&mut no_ar, true) {
                                 conectados.fetch_add(1, Ordering::Relaxed);
+                                crate::anotar!("sinal: ligado a {servidor}");
                             }
                             ao_receber(Direcao::AQuemTransmite, json!({"t": "pronto"}));
                         }
@@ -118,7 +120,8 @@ impl Sinal {
                             let direcao = if p.topic == entradas[0] { Direcao::AQuemTransmite } else { Direcao::AQuemAssiste };
                             ao_receber(direcao, v);
                         }
-                        Err(_) => {
+                        Err(e) => {
+                            crate::anotar!("sinal: {servidor}: {e}");
                             if std::mem::replace(&mut no_ar, false) {
                                 conectados.fetch_sub(1, Ordering::Relaxed);
                             }

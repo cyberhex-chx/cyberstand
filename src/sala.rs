@@ -9,6 +9,8 @@
 //! os dois. Uma transmissão que ninguém escolheu não gasta a rede de ninguém.
 
 use crate::{
+    anotar,
+    registro::{curto, rota},
     assistir::{Imagem, Recepcao},
     config::{Broker, Config},
     espectador::{Espectador, Medicao},
@@ -122,6 +124,8 @@ struct Outro {
     problema: Option<String>,
     /// Número do último quadro e quando ele chegou.
     quadro: (u64, Instant),
+    /// Quadros já contados no registro.
+    resumido: u64,
 }
 
 impl Outro {
@@ -222,7 +226,7 @@ impl Captura {
             })
         };
         let audio = audio.unwrap_or_else(|e| {
-            eprintln!("áudio indisponível: {e:#}");
+            anotar!("áudio indisponível: {e:#}");
             None
         });
         let com_audio = audio.is_some();
@@ -251,7 +255,7 @@ impl Captura {
         let t = tx.clone();
         pipeline.bus().unwrap().set_sync_handler(move |_, m| {
             if let gst::MessageView::Error(e) = m.view() {
-                eprintln!("gstreamer: {} ({:?})", e.error(), e.debug());
+                anotar!("gstreamer: {} ({:?})", e.error(), e.debug());
                 let _ = t.send(Evento::Fim(n, format!("falha na captura: {}", e.error())));
             }
             gst::BusSyncReply::Drop
@@ -380,6 +384,7 @@ struct Motor {
     base: gst::ClockTime,
     quer_chave: bool,
     ultima_chave: Instant,
+    ultimo_resumo: Instant,
 }
 
 impl Motor {
@@ -407,6 +412,7 @@ impl Motor {
             base,
             quer_chave: false,
             ultima_chave: Instant::now(),
+            ultimo_resumo: Instant::now(),
         }
     }
 
@@ -445,6 +451,7 @@ impl Motor {
             Evento::Pedir(de, v) => self.pedir(&de, v),
             Evento::Conexao(id, sessao, estado) => {
                 let Some(p) = self.presentes.get_mut(&id).filter(|p| p.sessao == sessao) else { return };
+                anotar!("enviando a {}: conexão {estado:?}", curto(&id));
                 match estado {
                     Pc::Connected => {
                         p.ligado = true;
@@ -456,6 +463,7 @@ impl Motor {
             }
             Evento::Recebendo(de, sessao, estado) => {
                 let Some(o) = self.outros.get_mut(&de).filter(|o| o.sessao == sessao) else { return };
+                anotar!("recebendo de {}: conexão {estado:?}", curto(&de));
                 match estado {
                     Pc::Connected => {
                         o.ligada = true;
@@ -482,6 +490,7 @@ impl Motor {
                 }
             }
             Evento::Assistir(de, sim) => {
+                anotar!("{} de ver {}", if sim { "escolheu" } else { "parou" }, curto(&de));
                 if let Some(o) = self.outros.get_mut(&de) {
                     o.escolha = Some(sim);
                     o.problema = None;
@@ -514,6 +523,7 @@ impl Motor {
             }
             Evento::QuadroChave => self.quer_chave = true,
             Evento::Fim(n, motivo) if n == self.geracao => {
+                anotar!("transmissão encerrada: {motivo}");
                 self.parar();
                 self.painel.lock().unwrap().aviso = Some(motivo);
             }
@@ -544,12 +554,15 @@ impl Motor {
         let mut p = self.painel.lock().unwrap();
         match r {
             Ok((c, com_audio)) => {
+                let encoder = c.encoder.as_ref().and_then(|e| e.factory()).map(|f| f.name().to_string());
+                anotar!("transmitindo {} ({}), {}p {} fps {} kbps, {}, som {com_audio}", j.nome(), if j.tela().is_some() { j.app.as_str() } else { "janela" }, q.altura_max, q.fps, q.kbps, encoder.unwrap_or_default());
                 self.captura = Some(c);
                 p.no_ar = Some(j.clone());
                 p.com_audio = com_audio;
                 p.aviso = None;
             }
             Err(e) => {
+                anotar!("não foi possível transmitir: {e:#}");
                 p.no_ar = None;
                 p.aviso = Some(format!("{e:#}"));
             }
@@ -562,6 +575,7 @@ impl Motor {
     }
 
     fn parar(&mut self) {
+        anotar!("transmissão parada");
         self.captura = None;
         self.painel.lock().unwrap().no_ar = None;
         self.anunciar("");
@@ -612,6 +626,8 @@ impl Motor {
             Some(l) => self.cfg.ler_link(l)?,
             None => (self.cfg.segredo.clone(), self.cfg.brokers.clone()),
         };
+        crate::registro::esconder(&segredo, "<sala>");
+        anotar!("entrando na {}", if segredo == self.cfg.segredo { "própria sala" } else { "sala de um amigo" });
         let sinal = ligar_sinal(&segredo, &brokers, self.entrada + 1, &self.tx)?;
         self.despedir();
         self.entrada += 1;
@@ -653,6 +669,9 @@ impl Motor {
                 if novo && self.presentes.len() >= PRESENTES_MAX {
                     return self.falar(&id, json!({"t": "cheia"}));
                 }
+                if novo {
+                    anotar!("{} chegou{}", curto(&id), if v["ver"].is_null() { ", pelo formato antigo" } else { "" });
+                }
                 let p = self.presentes.entry(id.clone()).or_insert_with(|| Presente {
                     nome: String::new(),
                     visto: agora,
@@ -674,12 +693,13 @@ impl Motor {
             "resposta" => {
                 if let Some(c) = self.presentes.get(&id).filter(|p| !velha(p)).and_then(|p| p.conexao.as_ref()) {
                     if let Err(e) = c.resposta(v["sdp"].as_str().unwrap_or_default()) {
-                        eprintln!("resposta inválida de {id}: {e}");
+                        anotar!("resposta inválida de {}: {e}", curto(&id));
                     }
                 }
             }
             "ice" => {
                 if let (Some(c), Some(t)) = (self.presentes.get(&id).filter(|p| !velha(p)).and_then(|p| p.conexao.as_ref()), v["c"].as_str()) {
+                    anotar!("enviando a {}: rota do outro {}", curto(&id), rota(t));
                     c.candidato(v["m"].as_u64().unwrap_or(0) as u32, t);
                 }
             }
@@ -727,8 +747,13 @@ impl Motor {
                     mudo: false,
                     problema: None,
                     quadro: (0, agora),
+                    resumido: 0,
                 });
                 o.visto = agora;
+                let no_ar = v["no_ar"].as_str().is_some();
+                if no_ar != o.no_ar.is_some() {
+                    anotar!("{} {} transmitir", curto(&id), if no_ar { "começou a" } else { "parou de" });
+                }
                 o.nome = Some(limpo(&v["quem"], 24)).filter(|n| !n.is_empty()).unwrap_or_else(|| SEM_NOME.into());
                 o.no_ar = v["no_ar"].as_str().map(|_| limpo(&v["no_ar"], 60));
                 o.stun = limpo(&v["stun"], 200);
@@ -758,14 +783,18 @@ impl Motor {
                 match Recepcao::nova(&id, sessao, &o.stun, &o.turn, v["sdp"].as_str().unwrap_or_default(), o.ganho(), tx, avisar) {
                     Ok(r) => {
                         o.recepcao = Some(r);
-                        o.quadro = (0, Instant::now());
+                        (o.quadro, o.resumido) = ((0, Instant::now()), 0);
                     }
-                    Err(e) => o.problema = Some(format!("{e:#}")),
+                    Err(e) => {
+                        anotar!("recebendo de {}: {e:#}", curto(&id));
+                        o.problema = Some(format!("{e:#}"));
+                    }
                 }
             }
             "ice" => {
                 let r = self.outros.get(&id).filter(|o| v["s"].as_u64() == Some(o.sessao)).and_then(|o| o.recepcao.as_ref());
                 if let (Some(r), Some(c)) = (r, v["c"].as_str()) {
+                    anotar!("recebendo de {}: rota do outro {}", curto(&id), rota(c));
                     r.candidato(v["m"].as_u64().unwrap_or(0) as u32, c);
                 }
                 return;
@@ -807,7 +836,7 @@ impl Motor {
 
     fn receber_de_novo(&mut self, de: &str, motivo: String) {
         let Some(o) = self.outros.get_mut(de) else { return };
-        eprintln!("recebendo de {de}: {motivo}");
+        anotar!("recebendo de {}: {motivo}; tentando de novo", curto(de));
         o.recepcao = None;
         o.ligada = false;
         o.problema = Some(motivo);
@@ -881,6 +910,7 @@ impl Motor {
 
     fn remover(&mut self, id: &str) {
         if self.presentes.remove(id).is_some() {
+            anotar!("{} saiu", curto(id));
             self.atualizar_plateia();
             self.falar(id, json!({"t": "caiu"}));
             self.anunciar("");
@@ -889,6 +919,31 @@ impl Motor {
 
     fn atualizar_plateia(&self) {
         *self.plateia.write().unwrap() = self.presentes.values().filter_map(|p| p.conexao.clone()).collect();
+    }
+
+    /// De tempos em tempos, como vai cada conexão.
+    fn resumir(&mut self) {
+        let segundos = self.ultimo_resumo.elapsed().as_secs_f32();
+        self.ultimo_resumo = Instant::now();
+        if self.captura.is_some() {
+            let (fps, kbps) = { let p = self.painel.lock().unwrap(); (p.fps, p.kbps) };
+            let quem: Vec<String> = self
+                .presentes
+                .iter()
+                .filter_map(|(id, p)| {
+                    let m = *p.conexao.as_ref()?.medicao.lock().unwrap();
+                    Some(format!("{} {} {:.0} ms {:.1}% de perda", curto(id), if p.ligado { "ligado" } else { "conectando" }, m.rtt_ms, m.perda * 100.0))
+                })
+                .collect();
+            anotar!("no ar: {fps:.0} fps {kbps} kbps, sinal {}, assistindo [{}]", self.sinal.conectados(), quem.join("; "));
+        }
+        for (id, o) in &mut self.outros {
+            let Some(r) = &o.recepcao else { continue };
+            let n = r.imagem.numero.load(Ordering::Relaxed);
+            let (l, a) = *r.imagem.tamanho.lock().unwrap();
+            anotar!("vendo {}: {:.0} fps {l}x{a}, ligada {}, volume {:.0}%", curto(id), n.saturating_sub(o.resumido) as f32 / segundos, o.ligada, o.ganho() * 100.0);
+            o.resumido = n;
+        }
     }
 
     fn cada_segundo(&mut self, dt: f32) {
@@ -904,10 +959,14 @@ impl Motor {
             .map(|(i, _)| i.clone())
             .collect();
         for id in travados {
+            anotar!("enviando a {}: 30 s sem conectar", curto(&id));
             self.soltar(&id);
         }
         if self.ultimo_oi.elapsed() > Duration::from_secs(8) {
             self.oi();
+        }
+        if self.ultimo_resumo.elapsed() > Duration::from_secs(30) {
+            self.resumir();
         }
         self.escolher_a_unica();
         let antes = self.outros.len();

@@ -2,7 +2,10 @@
 //! lentidão de um não trava os outros nem a captura. O vídeo já chega
 //! codificado; aqui só se empacota e envia.
 
-use crate::sala::Evento;
+use crate::{
+    registro::{curto, rota},
+    sala::Evento,
+};
 use anyhow::{anyhow, Result};
 use gst::prelude::*;
 use gst_webrtc::*;
@@ -83,6 +86,7 @@ impl Espectador {
         let (t, eu) = (tx.clone(), id.to_string());
         webrtc.connect("on-ice-candidate", false, move |v| {
             let (m, c) = (v[1].get::<u32>().unwrap(), v[2].get::<String>().unwrap());
+            crate::anotar!("enviando a {}: rota nossa {}", curto(&eu), rota(&c));
             let _ = t.send(Evento::Responder(eu.clone(), json!({"t": "ice", "s": sessao, "m": m, "c": c})));
             None
         });
@@ -112,7 +116,7 @@ impl Espectador {
                         });
                     }
                 }
-                gst::MessageView::Error(e) => eprintln!("espectador: {} ({:?})", e.error(), e.debug()),
+                gst::MessageView::Error(e) => crate::anotar!("espectador: {} ({:?})", e.error(), e.debug()),
                 _ => {}
             }
             gst::BusSyncReply::Drop

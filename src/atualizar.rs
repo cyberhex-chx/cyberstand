@@ -53,6 +53,15 @@ impl Instalacao {
     }
 }
 
+/// Como esta cópia foi instalada, para o registro.
+pub fn instalacao() -> &'static str {
+    match Instalacao::atual() {
+        Instalacao::AppImage(_) => "AppImage",
+        Instalacao::Windows => "instalador do Windows",
+        Instalacao::Outra => "cópia avulsa",
+    }
+}
+
 /// O arquivo AppImage de onde estamos rodando, se for o caso.
 #[cfg(target_os = "linux")]
 pub fn appimage() -> Option<PathBuf> {
@@ -205,7 +214,7 @@ impl Atualizador {
                             avisar();
                         };
                         if let Err(e) = verificar(&mudar, &ocupado, &pronto, pedido) {
-                            eprintln!("atualização: {e:#}");
+                            crate::anotar!("atualização: {e:#}");
                             // Sem internet na verificação automática não é assunto da pessoa.
                             mudar(if pedido { Estado::Falhou(format!("{e:#}")) } else { Estado::EmDia });
                         }
@@ -281,10 +290,11 @@ fn verificar(mudar: &impl Fn(Estado), ocupado: &impl Fn() -> bool, pronto: &Mute
     while !pedido && ocupado() {
         std::thread::sleep(Duration::from_secs(5));
     }
+    crate::anotar!("atualização: baixando a {}", p.versao);
     mudar(Estado::Baixando(p.versao.clone()));
     if let Err(e) = baixar(&c, &p, &destino) {
         // Pasta só de leitura, por exemplo: a pessoa ainda pode baixar à mão.
-        eprintln!("atualização: {e:#}");
+        crate::anotar!("atualização: {e:#}");
         mudar(Estado::Manual(p.versao));
         return Ok(());
     }

@@ -56,7 +56,7 @@ pub fn vigiar(v: Arc<Mutex<Vitrine>>, tela: Arc<OnceLock<egui::Context>>) {
             v.aberta
         });
         if let Err(e) = r {
-            eprintln!("miniaturas: {e:#}");
+            crate::anotar!("miniaturas: {e:#}");
         }
         for _ in 0..12 {
             if !aberta() {

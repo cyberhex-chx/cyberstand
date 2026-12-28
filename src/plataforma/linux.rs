@@ -349,6 +349,13 @@ pub fn listar() -> Result<Vec<Janela>> {
     Ok(telas.into_iter().chain(janelas).collect())
 }
 
+/// Distribuição, kernel e ambiente, para o registro.
+pub fn sistema() -> String {
+    let ler = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
+    let distro = ler("/etc/os-release").lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string()));
+    format!("{}, kernel {}, {}", distro.unwrap_or_default(), ler("/proc/sys/kernel/osrelease").trim(), std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default())
+}
+
 /// Memória comum dividida com o compositor.
 struct Comum {
     fd: std::os::fd::OwnedFd,
@@ -390,7 +397,7 @@ impl Drop for Comum {
 pub fn miniaturas(lista: &[Janela], largura_max: usize, mut cada: impl FnMut(&Janela, Option<Miniatura>) -> bool) -> Result<()> {
     let mut s = Sessao::abrir()?;
     for j in lista {
-        let m = miniatura(&mut s, &j.id, largura_max).map_err(|e| eprintln!("miniatura de {}: {e:#}", j.app)).ok();
+        let m = miniatura(&mut s, &j.id, largura_max).map_err(|e| crate::anotar!("miniatura de {}: {e:#}", j.app)).ok();
         if !cada(j, m) {
             break;
         }

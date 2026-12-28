@@ -10,6 +10,7 @@ Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Copiar link da s
 **Novidades**
 - Interface nova: a sala, entrar em outra sala e os ajustes têm lugar próprio, e os controles da transmissão ficam sempre à mão.
 - Escolha o que transmitir vendo miniaturas das janelas e dos monitores.
+- Registro do app: se algo falhar, vá em Ajustes, "Algo deu errado?", e mande o arquivo para quem cuida do app. Ele sai sem links de sala, nomes, endereços IP ou títulos de janelas.
 - Salas recentes: volte à sala de um amigo sem procurar o link.
 
 Quem tem a 0.4 recebe esta versão sozinho.

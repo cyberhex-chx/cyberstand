@@ -192,7 +192,7 @@ pub fn desenhar(ui: &egui::Ui, area: Rect, id: &str, imagem: &Arc<Imagem>, pinto
         let mut pintor = pintor.lock().unwrap();
         if let Err(e) = pintor.pintar(p.gl(), &id, &imagem) {
             if !std::mem::replace(&mut pintor.falhou, true) {
-                eprintln!("desenhando a transmissão: {e}");
+                crate::anotar!("desenhando a transmissão: {e}");
             }
         }
     });

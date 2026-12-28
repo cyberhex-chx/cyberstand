@@ -121,6 +121,22 @@ pub fn listar() -> Result<Vec<Janela>> {
     Ok(v)
 }
 
+/// Edição e compilação do Windows, para o registro.
+pub fn sistema() -> String {
+    use windows::{core::{w, PCWSTR}, Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ}};
+    let ler = |nome: PCWSTR| {
+        let mut b = [0u16; 128];
+        let mut n = size_of_val(&b) as u32;
+        let chave = w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+        let r = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, chave, nome, RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as *mut c_void), Some(&mut n)) };
+        if r.is_err() {
+            return String::new();
+        }
+        String::from_utf16_lossy(&b).trim_end_matches('\0').to_string()
+    };
+    format!("{} {}, compilação {}", ler(w!("ProductName")), ler(w!("DisplayVersion")), ler(w!("CurrentBuild")))
+}
+
 /// Fotografa cada item da lista, um por vez. `cada` devolve falso para parar.
 pub fn miniaturas(lista: &[Janela], largura_max: usize, mut cada: impl FnMut(&Janela, Option<Miniatura>) -> bool) -> Result<()> {
     for j in lista {
@@ -372,7 +388,7 @@ pub fn montar_audio(j: &Janela, parar: Arc<AtomicBool>, refazer: impl Fn() + Sen
     };
     let fonte = if j.tela().is_some() {
         let som = Som::agora();
-        eprintln!("áudio: {som:?}");
+        crate::anotar!("áudio: {som:?}");
         let d = match &som {
             Som::TudoMenos(pid) => captura("exclude", *pid),
             Som::Soma(pids) => {

@@ -8,6 +8,7 @@ mod discord;
 mod espectador;
 mod palco;
 mod plataforma;
+mod registro;
 mod sala;
 mod sinal;
 mod ui;
@@ -53,6 +54,7 @@ fn abrir_janela(link: Option<String>) -> Result<()> {
     if link.as_ref().is_some_and(|l| convite::repassar(l)) {
         return Ok(());
     }
+    registro::iniciar(&cfg);
     let codigo = config::novo_segredo();
     let (tx, convites) = channel();
     if let Some(l) = link {
@@ -60,7 +62,7 @@ fn abrir_janela(link: Option<String>) -> Result<()> {
     }
     let porta = servir_pagina(Some((codigo.clone(), tx)))?;
     if let Err(e) = convite::anotar(porta, &codigo).and_then(|_| convite::registrar()) {
-        eprintln!("links do navegador: {e:#}");
+        crate::anotar!("links do navegador: {e:#}");
     }
     ui::abrir(cfg, porta, convites)
 }
@@ -84,6 +86,9 @@ fn usar_plugins_do_pacote() {
 
 fn main() -> Result<()> {
     let r = executar();
+    if let Err(e) = &r {
+        anotar!("encerrado com erro: {e:#}");
+    }
     #[cfg(windows)]
     if let (Err(e), None) = (&r, std::env::args().nth(1)) {
         plataforma::mostrar_erro(&format!("Não foi possível abrir: {e:#}"));

@@ -2,7 +2,10 @@
 //! na placa de vídeo e som com volume próprio. Cada transmissão tem o próprio
 //! pipeline, então uma ruim não trava as outras.
 
-use crate::sala::Evento;
+use crate::{
+    registro::{curto, rota},
+    sala::Evento,
+};
 use anyhow::{anyhow, Result};
 use gst::prelude::*;
 use gst_webrtc::*;
@@ -85,6 +88,7 @@ impl Recepcao {
         let (t, eu) = (tx.clone(), de.to_string());
         webrtc.connect("on-ice-candidate", false, move |v| {
             let (m, c) = (v[1].get::<u32>().unwrap(), v[2].get::<String>().unwrap());
+            crate::anotar!("recebendo de {}: rota nossa {}", curto(&eu), rota(&c));
             let _ = t.send(Evento::Pedir(eu.clone(), json!({"t": "ice", "s": sessao, "m": m, "c": c})));
             None
         });
@@ -116,7 +120,7 @@ impl Recepcao {
                 }
                 gst::MessageView::Error(e) => {
                     let origem = m.src().map(|s| s.name().to_string()).unwrap_or_default();
-                    eprintln!("assistindo: {origem}: {} ({:?})", e.error(), e.debug());
+                    crate::anotar!("assistindo: {origem}: {} ({:?})", e.error(), e.debug());
                     if let Some(i) = origem.strip_prefix("dec").and_then(|i| i.parse::<usize>().ok()) {
                         REPROVADOS.fetch_max(i + 1, Ordering::Relaxed);
                     }
@@ -166,6 +170,7 @@ fn ligar(p: &gst::Pipeline, pad: &gst::Pad, imagem: &Arc<Imagem>, ganho: &Mutex<
     let tipo = caps.structure(0).and_then(|s| s.get::<String>("media").ok()).unwrap_or_default();
     let bin = if tipo == "video" {
         let (i, d) = decodificador()?;
+        crate::anotar!("decodificando com {d}");
         let bin = gst::parse::bin_from_description(
             &format!(
                 "rtph264depay request-keyframe=true wait-for-keyframe=true ! h264parse ! {d} name=dec{i} ! \

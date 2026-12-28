@@ -60,6 +60,8 @@ struct App {
     /// Link de amigo sendo digitado.
     convidado: String,
     link_ruim: bool,
+    /// O que aconteceu ao salvar o registro.
+    registro_salvo: Option<String>,
     pintor: Arc<Mutex<Pintor>>,
     /// Transmissão que ocupa o palco inteiro.
     ampliada: Option<String>,
@@ -132,6 +134,11 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
         opcoes,
         Box::new(move |cc| {
             vestir(&cc.egui_ctx);
+            if let Some(gl) = &cc.gl {
+                use eframe::glow::{self, HasContext};
+                let (placa, versao) = unsafe { (gl.get_parameter_string(glow::RENDERER), gl.get_parameter_string(glow::VERSION)) };
+                crate::anotar!("placa: {placa}; OpenGL {versao}");
+            }
             let _ = tela.set(cc.egui_ctx.clone());
             Ok(Box::new(app))
         }),
@@ -177,6 +184,7 @@ impl App {
             convite: None,
             convidado: String::new(),
             link_ruim: false,
+            registro_salvo: None,
             pintor: Default::default(),
             ampliada: None,
             painel_oculto: false,
@@ -192,12 +200,20 @@ impl App {
         }
     }
 
+    fn salvar_registro(&mut self) {
+        self.registro_salvo = Some(match crate::registro::salvar() {
+            Ok(p) => format!("Salvo em {}", p.display()),
+            Err(e) => format!("Não consegui salvar: {e:#}"),
+        });
+    }
+
     fn qualidade(&self) -> Qualidade {
         Qualidade { altura_max: self.cfg.altura_max, fps: self.cfg.fps, kbps: self.cfg.kbps }
     }
 
     fn salvar(&self) {
         *self.no_discord.lock().unwrap() = escolha_do_discord(&self.cfg, self.porta);
+        crate::registro::esconder_ajustes(&self.cfg);
         // Nos testes não há sala, e os ajustes gravados seriam os da pessoa.
         if self._sala.is_none() {
             return;
@@ -472,7 +488,22 @@ impl App {
     /// Avisos e versão nova, no alto de qualquer página.
     fn faixas(&mut self, ui: &mut Ui, p: &Painel) {
         if let Some(a) = &p.aviso {
-            aviso(ui, a);
+            faixa(ui, BRANCO, |ui| {
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if secundario(ui, None, "Salvar registro").on_hover_text("Arquivo para mandar a quem cuida do app").clicked() {
+                            self.salvar_registro();
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.label(forte("!", 18.0));
+                            ui.add(egui::Label::new(a).wrap());
+                        });
+                    });
+                });
+                if let Some(r) = &self.registro_salvo {
+                    paragrafo(ui, r);
+                }
+            });
         }
         if self.cfg.pagina.trim() == "local" {
             aviso(ui, "Com a página \"local\", o link só abre neste computador. Apague o endereço em Ajustes, Avançado, para convidar amigos.");

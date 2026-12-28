@@ -168,6 +168,20 @@ impl App {
                 });
             });
         });
+        secao(ui, "Algo deu errado?", |ui| {
+            linha(ui, "Registro do app", "Um arquivo de texto com o que o app fez e os erros que deu, para mandar a quem cuida dele. Vai sem links de sala, nomes, endereços IP ou títulos de janelas.", |ui| {
+                if secundario(ui, None, "Salvar arquivo").clicked() {
+                    self.salvar_registro();
+                }
+                if secundario(ui, None, "Copiar").clicked() {
+                    ui.ctx().copy_text(crate::registro::relatorio());
+                    self.registro_salvo = Some("Copiado. É só colar na conversa.".into());
+                }
+            });
+            if let Some(r) = &self.registro_salvo {
+                paragrafo(ui, r);
+            }
+        });
         secao(ui, "Avançado", |ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;

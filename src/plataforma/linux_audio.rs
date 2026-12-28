@@ -124,7 +124,7 @@ pub fn montar_audio(j: &Janela, parar: Arc<AtomicBool>, _refazer: impl Fn() + Se
     let fonte = bin.by_name("som").unwrap().downcast::<gst_app::AppSrc>().unwrap();
     std::thread::Builder::new().name("audio".into()).spawn(move || {
         if let Err(e) = rodar(filtro, fonte, parar) {
-            eprintln!("áudio: {e:#}");
+            crate::anotar!("áudio: {e:#}");
         }
     })?;
     Ok(Some(bin))

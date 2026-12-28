@@ -58,6 +58,10 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
 - **Links `cyberstand://sala/<segredo>`:** o instalador e o AppImage os registram.
   Se o app já está aberto, a nova cópia repassa o link a ele (`src/convite.rs`).
 
+- **Registro:** `src/registro.rs` guarda as duas últimas aberturas do app na pasta
+  de cache, sem links de sala, IPs nem nomes. Novas linhas usam `anotar!`; nunca
+  passe a ela nome de pessoa ou título de janela.
+
 ## Limites
 
 Se as duas pontas estiverem atrás de NAT simétrico/CGNAT sem IPv6, o P2P pode não
