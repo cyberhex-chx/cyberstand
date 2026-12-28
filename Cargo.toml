@@ -1,11 +1,12 @@
 [package]
 name = "cyberstand"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 
 [dependencies]
 anyhow = "1"
 aes-gcm = "0.10"
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 base64 = "0.22"
 dirs = "6"
 eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "glow", "links", "wayland", "x11"] }
@@ -34,7 +35,7 @@ wayland-protocols-hyprland = { version = "1", features = ["client"] }
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "0.29", default-features = false }
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Threading"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Threading"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

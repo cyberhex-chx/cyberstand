@@ -81,6 +81,13 @@ impl App {
         }
     }
 
+    pub(super) fn chave_do_cursor(&mut self, ui: &mut Ui) {
+        if chave(ui, &mut self.cfg.cursor, "Mostrar o cursor").changed() {
+            crate::plataforma::CURSOR.store(self.cfg.cursor, Ordering::Relaxed);
+            self.salvar();
+        }
+    }
+
     pub(super) fn pagina_ajustes(&mut self, ui: &mut Ui, p: &Painel) {
         self.titulo(ui, "Ajustes", "");
         secao(ui, "Transmissão", |ui| {
@@ -91,14 +98,27 @@ impl App {
                 self.qualidade_de_envio(ui, p);
                 paragrafo(ui, format!("Com {n} assistindo, usa até {} Mbps do seu upload.", n * self.cfg.kbps / 1000));
             });
+            linha(ui, "Mostrar o cursor", "Quem assiste vê o ponteiro do seu mouse. Vale na hora.", |ui| self.chave_do_cursor(ui));
             linha(ui, "Transmissão de teste", "Envia uma imagem animada e um tom baixo, sem capturar nada.", |ui| {
                 if secundario(ui, None, "Testar").clicked() {
                     let _ = self.tx.send(Evento::Transmitir(Janela::de_teste(), self.qualidade()));
                 }
             });
         });
+        secao(ui, "Assistir", |ui| {
+            linha(ui, "Mostrar a latência", "Quanto a imagem demora da tela do amigo até a sua, no canto de cada vídeo.", |ui| {
+                if chave(ui, &mut self.cfg.latencia, "Mostrar a latência").changed() {
+                    self.salvar();
+                }
+            });
+        });
         secao(ui, "Minha sala", |ui| {
-            linha(ui, "Trocar o link da sala", "O link antigo para de funcionar e todos são desconectados.", |ui| {
+            let explica = if crate::config::e_antigo(&self.cfg.segredo) {
+                "Seu código ainda é o comprido; ao trocar, você ganha um curto, de 10 letras e números. O link antigo para de funcionar e todos são desconectados."
+            } else {
+                "O código e o link antigos param de funcionar e todos são desconectados."
+            };
+            linha(ui, "Trocar o código e o link da sala", explica, |ui| {
                 if p.visita.is_some() {
                     ui.label(fraco("Volte à sua sala para trocar"));
                 } else if !self.trocar_link {
@@ -141,6 +161,18 @@ impl App {
             });
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
+                ui.horizontal(|ui| {
+                    ui.label("Volume");
+                    ui.spacing_mut().slider_width = 160.0;
+                    let r = ui.add(egui::Slider::new(&mut self.cfg.sons_volume, 10..=200).step_by(10.0).suffix("%").trailing_fill(true));
+                    r.widget_info(|| egui::WidgetInfo::slider(true, self.cfg.sons_volume as f64, "Volume dos avisos"));
+                    if r.changed() {
+                        crate::avisos::VOLUME.store(self.cfg.sons_volume, Ordering::Relaxed);
+                    }
+                    if r.drag_stopped() || r.lost_focus() {
+                        self.salvar();
+                    }
+                });
                 ui.label("Ouvir cada um");
                 ui.horizontal_wrapped(|ui| {
                     for (a, nome) in crate::avisos::TODOS {
@@ -164,7 +196,8 @@ impl App {
                 Estado::Procurando => "Procurando…".into(),
                 Estado::Baixando(v) => format!("Baixando a {v}…"),
                 Estado::Falhou(e) => format!("Não consegui procurar: {e}"),
-                Estado::Pronta(v) | Estado::Manual(v) => format!("A {v} está disponível."),
+                Estado::Pronta(v) => format!("A {v} já foi baixada e entra quando você fechar o app."),
+                Estado::Manual(v) => format!("A {v} está disponível, mas esta cópia não se atualiza sozinha."),
                 Estado::EmDia => String::new(),
             };
             linha(ui, &format!("Versão {}", atualizar::VERSAO), &t, |ui| {

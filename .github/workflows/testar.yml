@@ -184,11 +184,11 @@ jobs:
       - name: Assistir no app
         run: |
           . testes/esperar.sh
-          export CYBERSTAND_CONFIG=$RUNNER_TEMP/b.json CYBERSTAND_SOM=fakesink APPIMAGE_EXTRACT_AND_RUN=1
-          ajustes $CYBERSTAND_CONFIG Bia
-          ./cyberstand-linux-x86_64.AppImage --assistir "$(link t.log)" teste > b.log 2>&1 &
-          ate 40 "vendo a Ana" grep -E '[1-9][0-9]* fps, .*ligada true' b.log
-          tail -8 b.log
+          # Extraído, para o teste poder derrubar o programa em si.
+          ./cyberstand-linux-x86_64.AppImage --appimage-extract > /dev/null
+          bash testes/app.sh squashfs-root/AppRun "$(link t.log)"
+      - name: Arranjos de tela da página
+        run: node testes/arranjos.mjs "$(command -v google-chrome)"
       - uses: actions/upload-artifact@v4
         with:
           name: final-linux-${{ github.sha }}

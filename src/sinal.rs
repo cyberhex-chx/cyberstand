@@ -9,7 +9,7 @@ use aes_gcm::{
 };
 use anyhow::{anyhow, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use rumqttc::{Client, Event, MqttOptions, Packet, QoS, SubscribeFilter, Transport};
+use rumqttc::{Client, Event, MqttOptions, Outgoing, Packet, QoS, SubscribeFilter, Transport};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -18,13 +18,31 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 struct Cofre(Aes256Gcm);
 
 fn hash(rotulo: &str, segredo: &[u8]) -> [u8; 32] {
     Sha256::new().chain_update(rotulo).chain_update(segredo).finalize().into()
+}
+
+/// Um código curto poderia ser adivinhado por quem guardasse as mensagens do
+/// broker. Este cálculo, igual ao da página, faz cada palpite custar caro.
+const VOLTAS: std::num::NonZeroU32 = std::num::NonZeroU32::new(600_000).unwrap();
+
+fn semente(segredo: &str) -> Result<Vec<u8>> {
+    if crate::config::e_antigo(segredo) {
+        return URL_SAFE_NO_PAD.decode(segredo).map_err(|_| anyhow!("código da sala inválido"));
+    }
+    let mut s = vec![0; 32];
+    aws_lc_rs::pbkdf2::derive(aws_lc_rs::pbkdf2::PBKDF2_HMAC_SHA256, VOLTAS, b"cyberstand sala 1", segredo.as_bytes(), &mut s);
+    Ok(s)
+}
+
+/// Como a sala reconhece a mesma cópia do app quando ela volta com outro id.
+pub fn copia_na_sala(copia: &str, segredo: &str) -> String {
+    hash("copia:", format!("{copia}:{segredo}").as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 impl Cofre {
@@ -62,7 +80,7 @@ pub enum Direcao {
 impl Sinal {
     /// Usa todos os brokers ao mesmo tempo: basta um funcionar.
     pub fn novo(segredo: &str, brokers: &[Broker], ao_receber: impl Fn(Direcao, Value) + Send + Sync + 'static) -> Result<Self> {
-        let seg = URL_SAFE_NO_PAD.decode(segredo).map_err(|_| anyhow!("segredo da sala inválido"))?;
+        let seg = semente(segredo)?;
         let cofre = Arc::new(Cofre::novo(&seg));
         let sala: String = hash("topico:", &seg)[..16].iter().map(|b| format!("{b:02x}")).collect();
         let (aos_que_transmitem, aos_que_assistem) = (format!("arq1/{sala}/h"), format!("arq1/{sala}/e"));
@@ -89,10 +107,15 @@ impl Sinal {
             let (cofre, vistos, ao_receber, entradas, conectados, fim) =
                 (cofre.clone(), vistos.clone(), ao_receber.clone(), [aos_que_transmitem.clone(), aos_que_assistem.clone()], conectados.clone(), fim.clone());
             std::thread::Builder::new().name("sinal".into()).spawn(move || {
-                let mut no_ar = false;
+                let (mut no_ar, mut saindo) = (false, None);
                 for ev in conexao.iter() {
+                    // Ao sair ainda há despedidas na fila: só acaba depois delas.
                     if fim.load(Ordering::Relaxed) {
-                        break;
+                        let ate = *saindo.get_or_insert_with(|| Instant::now() + Duration::from_secs(2));
+                        if matches!(ev, Err(_) | Ok(Event::Outgoing(Outgoing::Disconnect))) || Instant::now() > ate {
+                            break;
+                        }
+                        continue;
                     }
                     match ev {
                         Ok(Event::Incoming(Packet::ConnAck(_))) => {
@@ -170,6 +193,58 @@ impl Drop for Sinal {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn codigo_curto_vira_a_mesma_chave_em_toda_versao() {
+        // Conferido com outra implementação; mudar isto separa quem já está na sala.
+        let s: String = semente("k7m2p-9xq4t").unwrap().iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(s, "98785867c27b86339f3c3ca37e9010e56f2aca0c297f164025cfe6309b4a3048");
+        assert_eq!(semente("AAECAwQFBgcICQoLDA0ODw").unwrap(), (0..16).collect::<Vec<u8>>());
+    }
+
+    #[test]
+    fn despedida_sai_antes_de_a_conexao_fechar() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let b = Broker { app: format!("mqtt://{}", l.local_addr().unwrap()), web: String::new() };
+        // Um broker que só aceita, e conta o que chegou até a conexão fechar.
+        let broker = std::thread::spawn(move || {
+            let mut c = l.accept().unwrap().0;
+            c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut recebidas = 0;
+            loop {
+                let mut um = [0u8];
+                if !matches!(c.read(&mut um), Ok(1)) {
+                    return recebidas;
+                }
+                let (tipo, mut tam, mut casa) = (um[0] >> 4, 0usize, 0);
+                loop {
+                    c.read_exact(&mut um).unwrap();
+                    tam |= ((um[0] & 127) as usize) << casa;
+                    casa += 7;
+                    if um[0] < 128 {
+                        break;
+                    }
+                }
+                let mut corpo = vec![0; tam];
+                c.read_exact(&mut corpo).unwrap();
+                match tipo {
+                    1 => c.write_all(&[0x20, 2, 0, 0]).unwrap(),
+                    8 => c.write_all(&[0x90, 4, corpo[0], corpo[1], 0, 0]).unwrap(),
+                    3 => recebidas += 1,
+                    _ => {}
+                }
+            }
+        });
+        let s = Sinal::novo("k7m2p-9xq4t", &[b], |_, _| {}).unwrap();
+        while s.conectados() == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        s.enviar("", json!({"t": "fechou"}));
+        s.pedir(json!({"t": "tchau"}));
+        drop(s);
+        assert_eq!(broker.join().unwrap(), 2);
+    }
 
     #[test]
     fn cofre_abre_o_que_fechou_e_rejeita_o_resto() {

@@ -342,7 +342,7 @@ pub fn listar() -> Result<Vec<Janela>> {
         .map(|t| Janela {
             id: t.id.clone(),
             titulo: t.titulo.clone(),
-            app: t.app.clone(),
+            app: super::nomes::do_app_id(&t.app),
             pid: t.endereco.and_then(|e| pids.get(&e).copied()).unwrap_or(0),
         })
         .filter(|j| j.pid != eu);
@@ -666,7 +666,10 @@ fn capturar(id: &str, q: Qualidade, fonte: &gst_app::AppSrc, tamanho: &gst::Elem
     let qh = s.fila.handle();
     let origem = s.origem(id)?;
     let dmabuf = s.global::<ZwpLinuxDmabufV1>(3)?;
-    let sessao = s.global::<GerenteCaptura>(1)?.create_session(&origem, Options::PaintCursors, &qh, ());
+    let gerente = s.global::<GerenteCaptura>(1)?;
+    let mut cursor = super::CURSOR.load(Ordering::Relaxed);
+    let abrir = |cursor: bool| gerente.create_session(&origem, if cursor { Options::PaintCursors } else { Options::empty() }, &qh, ());
+    let mut sessao = abrir(cursor);
     if !s.esperar(Instant::now() + Duration::from_secs(3), |e| e.restricoes.is_some() || e.encerrada)? {
         bail!("o compositor não respondeu ao pedido de captura");
     }
@@ -677,6 +680,16 @@ fn capturar(id: &str, q: Qualidade, fonte: &gst_app::AppSrc, tamanho: &gst::Elem
     let mut ultimo: Option<(usize, Instant)> = None;
 
     while !parar.load(Ordering::Relaxed) && !s.e.encerrada {
+        // O cursor é escolhido ao criar a sessão: mudar exige outra.
+        if super::CURSOR.load(Ordering::Relaxed) != cursor {
+            cursor = !cursor;
+            sessao.destroy();
+            s.e.restricoes = None;
+            sessao = abrir(cursor);
+            if !s.esperar(Instant::now() + Duration::from_secs(3), |e| e.restricoes.is_some() || e.encerrada)? {
+                bail!("o compositor não respondeu ao pedido de captura");
+            }
+        }
         // Primeira volta ou janela redimensionada.
         if let Some(r) = s.e.restricoes.take() {
             if r.largura == 0 || r.altura == 0 {

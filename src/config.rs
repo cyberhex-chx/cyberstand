@@ -1,3 +1,4 @@
+use crate::ui::arranjo::{Livre, Modo};
 use anyhow::Result;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,8 @@ pub struct Config {
     /// Quem tem o segredo entra na sala. Vai no `#` do link, que o navegador
     /// nunca envia ao servidor da página.
     pub segredo: String,
+    /// Identifica esta instalação; a sala só vê um resumo, diferente em cada uma.
+    pub copia: String,
     /// Como a pessoa aparece na sala.
     pub nome: String,
     /// Onde `web/index.html` está publicado. Vazio usa `PAGINA`; `local` usa a
@@ -33,8 +36,17 @@ pub struct Config {
     pub brokers: Vec<Broker>,
     /// Baixar e instalar sozinho as versões novas.
     pub atualizar: bool,
+    /// Mostrar o ponteiro do mouse na transmissão.
+    pub cursor: bool,
+    /// Mostrar a latência de cada transmissão que assistimos.
+    pub latencia: bool,
+    /// Como as transmissões que assistimos dividem a tela.
+    pub modo: Modo,
+    pub livre: Livre,
     /// Sons do que acontece na sala.
     pub sons: bool,
+    /// Em porcentagem do volume normal deles.
+    pub sons_volume: u32,
     /// Mostrar a atividade no Discord. Desligado até a pessoa pedir.
     pub discord: bool,
     /// Com o link da sala num botão, visível para quem vê o perfil dela.
@@ -56,8 +68,41 @@ pub struct Recente {
 /// Página do espectador publicada pelo GitHub Pages deste repositório.
 pub const PAGINA: &str = "https://cyberhex-chx.github.io/cyberstand/";
 
+/// Sem i, l, o e u, que se confundem ao ler ou ditar.
+const LETRAS: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+
+/// Código de uma sala nova, como `k7m2p-9xq4t`: 50 bits, que `sinal` torna
+/// caros de adivinhar.
 pub fn novo_segredo() -> String {
+    com_traco(&rand::random::<[u8; 10]>().map(|b| LETRAS[b as usize % 32] as char).iter().collect::<String>())
+}
+
+fn com_traco(c: &str) -> String {
+    format!("{}-{}", &c[..5], &c[5..])
+}
+
+/// Senha longa, para o que ninguém digita.
+pub fn novo_codigo_interno() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 16]>())
+}
+
+/// O código como o guardamos, venha com maiúsculas, espaços ou letras trocadas.
+fn codigo_curto(t: &str) -> Option<String> {
+    let c: String = t
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .map(|c| match c.to_ascii_lowercase() {
+            'o' => '0',
+            'i' | 'l' => '1',
+            c => c,
+        })
+        .collect();
+    (c.len() == 10 && c.bytes().all(|b| LETRAS.contains(&b))).then(|| com_traco(&c))
+}
+
+/// Até a 0.7 o código tinha 22 caracteres. Continua valendo.
+pub fn e_antigo(segredo: &str) -> bool {
+    URL_SAFE_NO_PAD.decode(segredo).is_ok_and(|b| b.len() == 16)
 }
 
 pub fn brokers_padrao() -> Vec<Broker> {
@@ -72,6 +117,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             segredo: novo_segredo(),
+            copia: novo_codigo_interno(),
             nome: String::new(),
             pagina: String::new(),
             altura_max: 1080,
@@ -82,7 +128,12 @@ impl Default for Config {
             turn: String::new(),
             brokers: brokers_padrao(),
             atualizar: true,
+            cursor: true,
+            latencia: false,
+            modo: Modo::default(),
+            livre: Livre::default(),
             sons: true,
+            sons_volume: 100,
             discord: false,
             discord_entrar: true,
             recentes: vec![],
@@ -138,7 +189,7 @@ impl Config {
         Ok(())
     }
 
-    /// Lê o link que um amigo mandou: o segredo da sala e os brokers dela.
+    /// Lê o código ou o link que um amigo mandou: o segredo da sala e os brokers dela.
     pub fn ler_link(&self, link: &str) -> Result<(String, Vec<Broker>)> {
         let link = link.trim();
         let resto = match link.strip_prefix(crate::convite::ESQUEMA) {
@@ -146,10 +197,10 @@ impl Config {
             None => link.rsplit_once('#').map_or(link, |(_, r)| r),
         };
         let mut partes = resto.split('&');
-        let segredo = partes.next().unwrap_or_default().to_string();
-        if !URL_SAFE_NO_PAD.decode(&segredo).is_ok_and(|b| b.len() == 16) {
-            anyhow::bail!("este link não é de uma sala do cyberstand");
-        }
+        let texto = partes.next().unwrap_or_default();
+        let Some(segredo) = codigo_curto(texto).or_else(|| e_antigo(texto).then(|| texto.to_string())) else {
+            anyhow::bail!("este código ou link não é de uma sala do cyberstand");
+        };
         let webs: Vec<&str> = partes.filter_map(|p| p.strip_prefix("b=")).collect();
         if webs.is_empty() {
             return Ok((segredo, brokers_padrao()));
@@ -181,6 +232,22 @@ impl Config {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn codigo_curto_se_le_de_qualquer_jeito_e_o_antigo_continua() {
+        let c = Config::default();
+        assert_eq!((c.segredo.len(), novo_segredo() == c.segredo), (11, false));
+        let le = |t: &str| c.ler_link(t).ok().map(|x| x.0);
+        assert_eq!(le(&c.segredo), Some(c.segredo.clone()));
+        assert_eq!(le(&c.link(1)), Some(c.segredo.clone()));
+        for t in ["k7m2p-9x01t", " K7M2P 9XOLT\n", "k7m2p9xoit", "cyberstand://sala/k7m2p-9x01t/", "https://x/?app#k7m2p-9x01t"] {
+            assert_eq!(le(t).as_deref(), Some("k7m2p-9x01t"), "{t}");
+        }
+        assert_eq!(le("AAECAwQFBgcICQoLDA0ODw").as_deref(), Some("AAECAwQFBgcICQoLDA0ODw"));
+        for t in ["", "k7m2p-9x01", "k7m2p-9x01tt", "k7m2p-9x01u", "k7m2p-9x01é", "https://exemplo.com"] {
+            assert_eq!(le(t), None, "{t}");
+        }
+    }
 
     #[test]
     fn link_padrao_abre_fora_da_rede() {

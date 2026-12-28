@@ -9,6 +9,7 @@ mod convite;
 mod discord;
 mod endereco;
 mod espectador;
+mod latencia;
 mod palco;
 mod plataforma;
 mod registro;
@@ -58,7 +59,7 @@ fn abrir_janela(link: Option<String>) -> Result<()> {
         return Ok(());
     }
     registro::iniciar(&cfg);
-    let codigo = config::novo_segredo();
+    let codigo = config::novo_codigo_interno();
     let (tx, convites) = channel();
     if let Some(l) = link {
         tx.send(l)?;
@@ -188,6 +189,7 @@ fn executar() -> Result<()> {
             if let Some(alvo) = args.get(2) {
                 sala.tx.send(Evento::Transmitir(achar(alvo)?, q))?;
             }
+            latencia::CONFERIR.store(true, std::sync::atomic::Ordering::Relaxed);
             let mut antes = std::collections::HashMap::new();
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(1));
@@ -204,6 +206,10 @@ fn executar() -> Result<()> {
                     let caps = t.imagem.as_ref().and_then(|i| i.quadro.lock().unwrap().as_ref().and_then(|q| q.caps_owned()));
                     let tamanho = caps.and_then(|c| gst_video::VideoInfo::from_caps(&c).ok()).map(|i| format!("{}×{}", i.width(), i.height()));
                     println!("{} ({}): {quadros} fps, {}, ligada {}, {:?}", t.quem, t.app, tamanho.unwrap_or_default(), t.ligada, t.problema);
+                    if let Some(l) = t.medidor.as_ref().and_then(|m| m.ler()) {
+                        let real = t.medidor.as_ref().and_then(|m| m.real()).map_or("?".into(), |r| format!("{r:.0}"));
+                        println!("{}: latência {:.0} ms, real {real} ms, {l:.1?}", t.quem, l.total());
+                    }
                 }
                 println!("na sala: {:?}", p.pessoas.iter().map(|p| (&p.nome, p.assistindo)).collect::<Vec<_>>());
             }

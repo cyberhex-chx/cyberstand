@@ -11,7 +11,7 @@ use std::{
     },
 };
 use windows::{
-    core::{BOOL, PWSTR},
+    core::{HSTRING, BOOL, PWSTR},
     core::Interface,
     Win32::{
         Foundation::{CloseHandle, HWND, LPARAM, RECT, TRUE},
@@ -19,6 +19,7 @@ use windows::{
             BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC, GetDIBits, GetMonitorInfoW,
             ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HDC, HMONITOR, MONITORINFO, SRCCOPY,
         },
+        Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
         Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS},
         Media::Audio::{
             eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
@@ -43,8 +44,32 @@ fn nome_do_processo(pid: u32) -> Option<String> {
         let _ = CloseHandle(h);
         r.ok()?;
         let c = String::from_utf16_lossy(&b[..n as usize]);
-        let arq = c.rsplit('\\').next()?;
-        Some(arq.strip_suffix(".exe").unwrap_or(arq).to_string())
+        Some(super::nomes::do_executavel(&c, || escrito_no_executavel(&c)))
+    }
+}
+
+/// Descrição e nome do produto que quem fez o programa gravou nele.
+fn escrito_no_executavel(caminho: &str) -> Vec<String> {
+    let caminho = HSTRING::from(caminho);
+    unsafe {
+        let n = GetFileVersionInfoSizeW(&caminho, None);
+        let mut dados = vec![0u8; n as usize];
+        if n == 0 || GetFileVersionInfoW(&caminho, None, n, dados.as_mut_ptr() as *mut c_void).is_err() {
+            return vec![];
+        }
+        // O ponteiro devolvido aponta para dentro de `dados`.
+        let ler = |chave: &str| -> Option<&[u16]> {
+            let (mut p, mut n) = (std::ptr::null_mut(), 0u32);
+            VerQueryValueW(dados.as_ptr() as *const c_void, &HSTRING::from(chave), &mut p, &mut n).as_bool().then_some(())?;
+            (!p.is_null() && n > 0).then(|| std::slice::from_raw_parts(p as *const u16, n as usize))
+        };
+        // Aqui o tamanho vem em bytes: dois números de 16 bits por idioma.
+        let idioma = ler("\\VarFileInfo\\Translation").filter(|t| t.len() >= 4).map_or((0x0409, 0x04b0), |t| (t[0], t[1]));
+        ["FileDescription", "ProductName"]
+            .iter()
+            .filter_map(|c| ler(&format!("\\StringFileInfo\\{:04x}{:04x}\\{c}", idioma.0, idioma.1)))
+            .map(|t| String::from_utf16_lossy(t.split(|c| *c == 0).next().unwrap_or_default()))
+            .collect()
     }
 }
 
@@ -295,7 +320,8 @@ pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar:
                 &[
                     ("capture-api", "wgc".into()),
                     (if tela { "monitor-handle" } else { "window-handle" }, id.to_string()),
-                    ("show-cursor", "true".into()),
+                    ("name", "origem".into()),
+                    ("show-cursor", super::CURSOR.load(Ordering::Relaxed).to_string()),
                     ("show-border", "false".into()),
                 ],
             )?,
@@ -306,7 +332,15 @@ pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar:
     )?;
     let b = bin.clone();
     std::thread::Builder::new().name("captura".into()).spawn(move || {
-        super::repetir(&b, || !parar.load(Ordering::Relaxed) && existe());
+        use gst::prelude::*;
+        let origem = b.by_name("origem").unwrap();
+        super::repetir(&b, || {
+            let cursor = super::CURSOR.load(Ordering::Relaxed);
+            if origem.property::<bool>("show-cursor") != cursor {
+                origem.set_property("show-cursor", cursor);
+            }
+            !parar.load(Ordering::Relaxed) && existe()
+        });
         if !parar.load(Ordering::Relaxed) {
             ao_fechar(if tela { "o monitor foi desligado" } else { "a janela foi fechada" }.into());
         }
@@ -431,4 +465,16 @@ pub fn montar_audio(j: &Janela, parar: Arc<AtomicBool>, refazer: impl Fn() + Sen
 pub fn mostrar_erro(texto: &str) {
     use windows::{core::HSTRING, Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR}};
     unsafe { MessageBoxW(None, &HSTRING::from(texto), &HSTRING::from("cyberstand."), MB_ICONERROR) };
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn le_o_nome_gravado_no_executavel() {
+        let v = escrito_no_executavel(r"C:\Windows\explorer.exe");
+        assert!(v.len() == 2 && v[0].contains("Explorer") && v[1].contains("Windows"), "{v:?}");
+        assert!(escrito_no_executavel(r"C:\nada.exe").is_empty());
+    }
 }

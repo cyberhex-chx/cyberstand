@@ -61,6 +61,11 @@ fn entra_na_sala_do_link_colado_e_a_guarda() {
     assert!(matches!(rx.try_recv(), Ok(Evento::Entrar(Some(l))) if l == LINK));
     assert_eq!(h.state().pagina, Pagina::Sala);
     assert_eq!(h.state().cfg.recentes[0].link, LINK);
+    h.state_mut().convidado = "K7M2P 9XQ4T".into();
+    clicar(&mut h, "Entrar em outra sala");
+    clicar(&mut h, "Entrar");
+    assert!(matches!(rx.try_recv(), Ok(Evento::Entrar(Some(_)))));
+    assert_eq!(h.state().cfg.recentes[0].segredo, "k7m2p-9xq4t");
 }
 
 #[test]
@@ -138,6 +143,45 @@ fn quem_esta_ao_vivo_aparece_na_lateral_e_abre_com_um_clique() {
         clicar(&mut h, "Mostrar Caio, ao vivo: Elden Ring");
         assert!(rx.try_recv().is_err() && h.state().ampliada.as_deref() == Some("c"));
     }
+}
+
+fn arrastar(h: &mut Harness<'static, App>, de: egui::Pos2, ate: egui::Pos2) {
+    h.hover_at(de);
+    h.run_steps(1);
+    h.drag_at(de);
+    h.run_steps(1);
+    for t in [0.3, 0.7, 1.0] {
+        h.hover_at(de + (ate - de) * t);
+        h.run_steps(1);
+    }
+    h.drop_at(ate);
+    h.run_steps(2);
+}
+
+#[test]
+fn arranjos_de_tela_se_escolhem_e_se_mexem() {
+    let ligada = |id: &str, quem: &str| Transmissao { ligada: true, ..fonte(id, quem, true) };
+    let painel = Painel { sinal_ok: true, transmissoes: vec![ligada("a", "Ana"), ligada("b", "Bia")], ..Default::default() };
+    let (a, _rx) = app(painel);
+    let mut h = janela([1120.0, 720.0], a);
+    clicar(&mut h, "Mostrar a latência");
+    assert!(h.state().cfg.latencia);
+    clicar(&mut h, "Destaque: uma grande, clique em outra para trocar");
+    clicar(&mut h, "Destacar Bia");
+    assert_eq!((h.state().cfg.modo, h.state().grande.as_deref()), (Modo::Destaque, Some("b")));
+    clicar(&mut h, "Destacar Ana");
+    clicar(&mut h, "Livre: arraste os vídeos e as divisórias");
+    // O palco fica à direita da lateral e acima da barra.
+    let area = Rect::from_min_max(egui::pos2(252.0, 0.0), egui::pos2(1120.0, 720.0 - BARRA));
+    let v = [("a", "Ana"), ("b", "Bia")];
+    let lugar = |h: &Harness<'static, App>, id: &str| h.state().cfg.livre.dividir(&v, area).0.into_iter().find(|x| x.0 == id).unwrap().1;
+    let (x, y) = (lugar(&h, "a"), lugar(&h, "b"));
+    arrastar(&mut h, x.center(), y.center());
+    assert_eq!((lugar(&h, "a"), lugar(&h, "b")), (y, x));
+    let corte = h.state().cfg.livre.dividir(&v, area).1.remove(0);
+    let para = if corte.lado_a_lado { vec2(150.0, 0.0) } else { vec2(0.0, 150.0) };
+    arrastar(&mut h, corte.onde.center(), corte.onde.center() + para);
+    assert!(lugar(&h, "b").area() > x.area() * 1.3);
 }
 
 #[test]
@@ -283,6 +327,8 @@ fn imagens() {
     };
     let visita = Painel { visita: Some("AAECAwQFBgcICQoLDA0ODw".into()), pessoas: gente, ..parado.clone() };
     let vendo = Painel { transmissoes: vec![fonte("Bia", "Bia", true), fonte("Caio", "Caio", false)], ..visita.clone() };
+    let ligada = |id: &str| Transmissao { ligada: true, medidor: Some(Default::default()), ..fonte(id, id, true) };
+    let tres = Painel { transmissoes: vec![ligada("Bia"), ligada("Caio"), ligada("Duda")], ..visita.clone() };
     let (g, p) = ([1120.0, 720.0], [520.0, 760.0]);
     use Pagina::*;
     for (nome, painel, pagina, sel, tam) in [
@@ -290,6 +336,8 @@ fn imagens() {
         ("no-ar", ao_vivo.clone(), Sala, false, g),
         ("escolher", Painel { transmissoes: vec![fonte("Bia", "Bia", false), fonte("Caio", "Caio", false)], ..visita.clone() }, Sala, false, g),
         ("vendo", vendo.clone(), Sala, false, g),
+        ("destaque", tres.clone(), Sala, false, g),
+        ("livre", tres, Sala, false, g),
         ("janelas", parado.clone(), Sala, true, g),
         ("telas", ao_vivo.clone(), Sala, true, g),
         ("cameras", parado.clone(), Sala, true, g),
@@ -305,6 +353,12 @@ fn imagens() {
         let (mut a, _rx) = app(painel);
         a.pagina = pagina;
         a.cfg.discord = nome.contains("ajustes");
+        a.cfg.latencia = true;
+        a.cfg.modo = match nome {
+            "destaque" => Modo::Destaque,
+            "livre" => Modo::Livre,
+            _ => Modo::Grade,
+        };
         let r = |s: &str, n: &[&str], h: u64| Recente { segredo: s.into(), link: LINK.into(), nomes: n.iter().map(|x| x.to_string()).collect(), quando: std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() - h * 3600 };
         a.cfg.recentes = vec![r("AAECAwQFBgcICQoLDA0ODw", &["Bia", "Caio", "Duda"], 0), r("b", &["Edu"], 30), r("c", &[], 200)];
         if nome == "faixas" {

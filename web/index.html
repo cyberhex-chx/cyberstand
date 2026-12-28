@@ -50,9 +50,16 @@ input::placeholder{color:var(--cinza)}
 #laminas i{width:20px;height:14px;background:var(--branco);clip-path:polygon(30% 0,100% 0,70% 100%,0 100%)}
 #rodape{position:relative;color:var(--cinza);font-size:.9rem;margin:0}
 #tela{position:fixed;inset:0;background:#000;display:flex;flex-direction:column}
-#grade{flex:1;min-height:0;display:grid;gap:4px}
-.fonte{position:relative;min-width:0;min-height:0;overflow:hidden;background:#000}
-.fonte.destaque{position:absolute;inset:0;z-index:2}
+#grade{flex:1;min-height:0;position:relative}
+.fonte{position:absolute;overflow:hidden;background:#000}
+.fonte.destaque{inset:0!important;width:100%!important;height:100%!important;z-index:2}
+.livre .fonte{touch-action:none}.fonte.arrastada{opacity:.45}.fonte.alvo::after{content:'';position:absolute;inset:0;border:3px solid var(--lilas)}
+.mini{cursor:pointer}.mini:hover::after,.mini:focus-visible::after{content:'';position:absolute;inset:0;border:2px solid var(--lilas)}
+.mini .barra{padding:1rem .6rem .4rem;opacity:1!important;font-size:.85rem}.mini .barra>:not(.titulo),.mini .numeros{display:none}
+.divisoria{position:absolute;z-index:1;touch-action:none}.divisoria::before{content:'';position:absolute;inset:-4px}.divisoria:hover,.divisoria.pega{background:var(--lilas)}
+#arranjos{position:absolute;z-index:3;top:.6rem;right:.6rem;display:flex;gap:.3rem;padding:.3rem;border-radius:4px;background:#000c;transition:opacity .25s}
+#arranjos button{background:none;padding:.35rem .7rem;font-size:.85rem}#arranjos button:hover,#arranjos button[aria-pressed=true]{background:var(--roxo)}
+.quieto #arranjos:not(:focus-within){opacity:0}
 video{width:100%;height:100%;object-fit:contain;display:block}
 .recado{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:var(--cinza);padding:1rem}
 .barra{position:absolute;inset:auto 0 0;display:flex;gap:.8rem;align-items:center;padding:3rem 1rem .8rem;background:linear-gradient(transparent,#000d);transition:opacity .25s}
@@ -105,6 +112,11 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
 </main>
 <div id="tela" hidden>
   <div id="grade"></div>
+  <div id="arranjos" role="group" aria-label="Arranjo das transmissões" hidden>
+    <button data-modo="grade" title="Todas do mesmo tamanho">Grade</button>
+    <button data-modo="destaque" title="Uma grande; clique em outra para trocar">Destaque</button>
+    <button data-modo="livre" title="Arraste os vídeos e as divisórias">Livre</button>
+  </div>
   <div id="mais" hidden><span>Também na sala:</span><div id="outras" class="lista"></div></div>
   <button id="som" hidden>Ativar som</button>
 </div>
@@ -167,7 +179,10 @@ class Mqtt {
 
 let eu, nome, chave, linhas = [], vistos = [], ultimoSinal = 0;
 
-const partes = location.hash.slice(1).split('&'), segredo = partes[0];
+const partes = decodeURIComponent(location.hash.slice(1)).split('&');
+/* Código curto, como k7m2p-9xq4t; até a 0.7 eram 22 caracteres. */
+const letras = partes[0].toLowerCase().replace(/[-\s]/g, '').replace(/o/g, '0').replace(/[il]/g, '1');
+const curto = /^[0-9a-hjkmnp-tv-z]{10}$/.test(letras), segredo = curto ? letras.slice(0, 5) + '-' + letras.slice(5) : partes[0];
 const brokers = partes.slice(1).filter(p => p.startsWith('b=')).map(p => p.slice(2));
 
 /* O mago apaga quando não há sala para entrar. */
@@ -179,17 +194,34 @@ function lugares(n) {
 }
 
 async function preparar() {
-  const b = Uint8Array.from(atob(segredo.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  // Um código curto poderia ser adivinhado por quem guardasse as mensagens do
+  // broker; este cálculo, igual ao do app, faz cada palpite custar caro.
+  const b = curto
+    ? new Uint8Array(await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode('cyberstand sala 1'), iterations: 600000}, await crypto.subtle.importKey('raw', enc.encode(segredo), 'PBKDF2', false, ['deriveBits']), 256))
+    : Uint8Array.from(atob(segredo.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
   const h = async r => new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array([...enc.encode(r), ...b])));
   chave = await crypto.subtle.importKey('raw', await h('chave:'), 'AES-GCM', false, ['encrypt', 'decrypt']);
   const sala = [...(await h('topico:')).slice(0, 16)].map(x => x.toString(16).padStart(2, '0')).join('');
+  await lembrarCopia(); await novoEu();
   linhas = (brokers.length ? brokers : PADRAO).map(u => new Mqtt(u, `arq1/${sala}/e`, `arq1/${sala}/h`, ler));
 }
-async function enviar(m) {
+async function cifrar(m) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const c = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, chave, enc.encode(JSON.stringify({...m, i: aleatorio(), d: eu}))));
-  const u = new Uint8Array(12 + c.length); u.set(iv); u.set(c, 12);
-  linhas.forEach(l => l.publicar(u));
+  const u = new Uint8Array(12 + c.length); u.set(iv); u.set(c, 12); return u;
+}
+async function enviar(m) { const u = await cifrar(m); linhas.forEach(l => l.publicar(u)); }
+/* A despedida já fica cifrada: ao fechar a página não dá tempo de cifrar. */
+let adeus;
+async function novoEu() { eu = aleatorio(); if (chave) adeus = await cifrar({t: 'tchau'}); }
+/* Recarregar a página troca o id, mas não isto, e a sala não nos vê em dobro.
+   A trava separa duas abas, que são mesmo duas. */
+let copia;
+async function lembrarCopia() {
+  try { copia = sessionStorage.copia; } catch {}
+  const livre = c => !navigator.locks ? true : new Promise(r => navigator.locks.request('copia-' + c, {ifAvailable: true}, t => { r(!!t); return t && new Promise(() => {}); }).catch(() => r(true)));
+  if (!copia || !(await livre(copia))) { copia = aleatorio(); livre(copia); }
+  try { sessionStorage.copia = copia; } catch {}
 }
 let ordem = Promise.resolve();
 function ler(b) {
@@ -207,7 +239,7 @@ function ler(b) {
 const fontes = new Map(), SUMIU = 35000;
 /* Antes da 0.3 só havia uma transmissão por sala, sem identificação. */
 const UNICA = 'unica';
-const oi = () => enviar({t: 'oi', nome, ver: [...fontes.values()].filter(f => f.quero).map(f => f.id)});
+const oi = () => enviar({t: 'oi', nome, c: copia, ver: [...fontes.values()].filter(f => f.quero).map(f => f.id)});
 function aoConectar() { oi(); }
 const guardado = (k, v) => { try { if (v === undefined) return localStorage[k]; localStorage[k] = v; } catch {} };
 
@@ -227,7 +259,7 @@ function amplificador(ctx, origem) {
 
 class Fonte {
   constructor(id) {
-    Object.assign(this, {id, quem: '', app: null, quero: undefined, visto: 0, chegada: performance.now(), andou: 0, pc: null, sessao: 0, espera: [], ice: [], som: null, mudo: false, antes: {}});
+    Object.assign(this, {id, quem: '', app: null, quero: undefined, visto: 0, chegada: performance.now(), andou: 0, pc: null, sessao: 0, espera: [], ice: [], som: null, mudo: false, antes: {}, demoras: [], voltas: [], captura: null, latencia: null});
     const e = this.el = document.importNode($('molde').content.firstElementChild, true), q = c => e.querySelector(c);
     this.v = q('video'); this.faixa = q('input');
     this.faixa.oninput = () => { this.mudo = false; this.aplicarVolume(); guardado('volume:' + this.quem, this.faixa.value); };
@@ -236,7 +268,8 @@ class Fonte {
     q('.fechar').onclick = () => { dispensou = true; this.ver(false); };
     q('.ampliar').onclick = () => this.ampliar();
     q('.cheia').onclick = () => alternar(e);
-    this.v.ondblclick = () => alternar(e);
+    this.v.ondblclick = () => { if (!e.classList.contains('mini')) alternar(e); };
+    mexer(this);
   }
   get ligada() { return this.pc?.connectionState === 'connected'; }
   chegou(m) {
@@ -262,10 +295,10 @@ class Fonte {
     for (const f of fontes.values()) { if (f !== this) f.el.classList.remove('destaque'); f.el.querySelector('.ampliar').setAttribute('aria-pressed', f === this && sim); }
     arrumar();
   }
-  desligar() { if (this.pc) { this.pc.onconnectionstatechange = null; this.pc.close(); this.pc = null; } this.espera = []; this.antes = {}; }
+  desligar() { this.demoras = []; this.voltas = []; this.captura = this.latencia = null; if (this.pc) { this.pc.onconnectionstatechange = null; this.pc.close(); this.pc = null; } this.espera = []; this.antes = {}; }
   recomecar() {
     this.desligar(); this.recado('Conectando');
-    if (this.id === UNICA) { eu = aleatorio(); oi(); } else enviar({t: 'refazer', a: this.id, s: this.sessao});
+    if (this.id === UNICA) novoEu().then(oi); else enviar({t: 'refazer', a: this.id, s: this.sessao});
   }
   responder(m) { return enviar(this.id === UNICA ? m : {...m, a: this.id, s: this.sessao}); }
   async gelo(m) {
@@ -337,17 +370,33 @@ class Fonte {
     (await this.pc.getStats()).forEach(s => {
       if (s.type === 'inbound-rtp' && s.kind === 'video') Object.assign(r, {quadros: s.framesDecoded, bytes: s.bytesReceived, l: s.frameWidth, a: s.frameHeight, atraso: s.jitterBufferDelay, emitidos: s.jitterBufferEmittedCount, perdidos: s.packetsLost, congelou: s.freezeCount, t: s.timestamp, dec: s.totalDecodeTime});
       if (s.type === 'inbound-rtp' && s.kind === 'audio') Object.assign(r, {audioBytes: s.bytesReceived, energia: s.totalAudioEnergy});
+      if (s.type === 'inbound-rtp' && s.kind === 'video' && s.estimatedPlayoutTimestamp) r.tocando = [s.timestamp, s.estimatedPlayoutTimestamp];
+      if (s.type === 'remote-outbound-rtp' && s.kind === 'video' && s.remoteTimestamp) r.relatorio = [s.timestamp, s.remoteTimestamp];
       if (s.type === 'candidate-pair' && s.nominated && s.currentRoundTripTime != null) r.rtt = s.currentRoundTripTime * 1000;
     });
     return r;
   }
+  /* Da captura até aqui, sem confiar que os relógios combinem: a menor demora
+     dos relatórios menos meia ida e volta é a diferença entre eles. Quem
+     transmite conta o que gastou até o envio; antes da 0.8 não contava. */
+  medirLatencia(s) {
+    const menor = (v, x) => { v.push(x); if (v.length > 10) v.shift(); return Math.min(...v); };
+    if (!s.relatorio || !s.tocando || s.rtt === undefined || this.captura == null) return;
+    if (this.ultimoRelatorio !== s.relatorio[1]) { this.ultimoRelatorio = s.relatorio[1]; menor(this.demoras, s.relatorio[0] - s.relatorio[1]); }
+    // Este carimbo conta desde 1900, como o NTP.
+    const saida = s.tocando[1] > 3e12 ? s.tocando[1] - 2208988800000 : s.tocando[1];
+    const relogios = Math.min(...this.demoras) - menor(this.voltas, s.rtt) / 2;
+    const l = Math.max(0, s.tocando[0] - saida - relogios) + this.captura;
+    this.latencia = this.latencia == null ? l : this.latencia + (l - this.latencia) * .3;
+  }
   async contar() {
     const s = await this.medir(), antes = this.antes; if (!s || !s.quadros) return;
     if (s.quadros !== antes.quadros) this.andou = Date.now();
+    this.medirLatencia(s);
     const dt = (s.t - antes.t) / 1000;
     if (dt > 0) {
       const buf = (s.atraso - antes.atraso) / Math.max(1, s.emitidos - antes.emitidos) * 1000;
-      this.el.querySelector('.numeros').textContent = `${s.l}×${s.a}, ${Math.round((s.quadros - antes.quadros) / dt)} fps, ${((s.bytes - antes.bytes) * 8 / dt / 1e6).toFixed(1)} Mbps, rede ${Math.round((s.rtt || 0) / 2)} ms, buffer ${Math.round(buf)} ms`;
+      this.el.querySelector('.numeros').textContent = `${s.l}×${s.a}, ${Math.round((s.quadros - antes.quadros) / dt)} fps, ${((s.bytes - antes.bytes) * 8 / dt / 1e6).toFixed(1)} Mbps, ${this.latencia == null ? `rede ${Math.round((s.rtt || 0) / 2)} ms, buffer ${Math.round(buf)} ms` : `latência ${Math.round(this.latencia)} ms`}`;
     }
     this.antes = s;
   }
@@ -360,8 +409,13 @@ async function tratar(m) {
   const id = m.de || UNICA;
   let f = fontes.get(id);
   if (m.t === 'sala') {
+    if (partiram.has(id)) return;
     if (!f) {
       fontes.set(id, f = new Fonte(id));
+      // O mesmo app de volta com outro id: a transmissão nova assume o lugar.
+      const v = m.c && [...fontes.values()].find(v => v !== f && v.copia === m.c);
+      if (v) { f.quero = v.quero; f.mudo = v.mudo; partiram.add(v.id); fechar(v); f.aplicarVolume(); }
+      f.copia = m.c;
       // Quem reabriu o app volta com outro id: continua valendo a escolha.
       if (saudades.delete(m.quem || '')) f.quero = true;
     }
@@ -376,8 +430,9 @@ async function tratar(m) {
     if (f) { f.quero = false; lotadas.add(id); }
     else dizer('Sala cheia', 'Todos os lugares estão ocupados. Você entra assim que alguém sair.', true);
   }
-  else if (m.t === 'fechou') { if (f) { if (f.quero && f.quem) saudades.add(f.quem); fechar(f); } }
+  else if (m.t === 'fechou') { if (id !== UNICA) partiram.add(id); if (f) { if (f.quero && f.quem) saudades.add(f.quem); fechar(f); } }
   else if (m.t === 'caiu') { if (f) { f.desligar(); if (id === UNICA) f.recomecar(); else if (f.quero) { f.recado('Conectando'); oi(); } } }
+  else if (m.t === 'rede') { if (f?.pc && m.captura >= 0) f.captura = m.captura; return; }
   else if (m.t === 'oferta') { if (f) await f.atender(m); return; }
   else if (m.t === 'ice') { if (f) await f.gelo(m); return; }
   desenhar();
@@ -389,7 +444,7 @@ function escolherUnica() {
   const noAr = [...fontes.values()].filter(f => f.app);
   if (!dispensou && noAr.length === 1 && [...fontes.values()].every(f => f.quero === undefined)) noAr[0].ver(true);
 }
-const saudades = new Set(), lotadas = new Set();
+const partiram = new Set(), saudades = new Set(), lotadas = new Set();
 let pessoas = 0;
 
 function botoes(alvo, lista) {
@@ -418,14 +473,120 @@ function desenhar() {
   } else if (!fontes.size && ultimoSinal) dizer('A sala fechou', 'Deixe esta página aberta: ela volta sozinha quando a sala reabrir.', true);
   arrumar();
 }
-/* Quantas colunas deixam os vídeos 16:9 maiores neste formato de janela. */
-function arrumar() {
-  const g = $('grade'), n = g.children.length, {clientWidth: l, clientHeight: a} = g;
-  if (!n) return;
+/* Arranjos de tela, iguais aos do app. Áreas são [x, y, largura, altura]. */
+const VAO = 6;
+let modo = ['grade', 'destaque', 'livre'].includes(guardado('modo')) ? guardado('modo') : 'grade', grande = null;
+/* No arranjo livre a tela é uma árvore: {id, nome} ou {lado, fracao, a, b}. */
+let livre = null;
+try { livre = JSON.parse(guardado('livre') || 'null'); } catch {}
+function cortar([x, y, l, a], lado, fracao) {
+  const f = Math.min(.9, Math.max(.1, +fracao || .5));
+  if (lado) { const w = Math.max(0, l - VAO) * f; return [[x, y, w, a], [x + w, y, VAO, a], [x + w + VAO, y, l - w - VAO, a]]; }
+  const h = Math.max(0, a - VAO) * f; return [[x, y, l, h], [x, y + h, l, VAO], [x, y + h + VAO, l, a - h - VAO]];
+}
+function grade([x, y, l, a], n) {
   let melhor = 1, maior = 0;
   for (let c = 1; c <= n; c++) { const w = Math.min(l / c, a / Math.ceil(n / c) * 16 / 9); if (w > maior) { maior = w; melhor = c; } }
-  g.style.gridTemplateColumns = `repeat(${melhor}, minmax(0, 1fr))`; g.style.gridAutoRows = 'minmax(0, 1fr)';
-  for (const f of fontes.values()) f.el.classList.toggle('estreita', (f.el.classList.contains('destaque') ? l : l / melhor) < 760);
+  const linhas = Math.ceil(n / melhor), w = (l - VAO * (melhor - 1)) / melhor, h = (a - VAO * (linhas - 1)) / linhas;
+  return Array.from({length: n}, (_, i) => {
+    const lin = Math.floor(i / melhor), faltam = lin === linhas - 1 ? linhas * melhor - n : 0;
+    return [x + faltam * (w + VAO) / 2 + (i % melhor) * (w + VAO), y + lin * (h + VAO), w, h];
+  });
+}
+function destaque(area, n) {
+  if (n < 2) return grade(area, n);
+  const imagem = r => Math.min(r[2], r[3] * 16 / 9), v = cortar(area, true, .8), h = cortar(area, false, .8);
+  const lado = imagem(v[0]) > imagem(h[0]), [g, , t] = lado ? v : h, r = n - 1, vaos = (n - 2) * VAO;
+  const cel = lado ? [t[2], Math.min((t[3] - vaos) / r, t[2] * 9 / 16)] : [Math.min((t[2] - vaos) / r, t[3] * 16 / 9), t[3]];
+  const passo = lado ? [0, cel[1] + VAO] : [cel[0] + VAO, 0];
+  const x = t[0] + Math.max(0, t[2] - cel[0] - passo[0] * (n - 2)) / 2, y = t[1] + Math.max(0, t[3] - cel[1] - passo[1] * (n - 2)) / 2;
+  return [g, ...Array.from({length: r}, (_, i) => [x + passo[0] * i, y + passo[1] * i, ...cel])];
+}
+const folhas = n => !n ? [] : n.a ? [...folhas(n.a), ...folhas(n.b)] : [n];
+function dividir(no, area, abertas) {
+  const lugares = new Map(), cortes = [], tem = n => folhas(n).some(f => abertas.has(f.id));
+  (function descer(n, r) {
+    if (!n) return;
+    if (!n.a) { if (abertas.has(n.id)) lugares.set(n.id, r); return; }
+    const [a, b] = [tem(n.a), tem(n.b)];
+    if (a && b) { const [ra, onde, rb] = cortar(r, n.lado, n.fracao); descer(n.a, ra); descer(n.b, rb); cortes.push({no: n, onde, area: r}); }
+    else if (a) descer(n.a, r); else if (b) descer(n.b, r);
+  })(no, area);
+  return {lugares, cortes};
+}
+const semFolha = (n, alvo) => { if (!n.a) return n === alvo ? null : n; const a = semFolha(n.a, alvo), b = semFolha(n.b, alvo); return a && b ? Object.assign(n, {a, b}) : a || b; };
+/* Cada transmissão volta ao lugar que tinha; uma nova divide o maior espaço. */
+function acomodar(fs, area) {
+  const abertas = new Set(fs.map(f => f.id));
+  for (const f of fs) {
+    const todas = folhas(livre);
+    if (todas.some(n => n.id === f.id)) continue;
+    const vaga = todas.find(n => n.nome === f.quem && !abertas.has(n.id));
+    if (vaga) { vaga.id = f.id; continue; }
+    const maior = [...dividir(livre, area, abertas).lugares].sort((a, b) => b[1][2] * b[1][3] - a[1][2] * a[1][3])[0], nova = {id: f.id, nome: f.quem};
+    if (!livre) livre = nova;
+    else if (!maior) livre = {lado: true, fracao: .5, a: livre, b: nova};
+    else { const n = todas.find(n => n.id === maior[0]), a = {...n}; delete n.id; delete n.nome; Object.assign(n, {lado: maior[1][2] * 9 >= maior[1][3] * 16, fracao: .5, a, b: nova}); }
+  }
+  for (const n of folhas(livre).filter(n => !abertas.has(n.id)).slice(0, Math.max(0, folhas(livre).length - 16))) livre = semFolha(livre, n);
+}
+const colocar = (e, [x, y, l, a]) => Object.assign(e.style, {left: x + 'px', top: y + 'px', width: l + 'px', height: a + 'px'});
+const abertas = () => [...fontes.values()].filter(f => f.el.isConnected).sort((a, b) => a.nome.localeCompare(b.nome));
+function arrumar() {
+  const g = $('grade'), fs = abertas(), area = [0, 0, g.clientWidth, g.clientHeight], n = fs.length, atual = n > 1 ? modo : 'grade';
+  $('arranjos').hidden = n < 2 || fs.some(f => f.el.classList.contains('destaque')); g.classList.toggle('livre', atual === 'livre');
+  for (const b of $('arranjos').children) b.setAttribute('aria-pressed', b.dataset.modo === modo);
+  let cortes = [], lugares;
+  if (atual === 'livre') { acomodar(fs, area); const d = dividir(livre, area, new Set(fs.map(f => f.id))); cortes = d.cortes; lugares = fs.map(f => d.lugares.get(f.id)); }
+  else {
+    if (atual === 'destaque') { const i = fs.findIndex(f => f.id === grande); if (i > 0) fs.unshift(...fs.splice(i, 1)); }
+    lugares = atual === 'destaque' ? destaque(area, n) : grade(area, n);
+  }
+  fs.forEach((f, i) => {
+    const mini = atual === 'destaque' && i > 0;
+    colocar(f.el, lugares[i]); f.el.classList.toggle('mini', mini);
+    f.el.classList.toggle('estreita', (f.el.classList.contains('destaque') ? area[2] : lugares[i][2]) < 760);
+    if (mini) { f.el.tabIndex = 0; f.el.setAttribute('role', 'button'); f.el.setAttribute('aria-label', 'Destacar ' + f.nome); }
+    else for (const a of ['tabindex', 'role', 'aria-label']) f.el.removeAttribute(a);
+  });
+  const velhas = [...g.querySelectorAll('.divisoria')];
+  cortes.forEach((c, i) => {
+    const d = velhas[i] || g.appendChild(Object.assign(document.createElement('div'), {className: 'divisoria'}));
+    colocar(d, c.onde); d.style.cursor = c.no.lado ? 'ew-resize' : 'ns-resize';
+    d.onpointerdown = e => { d.setPointerCapture(e.pointerId); d.classList.add('pega'); };
+    d.onpointermove = e => {
+      if (!d.hasPointerCapture(e.pointerId)) return;
+      const r = g.getBoundingClientRect(), f = c.no.lado ? (e.clientX - r.left - c.area[0]) / c.area[2] : (e.clientY - r.top - c.area[1]) / c.area[3];
+      c.no.fracao = Math.min(.9, Math.max(.1, f)); arrumar();
+    };
+    d.onpointerup = d.onpointercancel = () => { d.classList.remove('pega'); guardarLivre(); };
+  });
+  velhas.slice(cortes.length).forEach(d => d.remove());
+}
+const guardarLivre = () => guardado('livre', JSON.stringify(livre));
+for (const b of $('arranjos').children) b.onclick = () => { modo = b.dataset.modo; guardado('modo', modo); arrumar(); if (modo === 'livre') guardarLivre(); };
+/* Clicar numa pequena a destaca; no livre, arrastar uma sobre outra as troca. */
+function mexer(f) {
+  const e = f.el; let de = null, alvo = null;
+  const destacar = () => { grande = f.id; arrumar(); };
+  e.addEventListener('click', () => { if (e.classList.contains('mini')) destacar(); });
+  e.addEventListener('keydown', k => { if (e.classList.contains('mini') && (k.key === 'Enter' || k.key === ' ')) { k.preventDefault(); destacar(); } });
+  e.addEventListener('pointerdown', p => { if (modo === 'livre' && p.button === 0 && !p.target.closest('.barra') && !e.classList.contains('destaque') && abertas().length > 1) de = [p.clientX, p.clientY]; });
+  e.addEventListener('pointermove', p => {
+    if (!de || (!e.classList.contains('arrastada') && Math.hypot(p.clientX - de[0], p.clientY - de[1]) < 8)) return;
+    e.setPointerCapture(p.pointerId); e.classList.add('arrastada');
+    const novo = abertas().find(o => { const r = o.el.getBoundingClientRect(); return o !== f && p.clientX >= r.left && p.clientX < r.right && p.clientY >= r.top && p.clientY < r.bottom; });
+    if (novo !== alvo) { alvo?.el.classList.remove('alvo'); novo?.el.classList.add('alvo'); alvo = novo; }
+  });
+  const soltar = trocar => {
+    de = null; e.classList.remove('arrastada'); alvo?.el.classList.remove('alvo');
+    if (trocar && alvo) {
+      const a = folhas(livre).find(n => n.id === f.id), b = folhas(livre).find(n => n.id === alvo.id);
+      if (a && b) { [a.id, a.nome, b.id, b.nome] = [b.id, b.nome, a.id, a.nome]; guardarLivre(); arrumar(); }
+    }
+    alvo = null;
+  };
+  e.addEventListener('pointerup', () => soltar(true)); e.addEventListener('pointercancel', () => soltar(false));
 }
 addEventListener('resize', arrumar);
 
@@ -433,7 +594,8 @@ $('som').onclick = () => { $('som').hidden = true; ctx?.resume(); for (const f o
 const alternar = e => document.fullscreenElement ? document.exitFullscreen() : e.requestFullscreen();
 let ocio; const mexeu = () => { $('tela').classList.remove('quieto'); clearTimeout(ocio); ocio = setTimeout(() => $('tela').classList.add('quieto'), 2500); };
 addEventListener('pointermove', mexeu); addEventListener('keydown', mexeu);
-addEventListener('pagehide', () => { if (chave) enviar({t: 'tchau'}); });
+addEventListener('pagehide', () => { if (adeus) linhas.forEach(l => l.publicar(adeus)); });
+addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 addEventListener('hashchange', () => location.reload());
 
 /* Quem reabre o app depois de uma queda chega com outro id, e a transmissão
@@ -469,7 +631,7 @@ function abrirNoApp() {
   if (/Firefox/.test(navigator.userAgent)) { const q = document.createElement('iframe'); q.hidden = true; q.src = doApp; document.body.append(q); setTimeout(() => q.remove(), 3000); }
   else location.href = doApp;
 }
-function entrar(n) { $('ponte').hidden = true; nome = n; try { localStorage.nome = n; } catch {} eu = aleatorio(); $('entrar').hidden = true; dizer('Procurando a sala', 'Só um instante.'); ultimoSinal = Date.now(); preparar().catch(() => dizer('Link incompleto', 'Peça o link de novo para quem está transmitindo.', true)); }
+function entrar(n) { $('ponte').hidden = true; nome = n; try { localStorage.nome = n; } catch {} $('entrar').hidden = true; dizer('Procurando a sala', 'Só um instante.'); ultimoSinal = Date.now(); preparar().catch(() => dizer('Link incompleto', 'Peça o link de novo para quem está transmitindo.', true)); }
 $('entrar').onsubmit = e => { e.preventDefault(); const n = $('nome').value.trim(); if (n) entrar(n); };
 try { $('nome').value = localStorage.nome || ''; } catch {}
 if (!segredo) { $('entrar').hidden = true; dizer('Falta o link da sala', 'Abra esta página pelo link que seu amigo mandou.', true); }

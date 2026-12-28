@@ -191,7 +191,15 @@ impl App {
                 Aba::Janelas => "Vai só com o som da janela escolhida.",
                 Aba::Cameras => "Vai só a imagem, no lugar do jogo ou da tela. O microfone não é usado.",
             };
-            ui.label(fraco(som));
+            ui.horizontal(|ui| {
+                ui.label(fraco(som));
+                if self.aba != Aba::Cameras && !estreito {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.chave_do_cursor(ui);
+                        ui.label("Mostrar o cursor");
+                    });
+                }
+            });
             let mut confirmar = |ui: &mut Ui, s: &mut Self| {
                 // Uma janela que fechou enquanto escolhíamos não pode ir ao ar.
                 let viva = s.escolhida.clone().filter(|e| mostrar.iter().any(|j| j.id == e.id));

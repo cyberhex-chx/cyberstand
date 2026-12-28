@@ -61,6 +61,7 @@ pub fn esconder(texto: &str, apelido: &'static str) {
 /// Tudo que os ajustes têm de particular.
 pub fn esconder_ajustes(c: &Config) {
     esconder(&c.segredo, "<sala>");
+    esconder(&c.segredo.replace('-', ""), "<sala>");
     esconder(&c.turn, "<turn>");
     for r in &c.recentes {
         esconder(&r.segredo, "<sala>");
