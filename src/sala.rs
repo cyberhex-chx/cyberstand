@@ -399,7 +399,7 @@ impl Motor {
 
     /// Só o nome do app vai para a sala; o título da janela pode ser íntimo.
     fn anunciar(&self, para: &str) {
-        let app = self.painel.lock().unwrap().no_ar.as_ref().map(|j| j.app.clone());
+        let app = self.painel.lock().unwrap().no_ar.as_ref().map(|j| j.nome().to_string());
         self.sinal.enviar(para, json!({"t": "sala", "no_ar": app, "gente": self.presentes.len(), "stun": self.cfg.stun, "turn": self.cfg.turn}));
     }
 

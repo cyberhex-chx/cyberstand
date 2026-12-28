@@ -38,5 +38,7 @@ for n in ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"):
 licencas = gst / "share/licenses"
 if licencas.is_dir():
     shutil.copytree(licencas, destino / "licencas")
+(destino / "licencas").mkdir(exist_ok=True)
+shutil.copy(pathlib.Path(__file__).parents[1] / "marca/fontes/OFL.txt", destino / "licencas/fonte-Saira-OFL.txt")
 shutil.copy(pathlib.Path(__file__).with_name("LEIA-ME.txt"), destino)
 print(len(copiadas), "DLLs,", sum(f.stat().st_size for f in destino.rglob("*") if f.is_file()) // 2**20, "MB")

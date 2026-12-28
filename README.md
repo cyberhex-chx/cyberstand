@@ -1,4 +1,6 @@
-# Arquibancada
+# Cyberstand
+
+Um projeto da Cyberhex.
 
 Transmite uma janela ou jogo, só com o som dele, direto para os amigos (P2P).
 Eles assistem pelo navegador, por um link.
@@ -6,7 +8,7 @@ Eles assistem pelo navegador, por um link.
 ## Usar
 
     cargo build --release
-    ./target/release/arquibancada
+    ./target/release/cyberstand
 
 Clique na janela para transmitir e em "Copiar link da sala". Trocar de janela
 não derruba ninguém. O link é fixo até você usar "Trocar o link da sala"; quem
@@ -16,12 +18,12 @@ Sem interface: `--listar` e `--transmitir <app ou título>`. `--transmitir teste
 envia uma imagem gerada, sem capturar nada nem tocar som.
 
 Não é preciso abrir portas no roteador. A página do espectador (`web/index.html`)
-é publicada em https://ignis-iso.github.io/arquibancada/ a cada push. Para usar
+é publicada em https://cyberhex-chx.github.io/cyberstand/ a cada push. Para usar
 outra cópia, informe o endereço em Ajustes (`local` usa a do próprio app).
 
 Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
-`linux/arquibancada.desktop` para `~/.local/share/applications/` e
-`linux/arquibancada.svg` para `~/.local/share/icons/hicolor/scalable/apps/`.
+`linux/cyberstand.desktop` para `~/.local/share/applications/` e
+`linux/cyberstand.svg` para `~/.local/share/icons/hicolor/scalable/apps/`.
 
 ## Como funciona
 
@@ -39,7 +41,13 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
 ## Limites
 
 Se as duas pontas estiverem atrás de NAT simétrico/CGNAT sem IPv6, o P2P pode não
-fechar. Preencha `turn` em `~/.config/arquibancada/config.json` para esses casos.
+fechar. Preencha `turn` em `~/.config/cyberstand/config.json` para esses casos.
+
+## Marca
+
+`marca/mago.svg` é o logotipo da Cyberhex; dele saem o ícone do Linux, o `.ico` e
+a página. A fonte é a Saira (OFL, em `marca/fontes`). Quem usava o app com o nome
+antigo, Arquibancada, mantém os ajustes e o link da sala.
 
 ## Testes
 

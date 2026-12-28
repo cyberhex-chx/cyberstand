@@ -1,7 +1,7 @@
 use anyhow::Result;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Broker {
@@ -32,7 +32,7 @@ pub struct Config {
 }
 
 /// Página do espectador publicada pelo GitHub Pages deste repositório.
-pub const PAGINA: &str = "https://ignis-iso.github.io/arquibancada/";
+pub const PAGINA: &str = "https://cyberhex-chx.github.io/cyberstand/";
 
 pub fn novo_segredo() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 16]>())
@@ -62,14 +62,33 @@ impl Default for Config {
     }
 }
 
+/// Endereço da página quando o projeto se chamava Arquibancada.
+const PAGINA_ANTIGA: &str = "https://ignis-iso.github.io/arquibancada";
+
+/// Traz os ajustes do nome antigo, para o link da sala continuar o mesmo.
+fn migrar(pasta: &Path) -> Result<()> {
+    let (antiga, nova) = (pasta.join("arquibancada/config.json"), pasta.join("cyberstand/config.json"));
+    if nova.exists() || !antiga.exists() {
+        return Ok(());
+    }
+    let mut c: Config = serde_json::from_str(&std::fs::read_to_string(antiga)?)?;
+    if c.pagina.trim().trim_end_matches('/') == PAGINA_ANTIGA {
+        c.pagina.clear();
+    }
+    c.salvar_em(&nova)
+}
+
 fn caminho() -> PathBuf {
-    std::env::var_os("ARQUIBANCADA_CONFIG").map(PathBuf::from).unwrap_or_else(|| {
-        dirs::config_dir().unwrap_or_default().join("arquibancada/config.json")
+    std::env::var_os("CYBERSTAND_CONFIG").map(PathBuf::from).unwrap_or_else(|| {
+        dirs::config_dir().unwrap_or_default().join("cyberstand/config.json")
     })
 }
 
 impl Config {
     pub fn carregar() -> Result<Self> {
+        if std::env::var_os("CYBERSTAND_CONFIG").is_none() {
+            migrar(&dirs::config_dir().unwrap_or_default()).map_err(|e| anyhow::anyhow!("ajustes do Arquibancada: {e}"))?;
+        }
         let p = caminho();
         let c = match std::fs::read_to_string(&p) {
             Ok(t) => serde_json::from_str(&t).map_err(|e| anyhow::anyhow!("{} inválido: {e}", p.display()))?,
@@ -80,7 +99,10 @@ impl Config {
     }
 
     pub fn salvar(&self) -> Result<()> {
-        let p = caminho();
+        self.salvar_em(&caminho())
+    }
+
+    fn salvar_em(&self, p: &Path) -> Result<()> {
         if let Some(d) = p.parent() {
             std::fs::create_dir_all(d)?;
         }
@@ -114,5 +136,32 @@ mod testes {
         assert_eq!(c.link(1), format!("{PAGINA}#abc"));
         c.pagina = "local".into();
         assert_eq!(c.link(1), "http://localhost:1/#abc");
+    }
+
+    #[test]
+    fn migracao_mantem_a_sala_e_nao_sobrescreve() {
+        let pasta = std::env::temp_dir().join(format!("cyberstand-teste-{:016x}", rand::random::<u64>()));
+        let ler = || serde_json::from_str::<Config>(&std::fs::read_to_string(pasta.join("cyberstand/config.json")).unwrap()).unwrap();
+        let antiga = pasta.join("arquibancada/config.json");
+        let mut c = Config { segredo: "abc".into(), pagina: format!("{PAGINA_ANTIGA}/"), kbps: 5000, ..Default::default() };
+        c.salvar_em(&antiga).unwrap();
+        migrar(&pasta).unwrap();
+        assert_eq!((ler().segredo.as_str(), ler().pagina.as_str(), ler().kbps), ("abc", "", 5000));
+        c.segredo = "outro".into();
+        c.salvar_em(&antiga).unwrap();
+        migrar(&pasta).unwrap();
+        assert_eq!(ler().segredo, "abc");
+        std::fs::remove_dir_all(&pasta).unwrap();
+    }
+
+    #[test]
+    fn migracao_mantem_pagina_propria() {
+        let pasta = std::env::temp_dir().join(format!("cyberstand-teste-{:016x}", rand::random::<u64>()));
+        let c = Config { pagina: "https://exemplo.com/".into(), ..Default::default() };
+        c.salvar_em(&pasta.join("arquibancada/config.json")).unwrap();
+        migrar(&pasta).unwrap();
+        let t = std::fs::read_to_string(pasta.join("cyberstand/config.json")).unwrap();
+        assert!(t.contains("https://exemplo.com/"));
+        std::fs::remove_dir_all(&pasta).unwrap();
     }
 }

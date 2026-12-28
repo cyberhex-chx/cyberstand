@@ -10,13 +10,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-const NOITE: Color32 = Color32::from_rgb(0x10, 0x23, 0x1f);
-const GRADE: Color32 = Color32::from_rgb(0x1d, 0x3a, 0x33);
-const GRADE_CLARA: Color32 = Color32::from_rgb(0x29, 0x4d, 0x44);
-const GIZ: Color32 = Color32::from_rgb(0xe9, 0xef, 0xe4);
-const APAGADO: Color32 = Color32::from_rgb(0x8a, 0xa6, 0x9b);
-const CAMISA: Color32 = Color32::from_rgb(0xff, 0x6b, 0x3d);
-const PLACAR: Color32 = Color32::from_rgb(0xff, 0xd2, 0x4a);
+// Tirada do logotipo da Cyberhex: roxo do chapéu, cinzas da barba, contorno branco.
+const PRETO: Color32 = Color32::from_rgb(0x0a, 0x08, 0x0d);
+const CARVAO: Color32 = Color32::from_rgb(0x17, 0x14, 0x1c);
+const GRAFITE: Color32 = Color32::from_rgb(0x2b, 0x26, 0x33);
+const CINZA: Color32 = Color32::from_rgb(0xaa, 0xa4, 0xb3);
+const BRANCO: Color32 = Color32::from_rgb(0xf5, 0xf3, 0xf7);
+const ROXO: Color32 = Color32::from_rgb(0x70, 0x20, 0x90);
+const ROXO_VIVO: Color32 = Color32::from_rgb(0x86, 0x30, 0xaa);
+const LILAS: Color32 = Color32::from_rgb(0xc1, 0x8a, 0xe0);
+
+const FORTE: &str = "forte";
 
 type Lista = Arc<Mutex<Result<Vec<Janela>, String>>>;
 
@@ -27,6 +31,7 @@ struct App {
     painel: Arc<Mutex<Painel>>,
     janelas: Lista,
     copiado: Option<Instant>,
+    mago: Option<egui::TextureHandle>,
     trocar_link: bool,
     _sala: Option<Sala>,
 }
@@ -47,15 +52,17 @@ pub fn abrir(cfg: Config, porta: u16) -> Result<()> {
         painel: sala.painel.clone(),
         janelas,
         copiado: None,
+        mago: None,
         trocar_link: false,
         _sala: Some(sala),
     };
+    let icone = eframe::icon_data::from_png_bytes(include_bytes!("../linux/cyberstand.png")).unwrap_or_default();
     let opcoes = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([560.0, 720.0]).with_min_inner_size([420.0, 480.0]).with_app_id("arquibancada"),
+        viewport: egui::ViewportBuilder::default().with_inner_size([560.0, 720.0]).with_min_inner_size([420.0, 480.0]).with_app_id("cyberstand").with_icon(icone),
         ..Default::default()
     };
     eframe::run_native(
-        "Arquibancada",
+        "Cyberstand",
         opcoes,
         Box::new(|cc| {
             vestir(&cc.egui_ctx);
@@ -65,35 +72,81 @@ pub fn abrir(cfg: Config, porta: u16) -> Result<()> {
     .map_err(|e| anyhow!("interface: {e}"))
 }
 
+fn forte(t: impl Into<String>, tamanho: f32) -> RichText {
+    RichText::new(t).font(egui::FontId::new(tamanho, egui::FontFamily::Name(FORTE.into())))
+}
+
 fn vestir(ctx: &egui::Context) {
+    let mut fontes = egui::FontDefinitions::default();
+    let texto: &[u8] = include_bytes!("../marca/fontes/Saira-Texto.ttf");
+    let titulo: &[u8] = include_bytes!("../marca/fontes/Saira-Forte.ttf");
+    fontes.font_data.insert("texto".into(), Arc::new(egui::FontData::from_static(texto)));
+    fontes.font_data.insert(FORTE.into(), Arc::new(egui::FontData::from_static(titulo)));
+    let comum = fontes.families.entry(egui::FontFamily::Proportional).or_default();
+    // As fontes padrão ficam de reserva para títulos de janela em outras escritas.
+    let reserva = comum.clone();
+    comum.insert(0, "texto".into());
+    fontes.families.insert(egui::FontFamily::Name(FORTE.into()), [vec![FORTE.to_string()], reserva].concat());
+    ctx.set_fonts(fontes);
+
     let mut v = egui::Visuals::dark();
-    v.panel_fill = NOITE;
-    v.window_fill = GRADE;
-    v.extreme_bg_color = GRADE;
-    v.override_text_color = Some(GIZ);
-    v.selection.bg_fill = CAMISA;
-    v.selection.stroke = Stroke::new(1.0, NOITE);
-    let canto = CornerRadius::same(6);
-    for (w, cor) in [(&mut v.widgets.inactive, GRADE), (&mut v.widgets.hovered, GRADE_CLARA), (&mut v.widgets.active, GRADE_CLARA), (&mut v.widgets.open, GRADE_CLARA)] {
+    v.panel_fill = PRETO;
+    v.window_fill = CARVAO;
+    v.window_stroke = Stroke::new(1.0, GRAFITE);
+    v.extreme_bg_color = PRETO;
+    v.override_text_color = Some(BRANCO);
+    v.selection.bg_fill = ROXO;
+    v.selection.stroke = Stroke::new(1.5, LILAS);
+    v.hyperlink_color = LILAS;
+    for (w, cor) in [(&mut v.widgets.inactive, GRAFITE), (&mut v.widgets.hovered, GRAFITE), (&mut v.widgets.active, ROXO), (&mut v.widgets.open, GRAFITE)] {
         w.bg_fill = cor;
         w.weak_bg_fill = cor;
-        w.corner_radius = canto;
+        w.corner_radius = CornerRadius::same(2);
         w.bg_stroke = Stroke::NONE;
+        w.expansion = 0.0;
     }
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0, APAGADO);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, LILAS);
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_visuals(v);
     ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = egui::vec2(8.0, 8.0);
         s.spacing.button_padding = egui::vec2(12.0, 7.0);
-        s.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(15.0));
-        s.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(15.0));
-        s.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(12.5));
+        s.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(15.5));
+        s.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(15.5));
+        s.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(13.5));
     });
 }
 
-fn principal(t: &str) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(t).color(NOITE).strong()).fill(CAMISA)
+/// Botão principal, com o canto cortado em lâmina como a aba do chapéu.
+fn principal(ui: &mut egui::Ui, t: &str) -> egui::Response {
+    let texto = ui.painter().layout_no_wrap(t.into(), egui::FontId::new(15.5, egui::FontFamily::Name(FORTE.into())), Color32::WHITE);
+    let (r, resp) = ui.allocate_exact_size(texto.size() + egui::vec2(34.0, 16.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t));
+    let c = 10.0;
+    let forma = vec![r.left_top(), r.right_top(), r.right_bottom() - egui::vec2(0.0, c), r.right_bottom() - egui::vec2(c, 0.0), r.left_bottom()];
+    let cor = if resp.hovered() || resp.has_focus() { ROXO_VIVO } else { ROXO };
+    let borda = if resp.has_focus() { Stroke::new(2.0, BRANCO) } else { Stroke::NONE };
+    ui.painter().add(egui::Shape::convex_polygon(forma, cor, borda));
+    ui.painter().galley(r.center() - texto.size() / 2.0, texto, Color32::WHITE);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Marca inclinada que representa um lugar na sala.
+fn lamina(ui: &egui::Ui, r: egui::Rect, cor: Color32, borda: Color32) {
+    let d = r.height() * 0.45;
+    let forma = vec![r.left_top() + egui::vec2(d, 0.0), r.right_top(), r.right_bottom() - egui::vec2(d, 0.0), r.left_bottom()];
+    ui.painter().add(egui::Shape::convex_polygon(forma, cor, Stroke::new(1.5, borda)));
+}
+
+/// Aviso: quadro claro sobre o fundo escuro, sem depender de cor.
+fn aviso(ui: &mut egui::Ui, t: &str) {
+    Frame::new().fill(GRAFITE).stroke(Stroke::new(1.5, BRANCO)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(forte("!", 18.0));
+            ui.add(egui::Label::new(t).wrap());
+        });
+    });
 }
 
 impl eframe::App for App {
@@ -116,13 +169,15 @@ impl App {
 
     fn desenhar(&mut self, ui: &mut egui::Ui) {
         let p = self.painel.lock().unwrap().clone();
-        Frame::new().fill(NOITE).inner_margin(Margin::same(20)).show(ui, |ui| {
+        Frame::new().fill(PRETO).inner_margin(Margin::same(20)).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                self.topo(ui, &p);
+                ui.add_space(12.0);
                 self.placar(ui, &p);
                 if let Some(a) = &p.aviso {
-                    ui.label(RichText::new(a).color(PLACAR));
+                    aviso(ui, a);
                 }
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 self.convite(ui, &p);
                 ui.add_space(10.0);
                 self.escolha(ui, &p);
@@ -132,103 +187,123 @@ impl App {
         });
     }
 
+    fn topo(&mut self, ui: &mut egui::Ui, p: &Painel) {
+        let mago = self.mago.get_or_insert_with(|| {
+            let i = eframe::icon_data::from_png_bytes(include_bytes!("../marca/mago.png")).unwrap_or_default();
+            let img = egui::ColorImage::from_rgba_unmultiplied([i.width as usize, i.height as usize], &i.rgba);
+            ui.ctx().load_texture("mago", img, egui::TextureOptions::LINEAR)
+        });
+        ui.horizontal(|ui| {
+            let t = mago.resolution_vec2();
+            ui.add(egui::Image::new((mago.id(), t * (62.0 / t.y))).alt_text("Mago, símbolo da Cyberhex"));
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.add_space(8.0);
+                ui.label(forte("Cyberstand", 21.0));
+                ui.label(RichText::new("Um projeto da Cyberhex").color(CINZA).small());
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Cheio quando os amigos já conseguem entrar, vazado enquanto não.
+                ui.label(RichText::new(if p.sinal_ok { "Sala aberta" } else { "Abrindo a sala…" }).color(CINZA));
+                let (r, _) = ui.allocate_exact_size(egui::vec2(16.0, 12.0), Sense::hover());
+                lamina(ui, r, if p.sinal_ok { BRANCO } else { PRETO }, if p.sinal_ok { BRANCO } else { CINZA });
+            });
+        });
+    }
+
     fn placar(&mut self, ui: &mut egui::Ui, p: &Painel) {
         let Some(j) = &p.no_ar else {
-            ui.label(RichText::new("O que vamos assistir?").size(28.0).strong());
+            ui.label(forte("O que vamos assistir?", 29.0));
             return;
         };
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(principal("Parar")).clicked() {
+                if ui.button("Parar").clicked() {
                     let _ = self.tx.send(Evento::Parar);
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new(&j.app).size(28.0).strong()).truncate());
+                    ui.add(egui::Label::new(forte(j.nome(), 29.0)).truncate());
                 });
             });
         });
         let som = if p.com_audio { "com o som do app" } else { "sem som" };
-        ui.label(RichText::new(format!("No ar {som} · {:.0} fps · {:.1} Mbps por pessoa", p.fps, p.kbps as f32 / 1000.0)).color(APAGADO));
+        ui.label(RichText::new(format!("No ar {som}, {:.0} fps e {:.1} Mbps por pessoa", p.fps, p.kbps as f32 / 1000.0)).color(CINZA));
     }
 
     fn convite(&mut self, ui: &mut egui::Ui, p: &Painel) {
-        Frame::new().fill(GRADE).corner_radius(8).inner_margin(Margin::same(14)).show(ui, |ui| {
+        Frame::new().fill(CARVAO).inner_margin(Margin::same(14)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let recente = self.copiado.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
-            ui.horizontal(|ui| {
-                if ui.add(principal(if recente { "Link copiado" } else { "Copiar link da sala" })).clicked() {
-                    ui.ctx().copy_text(self.cfg.link(self.porta));
-                    self.copiado = Some(Instant::now());
-                }
-                let (cor, t) = if p.sinal_ok { (APAGADO, "sala aberta") } else { (PLACAR, "conectando a sala…") };
-                ui.label(RichText::new(t).color(cor));
-            });
-            if self.cfg.pagina.trim() == "local" {
-                ui.label(RichText::new("Com a página \"local\", o link só abre neste computador. Apague o endereço em Ajustes para convidar amigos.").color(PLACAR).small());
+            if principal(ui, if recente { "Link copiado" } else { "Copiar link da sala" }).clicked() {
+                ui.ctx().copy_text(self.cfg.link(self.porta));
+                self.copiado = Some(Instant::now());
             }
-            // A fileira de lugares: ocupados à esquerda, livres à direita.
+            if self.cfg.pagina.trim() == "local" {
+                aviso(ui, "Com a página \"local\", o link só abre neste computador. Apague o endereço em Ajustes para convidar amigos.");
+            }
+            // Lugares: cheio assiste, vazado está chegando, apagado está livre.
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.spacing_mut().item_spacing.x = 5.0;
                 for i in 0..self.cfg.max_espectadores {
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(24.0, 18.0), Sense::hover());
-                    let cor = match p.pessoas.get(i) {
-                        Some(x) if x.assistindo => CAMISA,
-                        Some(_) => PLACAR,
-                        None => GRADE_CLARA,
-                    };
-                    ui.painter().rect_filled(r, CornerRadius { nw: 5, ne: 5, sw: 2, se: 2 }, cor);
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(26.0, 16.0), Sense::hover());
+                    match p.pessoas.get(i) {
+                        Some(x) if x.assistindo => lamina(ui, r, BRANCO, BRANCO),
+                        Some(_) => lamina(ui, r, CARVAO, LILAS),
+                        None => lamina(ui, r, GRAFITE, GRAFITE),
+                    }
                 }
             });
             if p.pessoas.is_empty() {
-                ui.label(RichText::new("Ninguém chegou ainda.").color(APAGADO).small());
+                ui.label(RichText::new("Ninguém chegou ainda.").color(CINZA).small());
             }
             for x in &p.pessoas {
                 ui.horizontal(|ui| {
                     ui.label(&x.nome);
                     let t = if x.assistindo {
-                        format!("{:.0} ms · {:.1}% de perda", x.medicao.rtt_ms, x.medicao.perda * 100.0)
+                        format!("{:.0} ms de rede, {:.1}% de perda", x.medicao.rtt_ms, x.medicao.perda * 100.0)
                     } else if p.no_ar.is_some() {
                         "conectando".into()
                     } else {
                         "esperando começar".into()
                     };
-                    ui.label(RichText::new(t).color(APAGADO).small());
+                    ui.label(RichText::new(t).color(CINZA).small());
                 });
             }
         });
     }
 
     fn escolha(&mut self, ui: &mut egui::Ui, p: &Painel) {
-        ui.label(RichText::new(if p.no_ar.is_some() { "Trocar para" } else { "Escolha uma janela" }).size(17.0).strong());
+        ui.label(forte(if p.no_ar.is_some() { "Trocar para" } else { "Escolha uma janela" }, 18.0));
         let lista = self.janelas.lock().unwrap().clone();
         let janelas = match lista {
             Ok(v) => v,
             Err(e) => {
-                ui.label(RichText::new(format!("Não consegui listar as janelas: {e}")).color(PLACAR));
+                aviso(ui, &format!("Não consegui listar as janelas: {e}"));
                 return;
             }
         };
         if janelas.is_empty() {
-            ui.label(RichText::new("Nenhuma janela aberta. Abra o jogo e ele aparece aqui.").color(APAGADO));
+            ui.label(RichText::new("Nenhuma janela aberta. Abra o jogo e ele aparece aqui.").color(CINZA));
         }
         for j in &janelas {
             let atual = p.no_ar.as_ref().is_some_and(|a| a.id == j.id);
             let r = Frame::new()
-                .fill(if atual { GRADE_CLARA } else { GRADE })
-                .corner_radius(6)
+                .fill(if atual { GRAFITE } else { CARVAO })
+                .corner_radius(2)
                 .inner_margin(Margin::symmetric(14, 9))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.add(egui::Label::new(RichText::new(&j.titulo).strong()).truncate().selectable(false));
-                    ui.add(egui::Label::new(RichText::new(&j.app).color(APAGADO).small()).truncate().selectable(false));
+                    ui.add(egui::Label::new(forte(&j.titulo, 15.5)).truncate().selectable(false));
+                    ui.add(egui::Label::new(RichText::new(&j.app).color(CINZA).small()).truncate().selectable(false));
                 })
                 .response
                 .interact(Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &j.titulo));
             if r.hovered() || r.has_focus() || atual {
-                ui.painter().rect_stroke(r.rect, 6, Stroke::new(1.5, if atual { CAMISA } else { APAGADO }), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(r.rect, 2, Stroke::new(1.5, if atual { LILAS } else { CINZA }), egui::StrokeKind::Inside);
             }
             if r.clicked() && !atual {
                 let _ = self.tx.send(Evento::Transmitir(j.clone(), self.qualidade()));
@@ -238,31 +313,41 @@ impl App {
 
     fn ajustes(&mut self, ui: &mut egui::Ui, p: &Painel) {
         let antes = self.qualidade();
-        ui.horizontal_wrapped(|ui| {
-            let nome = ui.label(RichText::new("Resolução").color(APAGADO)).id;
-            let c = egui::ComboBox::from_id_salt("altura").width(64.0).selected_text(format!("{}p", self.cfg.altura_max)).show_ui(ui, |ui| {
-                for a in [720, 1080, 1440, 2160] {
-                    ui.selectable_value(&mut self.cfg.altura_max, a, format!("{a}p"));
-                }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                let nome = ui.label(RichText::new("Resolução").color(CINZA).small()).id;
+                let c = egui::ComboBox::from_id_salt("altura").width(84.0).selected_text(format!("{}p", self.cfg.altura_max)).show_ui(ui, |ui| {
+                    for a in [720, 1080, 1440, 2160] {
+                        ui.selectable_value(&mut self.cfg.altura_max, a, format!("{a}p"));
+                    }
+                });
+                c.response.labelled_by(nome);
             });
-            c.response.labelled_by(nome);
-            let nome = ui.label(RichText::new("Quadros").color(APAGADO)).id;
-            let c = egui::ComboBox::from_id_salt("fps").width(64.0).selected_text(format!("{} fps", self.cfg.fps)).show_ui(ui, |ui| {
-                for f in [30, 60, 120] {
-                    ui.selectable_value(&mut self.cfg.fps, f, format!("{f} fps"));
-                }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                let nome = ui.label(RichText::new("Quadros").color(CINZA).small()).id;
+                let c = egui::ComboBox::from_id_salt("fps").width(84.0).selected_text(format!("{} fps", self.cfg.fps)).show_ui(ui, |ui| {
+                    for f in [30, 60, 120] {
+                        ui.selectable_value(&mut self.cfg.fps, f, format!("{f} fps"));
+                    }
+                });
+                c.response.labelled_by(nome);
             });
-            c.response.labelled_by(nome);
-            let nome = ui.label(RichText::new("Qualidade").color(APAGADO)).id;
-            let c = egui::ComboBox::from_id_salt("kbps").width(74.0).selected_text(format!("{} Mbps", self.cfg.kbps / 1000)).show_ui(ui, |ui| {
-                for m in [3, 5, 8, 10, 15, 20, 30] {
-                    ui.selectable_value(&mut self.cfg.kbps, m * 1000, format!("{m} Mbps"));
-                }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                let nome = ui.label(RichText::new("Qualidade").color(CINZA).small()).id;
+                let c = egui::ComboBox::from_id_salt("kbps").width(84.0).selected_text(format!("{} Mbps", self.cfg.kbps / 1000)).show_ui(ui, |ui| {
+                    for m in [3, 5, 8, 10, 15, 20, 30] {
+                        ui.selectable_value(&mut self.cfg.kbps, m * 1000, format!("{m} Mbps"));
+                    }
+                });
+                c.response.labelled_by(nome);
             });
-            c.response.labelled_by(nome);
         });
         let n = p.pessoas.len().max(1) as u32;
-        ui.label(RichText::new(format!("Com {n} assistindo, usa até {} Mbps do seu upload.", n * self.cfg.kbps / 1000)).color(APAGADO).small());
+        ui.label(RichText::new(format!("Com {n} assistindo, usa até {} Mbps do seu upload.", n * self.cfg.kbps / 1000)).color(CINZA).small());
         if self.qualidade() != antes {
             self.salvar();
             if let Some(j) = &p.no_ar {
@@ -281,7 +366,7 @@ impl App {
                 }
                 if !self.trocar_link {
                     self.trocar_link = ui.button("Trocar o link da sala").clicked();
-                } else if ui.add(principal("Trocar e desconectar todos")).clicked() {
+                } else if principal(ui, "Trocar e desconectar todos").clicked() {
                     self.trocar_link = false;
                     self.cfg.segredo = novo_segredo();
                     self.salvar();
@@ -310,17 +395,32 @@ mod testes {
             painel: Arc::new(Mutex::new(painel)),
             janelas: Arc::new(Mutex::new(Ok(vec![j("1", "Team Fortress 2", "gamescope"), j("2", "Elden Ring", "steam_app_1245620")]))),
             copiado: None,
+        mago: None,
             trocar_link: false,
             _sala: None,
         };
         (app, rx)
     }
 
+    /// As fontes só valem no quadro seguinte ao que as instala.
+    fn janela(b: egui_kittest::HarnessBuilder<App>, a: App) -> Harness<'static, App> {
+        let mut vestida = false;
+        b.build_ui_state(
+            move |ui, a: &mut App| {
+                if std::mem::replace(&mut vestida, true) {
+                    a.desenhar(ui);
+                } else {
+                    vestir(ui.ctx());
+                }
+            },
+            a,
+        )
+    }
+
     #[test]
     fn um_clique_transmite_a_janela() {
         let (a, rx) = app(Painel::default());
-        let mut h = Harness::builder().with_size([560.0, 720.0]).build_ui_state(|ui, a: &mut App| a.desenhar(ui), a);
-        vestir(&h.ctx);
+        let mut h = janela(Harness::builder().with_size([560.0, 720.0]), a);
         h.run();
         h.get_by_role_and_label(egui::accesskit::Role::Button, "Elden Ring").click();
         h.run();
@@ -331,8 +431,7 @@ mod testes {
     fn botao_copia_o_link() {
         let (a, _rx) = app(Painel::default());
         let link = a.cfg.link(1);
-        let mut h = Harness::builder().with_size([560.0, 720.0]).build_ui_state(|ui, a: &mut App| a.desenhar(ui), a);
-        vestir(&h.ctx);
+        let mut h = janela(Harness::builder().with_size([560.0, 720.0]), a);
         h.run();
         h.get_by_label("Copiar link da sala").click();
         let mut copiou = false;
@@ -357,10 +456,15 @@ mod testes {
             sinal_ok: true,
             aviso: None,
         };
-        for (nome, p) in [("parado", Painel::default()), ("ao-vivo", ao_vivo)] {
+        let com_aviso = Painel { aviso: Some("falha na captura: a janela foi fechada".into()), ..Default::default() };
+        for (nome, p, tam) in [
+            ("parado", Painel { sinal_ok: true, ..Default::default() }, [560.0, 720.0]),
+            ("ao-vivo", ao_vivo.clone(), [560.0, 720.0]),
+            ("aviso", com_aviso, [560.0, 720.0]),
+            ("minima", ao_vivo, [420.0, 720.0]),
+        ] {
             let (a, _rx) = app(p);
-            let mut h = Harness::builder().with_size([560.0, 720.0]).wgpu().build_ui_state(|ui, a: &mut App| a.desenhar(ui), a);
-            vestir(&h.ctx);
+            let mut h = janela(Harness::builder().with_size(tam).wgpu(), a);
             h.run();
             h.render().unwrap().save(std::path::Path::new(&pasta).join(format!("{nome}.png"))).unwrap();
         }

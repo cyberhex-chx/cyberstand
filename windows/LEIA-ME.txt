@@ -1,7 +1,7 @@
-ARQUIBANCADA
+CYBERSTAND
 
 1. Extraia a pasta inteira (não rode de dentro do zip).
-2. Abra arquibancada.exe.
+2. Abra cyberstand.exe.
 3. Clique na janela do jogo e depois em "Copiar link da sala".
 4. Mande o link. Quem recebe assiste pelo navegador, sem instalar nada.
 
@@ -11,6 +11,6 @@ não tem assinatura digital: "Mais informações" > "Executar assim mesmo".
 Precisa do Windows 10 versão 2004 ou mais novo. Quem tem o link entra na sala
 e, por ser uma conexão direta, pode ver o seu endereço IP.
 
-Código: https://github.com/ignis-iso/arquibancada
+Código: https://github.com/cyberhex-chx/cyberstand
 Inclui bibliotecas do GStreamer (LGPL) e outras; licenças na pasta "licencas".
 Fontes do GStreamer: https://gstreamer.freedesktop.org/src/

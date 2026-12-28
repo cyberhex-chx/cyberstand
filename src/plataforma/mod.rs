@@ -38,6 +38,16 @@ pub struct Janela {
 pub const TESTE: &str = "teste";
 
 impl Janela {
+    /// Nome mostrado à sala. É o do programa, porque o título da janela pode ser
+    /// íntimo; o gamescope é exceção, já que o título dele é o nome do jogo.
+    pub fn nome(&self) -> &str {
+        if self.app == "gamescope" && !self.titulo.trim().is_empty() {
+            &self.titulo
+        } else {
+            &self.app
+        }
+    }
+
     pub fn de_teste() -> Self {
         Self { id: TESTE.into(), titulo: "Transmissão de teste".into(), app: "Teste".into(), pid: 0 }
     }
@@ -155,6 +165,14 @@ pub fn tamanho_de_saida(largura: u32, altura: u32, altura_max: u32) -> (u32, u32
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn nome_do_jogo_no_gamescope_e_do_programa_no_resto() {
+        let j = |app: &str, titulo: &str| Janela { app: app.into(), titulo: titulo.into(), ..Default::default() };
+        assert_eq!(j("gamescope", "Team Fortress 2").nome(), "Team Fortress 2");
+        assert_eq!(j("gamescope", "").nome(), "gamescope");
+        assert_eq!(j("discord", "conversa particular").nome(), "discord");
+    }
 
     /// Carimbos irregulares fazem o navegador esticar e cortar o som.
     #[test]

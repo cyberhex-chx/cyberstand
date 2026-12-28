@@ -142,11 +142,11 @@ fn rodar(raiz: u32, fonte: gst_app::AppSrc, parar: Arc<AtomicBool>) -> Result<()
 
     let fluxo = pw::stream::StreamRc::new(
         core.clone(),
-        "arquibancada",
+        "cyberstand",
         properties! {
             *pw::keys::MEDIA_TYPE => "Audio",
             *pw::keys::MEDIA_CATEGORY => "Capture",
-            *pw::keys::NODE_NAME => "arquibancada",
+            *pw::keys::NODE_NAME => "cyberstand",
             *pw::keys::NODE_LATENCY => "480/48000",
             *pw::keys::NODE_AUTOCONNECT => "false",
         },
