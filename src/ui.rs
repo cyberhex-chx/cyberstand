@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-// Tirada do logotipo da Cyberhex: roxo do chapéu, cinzas da barba, contorno branco.
+// Tirada do logotipo da cyberhex: roxo do chapéu, cinzas da barba, contorno branco.
 const PRETO: Color32 = Color32::from_rgb(0x0a, 0x08, 0x0d);
 const CARVAO: Color32 = Color32::from_rgb(0x17, 0x14, 0x1c);
 const GRAFITE: Color32 = Color32::from_rgb(0x2b, 0x26, 0x33);
@@ -195,12 +195,12 @@ impl App {
         });
         ui.horizontal(|ui| {
             let t = mago.resolution_vec2();
-            ui.add(egui::Image::new((mago.id(), t * (62.0 / t.y))).alt_text("Mago, símbolo da Cyberhex"));
+            ui.add(egui::Image::new((mago.id(), t * (62.0 / t.y))).alt_text("Mago, símbolo da cyberhex."));
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.add_space(8.0);
                 ui.label(forte("Cyberstand", 21.0));
-                ui.label(RichText::new("Um projeto da Cyberhex").color(CINZA).small());
+                ui.label(RichText::new("Um projeto da cyberhex").color(CINZA).small());
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // Cheio quando os amigos já conseguem entrar, vazado enquanto não.

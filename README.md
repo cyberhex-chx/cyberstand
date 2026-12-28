@@ -1,6 +1,6 @@
 # Cyberstand
 
-Um projeto da Cyberhex.
+Um projeto da cyberhex.
 
 Transmite uma janela ou jogo, só com o som dele, direto para os amigos (P2P).
 Eles assistem pelo navegador, por um link.
@@ -45,7 +45,7 @@ fechar. Preencha `turn` em `~/.config/cyberstand/config.json` para esses casos.
 
 ## Marca
 
-`marca/mago.svg` é o logotipo da Cyberhex; dele saem o ícone do Linux, o `.ico` e
+`marca/mago.svg` é o logotipo da cyberhex; dele saem o ícone do Linux, o `.ico` e
 a página. A fonte é a Saira (OFL, em `marca/fontes`). Quem usava o app com o nome
 antigo, Arquibancada, mantém os ajustes e o link da sala.
 
