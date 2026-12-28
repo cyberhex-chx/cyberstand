@@ -11,7 +11,7 @@ use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, RichText, Sense, 
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::Sender,
+        mpsc::{Receiver, Sender},
         Arc, Mutex, OnceLock,
     },
     time::{Duration, Instant},
@@ -40,6 +40,10 @@ struct App {
     copiado: Option<Instant>,
     mago: Option<egui::TextureHandle>,
     trocar_link: bool,
+    /// Links abertos no navegador ou no Discord.
+    convites: Receiver<String>,
+    /// Convite que chegou durante a nossa transmissão, à espera de resposta.
+    convite: Option<String>,
     /// Link de amigo sendo digitado.
     convidado: String,
     pintor: Arc<Mutex<Pintor>>,
@@ -59,7 +63,7 @@ struct App {
     _sala: Option<Sala>,
 }
 
-pub fn abrir(cfg: Config, porta: u16, link: Option<String>) -> Result<()> {
+pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> {
     let tela: Arc<OnceLock<egui::Context>> = Default::default();
     let sala = {
         // A janela só existe depois; até lá não há o que redesenhar.
@@ -70,9 +74,6 @@ pub fn abrir(cfg: Config, porta: u16, link: Option<String>) -> Result<()> {
             }
         }))?
     };
-    if link.is_some() {
-        sala.tx.send(Evento::Entrar(link))?;
-    }
     let janelas: Lista = Arc::new(Mutex::new(Ok(vec![])));
     let l = janelas.clone();
     std::thread::spawn(move || loop {
@@ -109,6 +110,8 @@ pub fn abrir(cfg: Config, porta: u16, link: Option<String>) -> Result<()> {
         copiado: None,
         mago: None,
         trocar_link: false,
+        convites,
+        convite: None,
         convidado: String::new(),
         pintor: Default::default(),
         ampliada: None,
@@ -144,7 +147,7 @@ pub fn abrir(cfg: Config, porta: u16, link: Option<String>) -> Result<()> {
 }
 
 fn escolha_do_discord(cfg: &Config, porta: u16) -> discord::Escolha {
-    discord::Escolha { mostrar: cfg.discord, link: cfg.discord_entrar.then(|| cfg.link(porta)) }
+    discord::Escolha { mostrar: cfg.discord, link: cfg.discord_entrar.then(|| crate::convite::que_prefere_o_app(&cfg.link(porta))) }
 }
 
 fn forte(t: impl Into<String>, tamanho: f32) -> RichText {
@@ -257,8 +260,52 @@ impl App {
         }
     }
 
+    fn receber_convites(&mut self, ui: &egui::Ui, p: &Painel) {
+        while let Ok(link) = self.convites.try_recv() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+            match self.cfg.ler_link(&link) {
+                // O link da própria sala, vindo do nosso perfil.
+                Ok((s, _)) if s == self.cfg.segredo && p.visita.is_none() => {}
+                Ok((s, _)) if p.visita.as_ref() == Some(&s) => {}
+                Ok(_) if p.no_ar.is_some() => {
+                    self.convite = Some(link);
+                    self.cheia(ui, false);
+                    self.painel_oculto = false;
+                }
+                _ => {
+                    let _ = self.tx.send(Evento::Entrar(Some(link)));
+                }
+            }
+        }
+    }
+
+    /// Trocar de sala leva a nossa transmissão junto; isso a pessoa decide.
+    fn convite_pendente(&mut self, ui: &mut egui::Ui, p: &Painel) {
+        if self.convite.is_none() {
+            return;
+        }
+        Frame::new().fill(CARVAO).stroke(Stroke::new(1.0, ROXO_VIVO)).inner_margin(Margin::same(14)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(forte("Entrar na sala do convite?", 15.5));
+            if p.no_ar.is_some() {
+                ui.add(egui::Label::new(RichText::new("Você está transmitindo: a transmissão sai desta sala e passa a aparecer na outra.").color(CINZA).small()).wrap());
+            }
+            ui.horizontal(|ui| {
+                if principal(ui, "Trocar de sala").clicked() {
+                    let _ = self.tx.send(Evento::Entrar(self.convite.take()));
+                }
+                if ui.button("Ficar aqui").clicked() {
+                    self.convite = None;
+                }
+            });
+        });
+        ui.add_space(4.0);
+    }
+
     fn desenhar(&mut self, ui: &mut egui::Ui) {
         let p = self.painel.lock().unwrap().clone();
+        self.receber_convites(ui, &p);
         let vendo: Vec<&Transmissao> = p.transmissoes.iter().filter(|t| t.vendo).collect();
         self.ampliada.take_if(|a| !vendo.iter().any(|t| t.id == *a));
         // Na primeira transmissão, a janela cresce para caber o vídeo.
@@ -311,6 +358,7 @@ impl App {
                 self.topo(ui, p);
                 ui.add_space(12.0);
                 self.placar(ui, p);
+                self.convite_pendente(ui, p);
                 self.novidade(ui, p);
                 if let Some(a) = &p.aviso {
                     aviso(ui, a);
@@ -741,6 +789,8 @@ mod testes {
             copiado: None,
         mago: None,
         trocar_link: false,
+        convites: std::sync::mpsc::channel().1,
+        convite: None,
         convidado: String::new(),
         pintor: Default::default(),
         ampliada: None,
@@ -839,6 +889,27 @@ mod testes {
         assert!(escolha_do_discord(&a.cfg, 1).link.is_some());
         a.cfg.discord_entrar = false;
         assert!(escolha_do_discord(&a.cfg, 1).link.is_none());
+    }
+
+    #[test]
+    fn convite_entra_direto_mas_pergunta_a_quem_transmite() {
+        let link = "cyberstand://sala/AAECAwQFBgcICQoLDA0ODw";
+        let abrir = |p: Painel| {
+            let (mut a, rx) = app(p);
+            let (tx, convites) = std::sync::mpsc::channel();
+            a.convites = convites;
+            tx.send(link.to_string()).unwrap();
+            let mut h = janela(Harness::builder().with_size([560.0, 900.0]), a);
+            h.run_steps(4);
+            (h, rx)
+        };
+        let (_h, rx) = abrir(Painel::default());
+        assert!(matches!(rx.try_recv(), Ok(Evento::Entrar(Some(l))) if l == link));
+        let (mut h, rx) = abrir(Painel { no_ar: Some(Janela::de_teste()), ..Default::default() });
+        assert!(rx.try_recv().is_err(), "não troca de sala sem perguntar");
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Trocar de sala").click();
+        h.run_steps(3);
+        assert!(matches!(rx.try_recv(), Ok(Evento::Entrar(Some(l))) if l == link));
     }
 
     /// Gera imagens da interface sem abrir janela: ARQ_IMAGENS=/pasta cargo test

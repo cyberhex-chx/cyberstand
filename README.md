@@ -55,6 +55,9 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
 - **Discord:** fala com o Discord de desktop pelo canal local dele. O botão publica
   o link da sala no perfil, então vem desligado (`src/discord.rs`).
 
+- **Links `cyberstand://sala/<segredo>`:** o instalador e o AppImage os registram.
+  Se o app já está aberto, a nova cópia repassa o link a ele (`src/convite.rs`).
+
 ## Limites
 
 Se as duas pontas estiverem atrás de NAT simétrico/CGNAT sem IPv6, o P2P pode não

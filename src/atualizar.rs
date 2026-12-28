@@ -53,6 +53,15 @@ impl Instalacao {
     }
 }
 
+/// O arquivo AppImage de onde estamos rodando, se for o caso.
+#[cfg(target_os = "linux")]
+pub fn appimage() -> Option<PathBuf> {
+    match Instalacao::atual() {
+        Instalacao::AppImage(a) => Some(a),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Pacote {
     versao: String,

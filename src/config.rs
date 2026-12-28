@@ -90,7 +90,7 @@ fn migrar(pasta: &Path) -> Result<()> {
     c.salvar_em(&nova)
 }
 
-fn caminho() -> PathBuf {
+pub fn caminho() -> PathBuf {
     std::env::var_os("CYBERSTAND_CONFIG").map(PathBuf::from).unwrap_or_else(|| {
         dirs::config_dir().unwrap_or_default().join("cyberstand/config.json")
     })
@@ -124,7 +124,11 @@ impl Config {
 
     /// Lê o link que um amigo mandou: o segredo da sala e os brokers dela.
     pub fn ler_link(&self, link: &str) -> Result<(String, Vec<Broker>)> {
-        let resto = link.trim().rsplit_once('#').map(|(_, r)| r).unwrap_or(link.trim());
+        let link = link.trim();
+        let resto = match link.strip_prefix(crate::convite::ESQUEMA) {
+            Some(r) => r.trim_end_matches('/'),
+            None => link.rsplit_once('#').map_or(link, |(_, r)| r),
+        };
         let mut partes = resto.split('&');
         let segredo = partes.next().unwrap_or_default().to_string();
         if !URL_SAFE_NO_PAD.decode(&segredo).is_ok_and(|b| b.len() == 16) {

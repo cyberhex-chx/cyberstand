@@ -37,6 +37,12 @@ Source: "pacote\cyberstand\*"; DestDir: "{app}"; Flags: recursesubdirs ignorever
 [Icons]
 Name: "{autoprograms}\cyberstand"; Filename: "{app}\cyberstand.exe"
 Name: "{autodesktop}\cyberstand"; Filename: "{app}\cyberstand.exe"; Tasks: atalho
+[Registry]
+; O navegador entrega os links cyberstand:// ao app.
+Root: HKCU; Subkey: "Software\Classes\cyberstand"; ValueType: string; ValueData: "URL:cyberstand"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\cyberstand"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\cyberstand\DefaultIcon"; ValueType: string; ValueData: "{app}\cyberstand.exe,0"
+Root: HKCU; Subkey: "Software\Classes\cyberstand\shell\open\command"; ValueType: string; ValueData: """{app}\cyberstand.exe"" ""%1"""
 [Run]
 Filename: "{app}\cyberstand.exe"; Description: "Abrir o cyberstand."; Flags: nowait postinstall skipifsilent
 ; O próprio app chama o instalador ao se atualizar e pede para ser reaberto.

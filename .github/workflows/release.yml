@@ -120,6 +120,7 @@ jobs:
           d="$(cygpath "$LOCALAPPDATA")/Programs/cyberstand"
           export CYBERSTAND_CONFIG=$RUNNER_TEMP/d.json
           "$d/cyberstand.exe" --listar | head -3
+          reg query 'HKCU\Software\Classes\cyberstand\shell\open\command' | grep -F 'cyberstand.exe" "%1"'
           # Atualiza de verdade, com este mesmo instalador fazendo papel de versão nova.
           h=$(sha256sum cyberstand-windows-x64.exe | cut -d' ' -f1)
           echo '{"tag_name":"v99.0.0","assets":[{"name":"cyberstand-windows-x64.exe","digest":"sha256:'$h'","browser_download_url":"http://127.0.0.1:8123/cyberstand-windows-x64.exe"}]}' > latest.json
@@ -131,6 +132,7 @@ jobs:
           sleep 5; "$d/cyberstand.exe" --versao | cat
           "$d/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART; sleep 5
           [ ! -e "$d/cyberstand.exe" ]
+          ! reg query 'HKCU\Software\Classes\cyberstand'
       - uses: actions/upload-artifact@v4
         with:
           name: windows

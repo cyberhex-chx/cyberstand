@@ -14,7 +14,7 @@ use std::{
 };
 
 /// Aplicativo da cyberhex. no portal do Discord. É público, não é uma senha.
-const APLICATIVO: &str = "";
+const APLICATIVO: &str = "1587186228200079362";
 const IMAGEM: &str = "https://cyberhex-chx.github.io/cyberstand/mago.png";
 
 pub fn aplicativo() -> Option<String> {

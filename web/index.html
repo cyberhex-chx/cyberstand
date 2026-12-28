@@ -41,6 +41,7 @@ button:focus-visible{outline:0;box-shadow:inset 0 0 0 3px #fff}
 #fala{position:relative;max-width:31rem}
 h1{font-size:clamp(2.1rem,5vw,4.1rem);line-height:1.04;letter-spacing:-.025em;margin:0;text-wrap:balance}
 #detalhe{color:var(--cinza);margin:.8rem 0 1.4rem;max-width:42ch}
+#ponte{color:var(--cinza);margin:1rem 0 0}#ponte a{color:var(--lilas);font-weight:700}
 form{display:flex;gap:.6rem;flex-wrap:wrap}
 input:not([type=range]){background:var(--carvao);border:1px solid #766e82;border-radius:2px;padding:.6rem .85rem;width:15rem;max-width:100%}
 input::placeholder{color:var(--cinza)}
@@ -96,6 +97,7 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
       <input id="nome" maxlength="24" autocomplete="nickname" placeholder="Seu nome" aria-label="Seu nome" required>
       <button>Entrar</button>
     </form>
+    <p id="ponte" hidden>Tem o cyberstand. instalado? <a id="noapp">Abrir no app</a></p>
     <div id="escolha" class="lista" hidden></div>
     <div id="gente" hidden><span id="laminas" aria-hidden="true"></span><span id="quantos"></span></div>
   </div>
@@ -457,11 +459,26 @@ setInterval(() => {
   if (!fontes.size && Date.now() - ultimoSinal > 12000) dizer('Sala fechada', 'Ninguém está com a sala aberta agora. Deixe esta página aberta: ela entra sozinha.', true);
 }, 4000);
 
-function entrar(n) { nome = n; try { localStorage.nome = n; } catch {} eu = aleatorio(); $('entrar').hidden = true; dizer('Procurando a sala', 'Só um instante.'); ultimoSinal = Date.now(); preparar().catch(() => dizer('Link incompleto', 'Peça o link de novo para quem está transmitindo.', true)); }
+/* O app instalado registra cyberstand://. O navegador não conta se ele existe,
+   então a entrada por aqui continua na tela enquanto tentamos. */
+const doApp = 'cyberstand://sala/' + partes.join('&'), celular = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+function abrirNoApp() {
+  dizer('Abrindo no app', 'Não abriu? Assista por aqui mesmo.');
+  // Sem app, o Firefox trocaria a página por um erro; no quadro ele só ignora.
+  if (/Firefox/.test(navigator.userAgent)) { const q = document.createElement('iframe'); q.hidden = true; q.src = doApp; document.body.append(q); setTimeout(() => q.remove(), 3000); }
+  else location.href = doApp;
+}
+function entrar(n) { $('ponte').hidden = true; nome = n; try { localStorage.nome = n; } catch {} eu = aleatorio(); $('entrar').hidden = true; dizer('Procurando a sala', 'Só um instante.'); ultimoSinal = Date.now(); preparar().catch(() => dizer('Link incompleto', 'Peça o link de novo para quem está transmitindo.', true)); }
 $('entrar').onsubmit = e => { e.preventDefault(); const n = $('nome').value.trim(); if (n) entrar(n); };
 try { $('nome').value = localStorage.nome || ''; } catch {}
 if (!segredo) { $('entrar').hidden = true; dizer('Falta o link da sala', 'Abra esta página pelo link que seu amigo mandou.', true); }
 else if (!crypto.subtle) { $('entrar').hidden = true; dizer('Página sem HTTPS', 'O navegador só libera a sala em endereços https ou no próprio computador.', true); }
+else if (!celular) {
+  $('ponte').hidden = false; $('noapp').href = doApp;
+  $('noapp').onclick = e => { e.preventDefault(); abrirNoApp(); };
+  // Quem vem do Discord vai para o app, se tiver.
+  if (new URLSearchParams(location.search).has('app')) abrirNoApp();
+}
 </script>
 </body>
 </html>

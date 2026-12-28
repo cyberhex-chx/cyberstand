@@ -10,6 +10,7 @@ Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Copiar link da s
 **Novidades**
 - O app se atualiza sozinho: baixa a versão nova quando você não está transmitindo nem assistindo e instala ao fechar. Dá para desligar em Ajustes.
 - Atividade no Discord, com botão para entrar na sala. Vem desligada; ligue em Ajustes.
+- O botão do Discord e "Abrir no app", na página da sala, abrem o app de quem tem; os outros seguem no navegador.
 
 Esta é a última versão que precisa ser instalada à mão. Para transmitir na sala de um amigo, todos precisam da 0.3 ou mais nova.
 

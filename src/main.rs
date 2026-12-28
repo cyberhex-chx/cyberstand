@@ -3,6 +3,7 @@
 mod assistir;
 mod atualizar;
 mod config;
+mod convite;
 mod discord;
 mod espectador;
 mod palco;
@@ -15,21 +16,53 @@ use anyhow::{anyhow, Result};
 use config::Config;
 use plataforma::Qualidade;
 use sala::{Evento, Sala};
+use std::{
+    io::Read,
+    sync::mpsc::{channel, Sender},
+};
 
 /// Serve a página do espectador só para este computador, para conferir a
-/// própria transmissão antes de publicar a página.
-fn servir_pagina() -> Result<u16> {
+/// própria transmissão antes de publicar a página. Também recebe os links que
+/// outra cópia do app repassa, com o código que só ela conhece.
+fn servir_pagina(convites: Option<(String, Sender<String>)>) -> Result<u16> {
     let s = tiny_http::Server::http("127.0.0.1:47800")
         .or_else(|_| tiny_http::Server::http("127.0.0.1:0"))
         .map_err(|e| anyhow!("página local: {e}"))?;
     let porta = s.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
     std::thread::spawn(move || {
-        for r in s.incoming_requests() {
+        for mut r in s.incoming_requests() {
+            if r.url() == "/entrar" {
+                let certo = convites.as_ref().is_some_and(|(c, _)| r.headers().iter().any(|h| h.field.equiv("X-Cyberstand") && h.value.as_str() == c));
+                let mut link = String::new();
+                let lido = certo && r.as_reader().take(4096).read_to_string(&mut link).is_ok();
+                if let (true, Some((_, tx))) = (lido, &convites) {
+                    let _ = tx.send(link);
+                }
+                let _ = r.respond(tiny_http::Response::empty(if lido { 204 } else { 403 }));
+                continue;
+            }
             let h = tiny_http::Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap();
             let _ = r.respond(tiny_http::Response::from_string(include_str!("../web/index.html")).with_header(h));
         }
     });
     Ok(porta)
+}
+
+fn abrir_janela(link: Option<String>) -> Result<()> {
+    let cfg = Config::carregar()?;
+    if link.as_ref().is_some_and(|l| convite::repassar(l)) {
+        return Ok(());
+    }
+    let codigo = config::novo_segredo();
+    let (tx, convites) = channel();
+    if let Some(l) = link {
+        tx.send(l)?;
+    }
+    let porta = servir_pagina(Some((codigo.clone(), tx)))?;
+    if let Err(e) = convite::anotar(porta, &codigo).and_then(|_| convite::registrar()) {
+        eprintln!("links do navegador: {e:#}");
+    }
+    ui::abrir(cfg, porta, convites)
 }
 
 /// No pacote do Windows, os plugins do GStreamer ficam ao lado do programa.
@@ -97,7 +130,7 @@ fn executar() -> Result<()> {
         Some("--transmitir") => {
             let alvo = args.get(1).ok_or_else(|| anyhow!("uso: --transmitir <app ou título>"))?;
             let cfg = Config::carregar()?;
-            let porta = servir_pagina()?;
+            let porta = servir_pagina(None)?;
             let j = achar(alvo)?;
             println!("{}", cfg.link(porta));
             let q = Qualidade { altura_max: cfg.altura_max, fps: cfg.fps, kbps: cfg.kbps };
@@ -149,8 +182,9 @@ fn executar() -> Result<()> {
             Ok(())
         }
         // Abre já dentro da sala do link.
-        Some(link) if link.contains('#') => ui::abrir(Config::carregar()?, servir_pagina()?, args.first().cloned()),
+        Some(link) if convite::e_convite(&Config::carregar()?, link) => abrir_janela(args.first().cloned()),
+        Some(a) if a.starts_with("cyberstand:") => Err(anyhow!("este link não é de uma sala do cyberstand")),
         Some(a) => Err(anyhow!("opção desconhecida: {a} (use --listar ou --transmitir)")),
-        None => ui::abrir(Config::carregar()?, servir_pagina()?, None),
+        None => abrir_janela(None),
     }
 }
