@@ -134,7 +134,7 @@ impl Captura {
         gst::Element::link_many([vb.upcast_ref(), &parse, saida.upcast_ref::<gst::Element>()])?;
 
         // Sem áudio ainda dá para transmitir; o painel mostra a falta.
-        let audio = if teste { plataforma::audio_de_teste() } else { plataforma::montar_audio(j, parar.clone()) };
+        let audio = if teste { plataforma::audio_de_teste(parar.clone()) } else { plataforma::montar_audio(j, parar.clone()) };
         let audio = audio.unwrap_or_else(|e| {
             eprintln!("áudio indisponível: {e:#}");
             None
@@ -185,7 +185,9 @@ impl Captura {
             return;
         }
         self.kbps = kbps;
-        e.set_property("bitrate", kbps);
+        // O openh264enc é o único que mede em bits por segundo.
+        let unidade = if e.factory().is_some_and(|f| f.name() == "openh264enc") { 1000 } else { 1 };
+        e.set_property("bitrate", kbps * unidade);
         if e.find_property("vbv-buffer-size").is_some() {
             e.set_property("vbv-buffer-size", kbps * 5 / 2 / self.q.fps);
         }

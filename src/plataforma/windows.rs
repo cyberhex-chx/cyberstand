@@ -1,7 +1,7 @@
 //! Captura no Windows: janela por Windows Graphics Capture e som por WASAPI
 //! process loopback (Windows 10 2004 ou mais novo), tudo em memória D3D11.
 
-use super::{tamanho_de_saida, Janela, Qualidade};
+use super::{elemento, openh264, tamanho_de_saida, OPUS, Janela, Qualidade};
 use anyhow::{bail, Result};
 use std::{
     ffi::c_void,
@@ -71,22 +71,42 @@ pub fn listar() -> Result<Vec<Janela>> {
 /// GStreamer quando a placa correspondente existe.
 fn encoder(q: Qualidade) -> Result<String> {
     let tem = |n: &str| gst::ElementFactory::find(n).is_some();
-    let k = q.kbps;
-    let vbv = k * 5 / 2 / q.fps;
-    Ok(if tem("nvd3d11h264enc") {
-        format!(
-            "nvd3d11h264enc name=enc preset=p4 tune=ultra-low-latency zero-reorder-delay=true rc-mode=cbr \
-             bitrate={k} vbv-buffer-size={vbv} gop-size=-1 b-frames=0 spatial-aq=true repeat-sequence-header=true"
-        )
-    } else if tem("amfh264enc") {
-        format!("amfh264enc name=enc usage=ultra-low-latency rate-control=cbr bitrate={k} gop-size=1024")
-    } else if tem("qsvh264enc") {
-        format!("qsvh264enc name=enc low-latency=true rate-control=cbr bitrate={k} gop-size=1024 b-frames=0")
-    } else if tem("mfh264enc") {
-        format!("mfh264enc name=enc low-latency=true rc-mode=cbr bitrate={k} gop-size=1024 bframes=0")
+    let s = |v: &str| v.to_string();
+    let (k, vbv) = (q.kbps.to_string(), (q.kbps * 5 / 2 / q.fps).to_string());
+    let comum = [("name", s("enc")), ("bitrate", k), ("b-frames", s("0")), ("bframes", s("0")), ("low-latency", s("true"))];
+    let com = |extra: &[(&'static str, String)]| [&comum[..], extra].concat();
+    if tem("nvd3d11h264enc") {
+        return elemento(
+            "nvd3d11h264enc",
+            &com(&[
+                ("preset", s("p4")),
+                ("tune", s("ultra-low-latency")),
+                ("zero-reorder-delay", s("true")),
+                ("zerolatency", s("true")),
+                ("rc-mode", s("cbr")),
+                ("rate-control", s("cbr")),
+                ("vbv-buffer-size", vbv),
+                ("gop-size", s("-1")),
+                ("spatial-aq", s("true")),
+                ("repeat-sequence-header", s("true")),
+            ]),
+        );
+    }
+    if tem("amfh264enc") {
+        return elemento("amfh264enc", &com(&[("usage", s("ultra-low-latency")), ("rate-control", s("cbr")), ("gop-size", s("1024"))]));
+    }
+    if tem("qsvh264enc") {
+        return elemento("qsvh264enc", &com(&[("rate-control", s("cbr")), ("gop-size", s("1024"))]));
+    }
+    // Daqui para baixo pode não haver GPU de vídeo: entregar em memória comum.
+    let enc = if tem("mfh264enc") {
+        elemento("mfh264enc", &com(&[("rc-mode", s("cbr")), ("gop-size", s("1024"))]))?
+    } else if tem("openh264enc") {
+        openh264(q)?
     } else {
         bail!("nenhum encoder H.264 disponível");
-    })
+    };
+    Ok(format!("d3d11download ! video/x-raw,format=NV12 ! {enc}"))
 }
 
 pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar: impl FnOnce(String) + Send + 'static) -> Result<gst::Bin> {
@@ -106,9 +126,17 @@ pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar:
     // Se a janela mudar de tamanho, a imagem é encaixada com bordas.
     let bin = gst::parse::bin_from_description(
         &format!(
-            "d3d11screencapturesrc capture-api=wgc window-handle={id} show-cursor=true show-border=false ! \
-             video/x-raw(memory:D3D11Memory),framerate={}/1 ! d3d11convert add-borders=true ! \
+            "{} ! video/x-raw(memory:D3D11Memory),framerate={}/1 ! d3d11convert add-borders=true ! \
              video/x-raw(memory:D3D11Memory),format=NV12,width={l},height={a},pixel-aspect-ratio=1/1 ! {}",
+            elemento(
+                "d3d11screencapturesrc",
+                &[
+                    ("capture-api", "wgc".into()),
+                    ("window-handle", id.to_string()),
+                    ("show-cursor", "true".into()),
+                    ("show-border", "false".into()),
+                ],
+            )?,
             q.fps,
             encoder(q)?
         ),
@@ -129,10 +157,15 @@ pub fn montar_audio(j: &Janela, _parar: Arc<AtomicBool>) -> Result<Option<gst::B
     Ok(Some(gst::parse::bin_from_description(
         &format!(
             "wasapi2src loopback=true loopback-mode=include-process-tree loopback-target-pid={} low-latency=true ! \
-             queue max-size-time=100000000 leaky=downstream ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! \
-             opusenc bitrate=160000 audio-type=restricted-lowdelay frame-size=10",
+             queue max-size-time=100000000 leaky=downstream ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! {OPUS}",
             j.pid
         ),
         true,
     )?))
+}
+
+/// O programa não tem console no Windows; sem isto um erro ao abrir seria mudo.
+pub fn mostrar_erro(texto: &str) {
+    use windows::{core::HSTRING, Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR}};
+    unsafe { MessageBoxW(None, &HSTRING::from(texto), &HSTRING::from("Arquibancada"), MB_ICONERROR) };
 }

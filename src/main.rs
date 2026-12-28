@@ -28,7 +28,33 @@ fn servir_pagina() -> Result<u16> {
     Ok(porta)
 }
 
+/// No pacote do Windows, os plugins do GStreamer ficam ao lado do programa.
+#[cfg(windows)]
+fn usar_plugins_do_pacote() {
+    let Some(p) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("plugins"))) else { return };
+    if p.is_dir() {
+        let registro = dirs::cache_dir().unwrap_or_default().join("arquibancada");
+        let _ = std::fs::create_dir_all(&registro);
+        // Seguro: nenhuma outra thread existe ainda.
+        unsafe {
+            std::env::set_var("GST_PLUGIN_SYSTEM_PATH_1_0", &p);
+            std::env::set_var("GST_PLUGIN_PATH_1_0", "");
+            std::env::set_var("GST_REGISTRY_1_0", registro.join("plugins.bin"));
+            std::env::set_var("GST_REGISTRY_FORK", "no");
+        }
+    }
+}
+
 fn main() -> Result<()> {
+    let r = executar();
+    #[cfg(windows)]
+    if let (Err(e), None) = (&r, std::env::args().nth(1)) {
+        plataforma::mostrar_erro(&format!("Não foi possível abrir: {e:#}"));
+    }
+    r
+}
+
+fn executar() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(target_os = "linux")]
     if std::env::var_os("GST_GL_PLATFORM").is_none() {
@@ -39,6 +65,8 @@ fn main() -> Result<()> {
             std::env::set_var("GST_GL_WINDOW", "surfaceless");
         }
     }
+    #[cfg(windows)]
+    usar_plugins_do_pacote();
     gst::init()?;
 
     match args.first().map(String::as_str) {

@@ -2,7 +2,7 @@
 //! de som dos processos da janela. As ligações são extras, então o jogador
 //! continua ouvindo normalmente. Sons criados no meio da partida entram sozinhos.
 
-use super::Janela;
+use super::{Janela, OPUS, SOM};
 use anyhow::Result;
 use gst::prelude::*;
 use pipewire as pw;
@@ -86,12 +86,7 @@ pub fn montar_audio(j: &Janela, parar: Arc<AtomicBool>) -> Result<Option<gst::Bi
     if j.pid == 0 {
         return Ok(None);
     }
-    let bin = gst::parse::bin_from_description(
-        "appsrc name=som is-live=true format=time do-timestamp=true max-time=100000000 leaky-type=downstream \
-         caps=audio/x-raw,format=F32LE,rate=48000,channels=2,layout=interleaved ! audioconvert ! \
-         opusenc bitrate=160000 audio-type=restricted-lowdelay frame-size=10",
-        true,
-    )?;
+    let bin = gst::parse::bin_from_description(&format!("{SOM} ! {OPUS}"), true)?;
     let fonte = bin.by_name("som").unwrap().downcast::<gst_app::AppSrc>().unwrap();
     let raiz = raiz_do_app(j.pid);
     std::thread::Builder::new().name("audio".into()).spawn(move || {

@@ -171,9 +171,11 @@ async function atender(sdp) {
   const midia = new MediaStream(); $('v').srcObject = midia;
   p.ontrack = e => {
     midia.addTrack(e.track);
-    // Jogo ao vivo: o menor buffer possível em vez de folga contra oscilações.
-    try { e.receiver.jitterBufferTarget = 0; } catch {}
-    try { e.receiver.playoutDelayHint = 0; } catch {}
+    // Na imagem, o menor buffer possível. No som, uma folga curta: na internet
+    // os pacotes chegam irregulares e um buffer zerado vira estalo.
+    const folga = e.track.kind === 'audio' ? 60 : 0;
+    try { e.receiver.jitterBufferTarget = folga; } catch {}
+    try { e.receiver.playoutDelayHint = folga / 1000; } catch {}
   };
   p.onicecandidate = e => e.candidate && e.candidate.candidate && enviar({t: 'ice', m: e.candidate.sdpMLineIndex, c: e.candidate.candidate});
   p.onconnectionstatechange = () => {

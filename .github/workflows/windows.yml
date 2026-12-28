@@ -1,0 +1,86 @@
+name: Windows
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  GST_VERSAO: 1.28.10
+  AWS_LC_SYS_PREBUILT_NASM: 1
+jobs:
+  pacote:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/cache@v4
+        id: gst
+        with:
+          path: C:\gst
+          key: gst-${{ env.GST_VERSAO }}
+      - name: Instalar GStreamer
+        if: steps.gst.outputs.cache-hit != 'true'
+        run: |
+          f=gstreamer-1.0-msvc-x86_64-$GST_VERSAO.exe
+          u=https://gstreamer.freedesktop.org/data/pkg/windows/$GST_VERSAO/msvc/$f
+          curl -sSfLO $u && curl -sSfLO $u.sha256sum
+          sha256sum -c $f.sha256sum
+          powershell -Command "Start-Process -Wait ./$f -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TYPE=full','/DIR=C:\gst'"
+      - name: Localizar GStreamer
+        run: |
+          pc=$(find /c/gst -name gstreamer-webrtc-1.0.pc | head -1)
+          [ -n "$pc" ] || { find /c/gst -maxdepth 3 | head -50; exit 1; }
+          raiz=$(cygpath -m "$(dirname "$pc")/../..")
+          echo "GST=$raiz" >> $GITHUB_ENV
+          echo "PKG_CONFIG_PATH=$raiz/lib/pkgconfig" >> $GITHUB_ENV
+          [ -f "$raiz/bin/pkg-config.exe" ] && echo "PKG_CONFIG=$raiz/bin/pkg-config.exe" >> $GITHUB_ENV
+          ls "$raiz"
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - name: Testes
+        run: PATH="$(cygpath "$GST")/bin:$PATH" cargo test --locked
+      - name: Empacotar
+        run: |
+          pip install -q pefile
+          python windows/empacotar.py target/release/arquibancada.exe "$GST" pacote/Arquibancada
+      - name: Transmitir do pacote e assistir no Edge
+        run: |
+          export ARQUIBANCADA_CONFIG=$RUNNER_TEMP/a.json
+          echo '{"pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $ARQUIBANCADA_CONFIG
+          mv /c/gst /c/gst-fora   # o pacote precisa bastar sozinho
+          pacote/Arquibancada/arquibancada.exe --transmitir teste > t.log 2>&1 &
+          sleep 8
+          r=0; node testes/navegador.mjs "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "$(grep -m1 ^http t.log)" || r=1
+          taskkill //F //IM arquibancada.exe; tail -5 t.log
+          mv /c/gst-fora /c/gst
+          exit $r
+      - name: Capturar uma janela real
+        continue-on-error: true
+        run: |
+          export ARQUIBANCADA_CONFIG=$RUNNER_TEMP/b.json
+          echo '{"pagina":"local","altura_max":480,"fps":30,"kbps":2000}' > $ARQUIBANCADA_CONFIG
+          notepad.exe & sleep 4
+          pacote/Arquibancada/arquibancada.exe --listar
+          pacote/Arquibancada/arquibancada.exe --transmitir notepad > j.log 2>&1 &
+          sleep 8
+          r=0; node testes/navegador.mjs "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "$(grep -m1 ^http j.log)" --sem-som || r=1
+          taskkill //F //IM arquibancada.exe; head -5 j.log; tail -5 j.log
+          exit $r
+      - name: Compactar
+        run: cd pacote && 7z a -mx=7 ../arquibancada-windows-x64.zip Arquibancada && ls -l ..
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: arquibancada-windows-x64.zip
+      - name: Publicar release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" arquibancada-windows-x64.zip --title "Arquibancada $GITHUB_REF_NAME" --notes-file windows/NOTAS.md

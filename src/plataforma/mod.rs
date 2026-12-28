@@ -3,6 +3,14 @@
 //!
 //! Cada sistema exporta `listar`, `montar_video` e `montar_audio`.
 
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -35,9 +43,49 @@ impl Janela {
     }
 }
 
+/// Descreve um elemento só com as opções que a versão instalada conhece. Os
+/// encoders mudam nomes de opções entre placas e versões do GStreamer, e uma
+/// opção desconhecida impediria a transmissão.
+pub fn elemento(nome: &str, opcoes: &[(&str, String)]) -> anyhow::Result<String> {
+    use gst::{glib, prelude::*};
+    let e = gst::ElementFactory::make(nome).build()?;
+    let mut d = nome.to_string();
+    for (k, v) in opcoes {
+        let Some(p) = e.find_property(k) else { continue };
+        if let Some(c) = glib::EnumClass::with_type(p.value_type()) {
+            if c.value_by_nick(v).is_none() {
+                continue;
+            }
+        }
+        d += &format!(" {k}={v}");
+    }
+    Ok(d)
+}
+
+/// Encoder por software incluído no pacote do Windows; último recurso.
+pub fn openh264(q: Qualidade) -> anyhow::Result<String> {
+    let s = |v: &str| v.to_string();
+    let e = elemento(
+        "openh264enc",
+        &[
+            ("name", s("enc")),
+            ("bitrate", (q.kbps * 1000).to_string()),
+            ("rate-control", s("bitrate")),
+            ("usage-type", s("screen")),
+            ("complexity", s("low")),
+            ("gop-size", s("1024")),
+            ("multi-thread", s("0")),
+        ],
+    )?;
+    Ok(format!("videoconvert ! video/x-raw,format=I420 ! {e}"))
+}
+
 pub fn video_de_teste(q: Qualidade) -> anyhow::Result<gst::Bin> {
-    let enc = if gst::ElementFactory::find("nvh264enc").is_some() {
+    let tem = |n: &str| gst::ElementFactory::find(n).is_some();
+    let enc = if tem("nvh264enc") {
         format!("nvh264enc name=enc preset=p4 tune=ultra-low-latency zerolatency=true rc-mode=cbr bitrate={} gop-size=-1 repeat-sequence-header=true", q.kbps)
+    } else if tem("openh264enc") {
+        openh264(q)?
     } else {
         format!("x264enc name=enc tune=zerolatency speed-preset=veryfast bitrate={} key-int-max=1024", q.kbps)
     };
@@ -48,12 +96,42 @@ pub fn video_de_teste(q: Qualidade) -> anyhow::Result<gst::Bin> {
     )?)
 }
 
-pub fn audio_de_teste() -> anyhow::Result<Option<gst::Bin>> {
-    Ok(Some(gst::parse::bin_from_description(
-        "audiotestsrc is-live=true volume=0.05 freq=440 samplesperbuffer=480 ! audio/x-raw,rate=48000,channels=2 ! \
-         audioconvert ! opusenc bitrate=160000 audio-type=restricted-lowdelay frame-size=10",
-        true,
-    )?))
+/// De som cru a Opus, igual em todos os sistemas. `perfect-timestamp` data os
+/// pacotes pela contagem de amostras; pela hora de chegada, que oscila alguns
+/// milissegundos, o navegador estica e corta o som para compensar.
+pub const OPUS: &str = "audioconvert ! opusenc perfect-timestamp=true bitrate=160000 audio-type=restricted-lowdelay frame-size=10";
+
+/// Entrada de som cru empurrado pelo app em blocos, como o PipeWire entrega.
+pub const SOM: &str = "appsrc name=som is-live=true format=time do-timestamp=true max-time=100000000 leaky-type=downstream \
+    caps=audio/x-raw,format=F32LE,rate=48000,channels=2,layout=interleaved";
+
+/// Tom de 440 Hz em blocos de 256 amostras com atraso irregular, como numa
+/// placa de som real. Um relógio perfeito esconderia defeitos de cadência.
+pub fn audio_de_teste(parar: Arc<AtomicBool>) -> anyhow::Result<Option<gst::Bin>> {
+    use gst::prelude::*;
+    const BLOCO: u64 = 256;
+    let bin = gst::parse::bin_from_description(&format!("{SOM} ! {OPUS}"), true)?;
+    let fonte = bin.by_name("som").unwrap().downcast::<gst_app::AppSrc>().unwrap();
+    std::thread::spawn(move || {
+        let inicio = Instant::now();
+        for n in 0u64.. {
+            let atraso = Duration::from_micros(rand::random::<u64>() % 4000);
+            let hora = inicio + Duration::from_nanos(n * BLOCO * 1_000_000_000 / 48_000) + atraso;
+            std::thread::sleep(hora.saturating_duration_since(Instant::now()));
+            if parar.load(Ordering::Relaxed) {
+                break;
+            }
+            let mut b = Vec::with_capacity(BLOCO as usize * 8);
+            for i in 0..BLOCO {
+                let t = ((n * BLOCO + i) % 48_000) as f32 / 48_000.0;
+                let v = (t * 440.0 * std::f32::consts::TAU).sin() * 0.05;
+                b.extend(v.to_le_bytes());
+                b.extend(v.to_le_bytes());
+            }
+            let _ = fonte.push_buffer(gst::Buffer::from_slice(b));
+        }
+    });
+    Ok(Some(bin))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,7 +154,37 @@ pub fn tamanho_de_saida(largura: u32, altura: u32, altura_max: u32) -> (u32, u32
 
 #[cfg(test)]
 mod testes {
-    use super::tamanho_de_saida;
+    use super::*;
+
+    /// Carimbos irregulares fazem o navegador esticar e cortar o som.
+    #[test]
+    fn audio_sai_em_cadencia_regular() {
+        use gst::prelude::*;
+        gst::init().unwrap();
+        let parar = Arc::new(AtomicBool::new(false));
+        let p = gst::Pipeline::new();
+        let bin = audio_de_teste(parar.clone()).unwrap().unwrap();
+        let saida = gst_app::AppSink::builder().sync(false).build();
+        p.add_many([bin.upcast_ref::<gst::Element>(), saida.upcast_ref()]).unwrap();
+        bin.link(&saida).unwrap();
+        p.set_state(gst::State::Playing).unwrap();
+        let pts: Vec<_> = (0..150).map(|_| saida.pull_sample().unwrap().buffer().unwrap().pts().unwrap().nseconds() as i64).collect();
+        parar.store(true, Ordering::Relaxed);
+        p.set_state(gst::State::Null).unwrap();
+        // O primeiro intervalo é mais curto: o Opus desconta a própria partida.
+        let pts = &pts[1..];
+        let irregulares = pts.windows(2).filter(|w| (w[1] - w[0] - 10_000_000).abs() > 1_000).count();
+        let onde: Vec<_> = pts.windows(2).enumerate().filter(|(_, w)| (w[1] - w[0] - 10_000_000).abs() > 1_000).map(|(i, w)| (i, w[1] - w[0])).collect();
+        assert_eq!(irregulares, 0, "de {}: {onde:?}", pts.len());
+    }
+
+    #[test]
+    fn elemento_ignora_opcoes_desconhecidas() {
+        gst::init().unwrap();
+        let o = |k, v: &str| (k, v.to_string());
+        let d = elemento("videotestsrc", &[o("pattern", "ball"), o("nao-existe", "1"), o("animation-mode", "invalido")]).unwrap();
+        assert_eq!(d, "videotestsrc pattern=ball");
+    }
 
     #[test]
     fn reduz_mantendo_proporcao() {
