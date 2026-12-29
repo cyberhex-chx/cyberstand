@@ -18,17 +18,17 @@ node testes/navegador.mjs "$edge" "$(link j.log)" --sem-som
 export CYBERSTAND_CONFIG=$RUNNER_TEMP/mesa.json
 ajustes "$CYBERSTAND_CONFIG" Mesa
 node testes/mesa.mjs "$edge" "$app"
-# O link do navegador abre o app instalado, já dentro da sala.
+# O link do navegador abre o app instalado e chega inteiro a ele. Esta máquina não
+# tem OpenGL, então a janela em si não abre: só esse erro é aceito.
 unset CYBERSTAND_CONFIG
 export MSYS2_ARG_CONV_EXCL='*'
-aberto() { tasklist /FI "IMAGENAME eq cyberstand.exe" | grep -i cyberstand; }
 taskkill /F /IM cyberstand.exe > /dev/null 2>&1 || true
-fechou() { ! aberto; }
-ate 10 "fechado" fechou
+registros() { find "$(cygpath "$LOCALAPPDATA")" -path '*cyberstand/registro/atual.txt' 2>/dev/null; }
+sleep 1
+registros | while read -r f; do rm "$f"; done
 powershell -Command "Start-Process 'cyberstand://sala/AAECAwQFBgcICQoLDA0ODw'"
-ate 30 "aberto pelo link" aberto
-registro=$(find "$(cygpath "$LOCALAPPDATA")/Packages" -path '*cyberstand*' -name atual.txt 2>/dev/null | head -1)
-[ -n "$registro" ] || registro="$(cygpath "$LOCALAPPDATA")/cyberstand/registro/atual.txt"
-ate 20 "registro diz de onde veio" grep -F "(Microsoft Store)" "$registro"
-sleep 3
-aberto
+abriu() { registros | xargs -d '\n' cat | grep -E 'placa:|opengl'; }
+ate 30 "aberto pelo link" abriu
+registros | xargs -d '\n' cat | tee link.log
+grep -F '(Microsoft Store)' link.log
+! grep 'encerrado com erro' link.log | grep -v opengl
