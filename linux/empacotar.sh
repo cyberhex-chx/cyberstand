@@ -43,10 +43,13 @@ patchelf --set-rpath '$ORIGIN' "$d"/lib/*.so*
 cp "$raiz/linux/cyberstand.desktop" "$raiz/linux/cyberstand.png" "$d/"
 ln -s cyberstand.png "$d/.DirIcon"
 cp "$raiz/marca/fontes/OFL.txt" "$d/licencas/fonte-Saira-OFL.txt"
-for l in "$d"/lib/*.so* "$d"/plugins/*.so; do
-  p=$(dpkg -S "*/$(basename "$l")" 2>/dev/null | head -1 | cut -d: -f1) || true
-  [ -n "$p" ] && [ -f "/usr/share/doc/$p/copyright" ] && cp "/usr/share/doc/$p/copyright" "$d/licencas/$p.txt" || true
-done
+# Uma pergunta só ao dpkg, que lê a base inteira a cada chamada. De cada arquivo vale
+# o primeiro pacote que ele disser.
+nomes=$(cd "$d" && ls lib plugins | grep '\.so')
+{ xargs -d '\n' printf '*/%s\n' <<< "$nomes" | xargs -d '\n' dpkg -S 2>/dev/null || true; } | awk '{n = $NF; sub(/.*\//, "", n)} !(n in visto) {visto[n]; sub(/:.*/, ""); print}' | sort -u > "$d/../pacotes"
+while read -r p; do
+  [ -f "/usr/share/doc/$p/copyright" ] && cp "/usr/share/doc/$p/copyright" "$d/licencas/$p.txt" || true
+done < "$d/../pacotes"
 echo "licenças: $SECONDS s"
 cat > "$d/AppRun" <<'R'
 #!/bin/sh
