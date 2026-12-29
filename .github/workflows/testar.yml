@@ -213,6 +213,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: sudo sh linux/para-usar.sh
+      # A primeira abertura lê o Chrome inteiro do disco. Melhor agora, enquanto o
+      # pacote é feito. Se falhar, os testes dirão.
+      - name: Abrir o Chrome uma vez
+        run: time timeout 120 google-chrome --headless=new --no-first-run --user-data-dir="$RUNNER_TEMP/aquecer" --dump-dom about:blank || true
       - name: Esperar o pacote
         env:
           GH_TOKEN: ${{ github.token }}
