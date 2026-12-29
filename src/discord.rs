@@ -26,7 +26,7 @@ pub fn aplicativo() -> Option<String> {
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Escolha {
     pub mostrar: bool,
-    /// Link da própria sala, se o botão de entrar está ligado.
+    /// Link com `{sala}` no lugar do código, se o botão de entrar está ligado.
     pub link: Option<String>,
 }
 
@@ -42,6 +42,7 @@ fn atividade(p: &Painel, e: &Escolha, desde: u64) -> Value {
         (Some(j), _) => format!("Transmitindo {}", j.nome()),
         (None, [um]) => format!("Assistindo {um}"),
         (None, [_, ..]) => format!("Assistindo {} transmissões", vendo.len()),
+        (None, []) if p.sala.is_none() => "Escolhendo uma sala".into(),
         (None, []) => "Com a sala aberta".into(),
     };
     let gente = p.pessoas.len() + 1;
@@ -49,12 +50,18 @@ fn atividade(p: &Painel, e: &Escolha, desde: u64) -> Value {
         // 3 aparece como "Assistindo", 0 como "Jogando".
         "type": if p.no_ar.is_none() && !vendo.is_empty() { 3 } else { 0 },
         "details": texto(&titulo),
-        "state": if gente == 1 { "Esperando os amigos".into() } else { format!("{gente} pessoas na sala") },
         "timestamps": {"start": desde},
         "assets": {"large_image": IMAGEM, "large_text": "cyberstand."},
     });
-    // Na sala de um amigo, publicar o link é decisão dele.
-    if let (Some(l), None) = (e.link.as_ref().filter(|l| l.starts_with("https://") && l.len() <= 512), &p.visita) {
+    let Some(sala) = &p.sala else { return a };
+    a["state"] = json!(if gente == 1 { "Esperando os amigos".into() } else { format!("{gente} pessoas na sala") });
+    // Quem pôs senha não quer visita de estranhos; e na sala de um amigo,
+    // publicar o link é decisão dele.
+    if sala.com_senha || !sala.minha {
+        return a;
+    }
+    let link = e.link.as_ref().map(|l| l.replace("{sala}", &sala.segredo));
+    if let Some(l) = link.filter(|l| l.starts_with("https://") && l.len() <= 512) {
         a["buttons"] = json!([{"label": "Entrar na sala", "url": l}]);
     }
     a
@@ -177,16 +184,20 @@ mod testes {
     use super::*;
     use crate::{
         plataforma::Janela,
-        sala::{Pessoa, Transmissao},
+        sala::{Onde, Pessoa, Transmissao},
     };
 
+    fn minha() -> Option<Onde> {
+        Some(Onde { segredo: "abc".into(), minha: true, ..Default::default() })
+    }
+
     fn com_link() -> Escolha {
-        Escolha { mostrar: true, link: Some("https://x/#abc".into()) }
+        Escolha { mostrar: true, link: Some("https://x/#{sala}".into()) }
     }
 
     #[test]
     fn descreve_o_que_esta_acontecendo() {
-        let mut p = Painel { pessoas: vec![Pessoa::default(), Pessoa::default()], ..Default::default() };
+        let mut p = Painel { pessoas: vec![Pessoa::default(), Pessoa::default()], sala: minha(), ..Default::default() };
         let a = atividade(&p, &com_link(), 1);
         assert_eq!((&a["details"], &a["state"]), (&json!("Com a sala aberta"), &json!("3 pessoas na sala")));
         assert_eq!(a["buttons"][0]["url"], "https://x/#abc");
@@ -200,13 +211,18 @@ mod testes {
     }
 
     #[test]
-    fn link_so_sai_com_permissao_e_nunca_o_da_sala_de_um_amigo() {
-        let p = Painel::default();
+    fn botao_so_na_propria_sala_sem_senha() {
+        let p = Painel { sala: minha(), ..Default::default() };
+        assert!(atividade(&p, &com_link(), 1).get("buttons").is_some());
         assert!(atividade(&p, &Escolha { mostrar: true, link: None }, 1).get("buttons").is_none());
         assert!(atividade(&p, &Escolha { mostrar: true, link: Some("http://localhost:1/#a".into()) }, 1).get("buttons").is_none());
-        let visita = Painel { visita: Some("segredo".into()), ..Default::default() };
-        let a = atividade(&visita, &com_link(), 1);
-        assert!(a.get("buttons").is_none() && !a.to_string().contains("segredo"));
+        for onde in [Onde { com_senha: true, ..minha().unwrap() }, Onde { minha: false, ..minha().unwrap() }] {
+            let a = atividade(&Painel { sala: Some(onde), ..Default::default() }, &com_link(), 1);
+            assert!(a.get("buttons").is_none() && !a.to_string().contains("abc"));
+        }
+        let a = atividade(&Painel::default(), &com_link(), 1);
+        assert!(a.get("buttons").is_none() && a.get("state").is_none());
+        assert_eq!(a["details"], "Escolhendo uma sala");
     }
 
     #[cfg(unix)]

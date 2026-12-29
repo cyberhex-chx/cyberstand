@@ -2,10 +2,10 @@
 
 mod ajustes;
 pub mod arranjo;
-mod entrar;
 mod icones;
 mod mesa;
 mod pecas;
+mod salas;
 mod seletor;
 #[cfg(test)]
 mod testes;
@@ -41,7 +41,7 @@ const BARRA: f32 = 68.0;
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Pagina {
     Sala,
-    Entrar,
+    Salas,
     Ajustes,
 }
 
@@ -59,13 +59,18 @@ struct App {
     copiado: Option<Instant>,
     codigo_copiado: Option<Instant>,
     mago: Option<egui::TextureHandle>,
-    trocar_link: bool,
+    nova: salas::Nova,
+    edicao: Option<salas::Edicao>,
+    /// Senha sendo digitada depois de uma que não serviu.
+    outra_senha: String,
+    /// Pedimos para entrar em uma sala e ela ainda não abriu.
+    indo: Option<Instant>,
     /// Ação cujo atalho está esperando a pessoa apertar as teclas.
     gravando_tecla: Option<crate::atalhos::Acao>,
     /// Links abertos no navegador ou no Discord.
     convites: Receiver<String>,
-    /// Convite que chegou durante a nossa transmissão, à espera de resposta.
-    convite: Option<String>,
+    /// Sala pedida, à espera de confirmação ou da senha.
+    convite: Option<salas::Convite>,
     /// Link de amigo sendo digitado.
     convidado: String,
     /// O nome que a sala já conhece, para avisar só quando a edição termina.
@@ -101,7 +106,7 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
     let sala = {
         // A janela só existe depois; até lá não há o que redesenhar.
         let t = tela.clone();
-        Sala::abrir(cfg.clone(), Arc::new(move || {
+        Sala::abrir(cfg.clone(), None, Arc::new(move || {
             if let Some(c) = t.get() {
                 c.request_repaint();
             }
@@ -219,7 +224,7 @@ fn ao_vivo_na_lateral(ui: &mut Ui, larga: bool, x: &Pessoa, a: &Transmissao, det
 }
 
 fn escolha_do_discord(cfg: &Config, porta: u16) -> discord::Escolha {
-    discord::Escolha { mostrar: cfg.discord, link: cfg.discord_entrar.then(|| crate::convite::que_prefere_o_app(&cfg.link(porta))) }
+    discord::Escolha { mostrar: cfg.discord, link: cfg.discord_entrar.then(|| crate::convite::que_prefere_o_app(&cfg.link_de(porta, "{sala}"))) }
 }
 
 impl eframe::App for App {
@@ -250,7 +255,10 @@ impl App {
             copiado: None,
             codigo_copiado: None,
             mago: None,
-            trocar_link: false,
+            nova: Default::default(),
+            edicao: None,
+            outra_senha: String::new(),
+            indo: None,
             gravando_tecla: None,
             convites: std::sync::mpsc::channel().1,
             convite: None,
@@ -300,60 +308,27 @@ impl App {
         }
     }
 
-    fn receber_convites(&mut self, ui: &egui::Ui, p: &Painel) {
+    fn receber_convites(&mut self, ui: &egui::Ui) {
         while let Ok(link) = self.convites.try_recv() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
-            match self.cfg.ler_link(&link) {
-                // O link da própria sala, vindo do nosso perfil.
-                Ok((s, _)) if s == self.cfg.segredo && p.visita.is_none() => {}
-                Ok((s, _)) if p.visita.as_ref() == Some(&s) => {}
-                Ok(_) if p.no_ar.is_some() => {
-                    self.convite = Some(link);
-                    self.cheia(ui, false);
-                    self.painel_oculto = false;
-                }
-                _ => {
-                    self.entrar_em(&link);
-                }
+            self.ir_para(&link);
+            if self.convite.is_some() {
+                self.cheia(ui, false);
+                self.painel_oculto = false;
             }
-        }
-    }
-
-    /// Trocar de sala leva a nossa transmissão junto; isso a pessoa decide.
-    fn convite_pendente(&mut self, ui: &mut Ui, p: &Painel) {
-        if self.convite.is_none() {
-            return;
-        }
-        let moldura = Frame::new().fill(CARVAO).stroke(egui::Stroke::new(1.0, GRAFITE)).corner_radius(10).inner_margin(Margin::same(20));
-        let m = egui::Modal::new(egui::Id::unique("convite")).frame(moldura).show(ui.ctx(), |ui| {
-            ui.set_width((ui.ctx().content_rect().width() - 80.0).clamp(240.0, 400.0));
-            ui.label(forte("Entrar na sala do convite?", 19.0));
-            if p.no_ar.is_some() {
-                ui.add(egui::Label::new("Você está transmitindo: a transmissão sai desta sala e passa a aparecer na outra.").wrap());
-            }
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if principal(ui, None, "Trocar de sala").clicked() {
-                    if let Some(l) = self.convite.take() {
-                        self.entrar_em(&l);
-                    }
-                }
-                if secundario(ui, None, "Ficar aqui").clicked() {
-                    self.convite = None;
-                }
-            });
-        });
-        if m.should_close() {
-            self.convite = None;
         }
     }
 
     fn desenhar(&mut self, ui: &mut Ui) {
         let p = self.painel.lock().unwrap().clone();
         self.editando_nome = false;
-        self.receber_convites(ui, &p);
-        self.lembrar_nomes(&p);
+        self.receber_convites(ui);
+        self.lembrar(&p);
+        self.indo.take_if(|d| p.sala.is_some() || d.elapsed() > Duration::from_secs(5));
+        if self.pagina == Pagina::Sala && p.sala.is_none() && self.indo.is_none() {
+            self.pagina = Pagina::Salas;
+        }
         let vendo: Vec<&Transmissao> = p.transmissoes.iter().filter(|t| t.vendo).chain(&p.minha).collect();
         self.ampliada.take_if(|a| !vendo.iter().any(|t| t.id == *a));
         if vendo.is_empty() == self.assistia {
@@ -422,16 +397,16 @@ impl App {
             });
             ui.add_space(12.0);
             ui.spacing_mut().item_spacing.y = 4.0;
-            let sala = if p.visita.is_some() { "Sala do amigo" } else { "Minha sala" };
-            for (pagina, icone, nome) in [(Pagina::Sala, Icone::Sala, sala), (Pagina::Entrar, Icone::Entrar, "Entrar em outra sala"), (Pagina::Ajustes, Icone::Ajustes, "Ajustes")] {
-                if item(ui, larga, icone, nome, self.pagina == pagina).clicked() {
-                    self.pagina = pagina;
-                    self.trocar_link = false;
-                }
+            if item(ui, larga, Icone::Entrar, "Salas", self.pagina == Pagina::Salas).clicked() {
+                self.pagina = Pagina::Salas;
             }
-            if p.visita.is_some() && item(ui, larga, Icone::Voltar, "Voltar para a minha sala", false).clicked() {
-                let _ = self.tx.send(Evento::Entrar(None));
+            if larga {
+                self.salas_na_lateral(ui, p, if area.height() < 640.0 { 3 } else { 6 });
+            } else if p.sala.is_some() && item(ui, larga, Icone::Sala, "Ver a sala", self.pagina == Pagina::Sala).clicked() {
                 self.pagina = Pagina::Sala;
+            }
+            if item(ui, larga, Icone::Ajustes, "Ajustes", self.pagina == Pagina::Ajustes).clicked() {
+                self.pagina = Pagina::Ajustes;
             }
             ui.add_space(14.0);
             ui.spacing_mut().item_spacing.y = 8.0;
@@ -440,8 +415,8 @@ impl App {
             let gente = na_sala(p);
             if larga {
                 ui.label(fraco(match (p.sinal_ok, gente.len()) {
-                    (false, _) if p.visita.is_some() => "Entrando…".to_string(),
-                    (false, _) => "Abrindo a sala…".to_string(),
+                    _ if p.sala.is_none() => "Escolha uma sala para começar".to_string(),
+                    (false, _) => "Entrando…".to_string(),
                     (_, 0) => "Só você por enquanto".to_string(),
                     (_, n) => format!("Na sala com você ({n})"),
                 }));
@@ -563,6 +538,11 @@ impl App {
                         }
                     });
                 });
+            } else if p.sala.is_none() {
+                ui.add_enabled_ui(false, |ui| principal(ui, Some(Icone::Tela), "Transmitir"));
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(fraco("Entre em uma sala para transmitir")).truncate());
+                });
             } else {
                 if principal(ui, Some(Icone::Tela), "Transmitir").clicked() {
                     self.abrir_seletor(p);
@@ -586,15 +566,13 @@ impl App {
     }
 
     fn convidar(&mut self, ui: &mut Ui, p: &Painel, estreita: bool) {
+        let Some(sala) = &p.sala else { return };
         let recente = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
-        let (icone, nome) = if recente(self.copiado) { (Icone::Certo, "Link copiado") } else { (Icone::Link, "Convidar") };
+        let (icone, nome) = if recente(self.copiado) { (Icone::Certo, if sala.com_senha { "Link copiado, sem a senha" } else { "Link copiado" }) } else { (Icone::Link, "Convidar") };
         let r = if estreita { so_icone(ui, icone, nome, false) } else { secundario(ui, Some(icone), nome) };
-        let mut c = self.cfg.clone();
-        if let Some(s) = &p.visita {
-            c.segredo = s.clone();
-        }
-        if r.on_hover_text("Copia o link da sala para mandar aos amigos").clicked() {
-            ui.ctx().copy_text(c.link(self.porta));
+        let dica = if sala.com_senha { "Copia o link da sala. A senha não vai nele: mande à parte." } else { "Copia o link da sala para mandar aos amigos" };
+        if r.on_hover_text(dica).clicked() {
+            ui.ctx().copy_text(self.cfg.link_de(self.porta, &sala.segredo));
             self.copiado = Some(Instant::now());
         }
         if estreita {
@@ -603,7 +581,7 @@ impl App {
         // O código não aparece escrito: a pessoa pode estar transmitindo a tela.
         let (icone, nome) = if recente(self.codigo_copiado) { (Icone::Certo, "Código copiado") } else { (Icone::Chave, "Copiar só o código da sala") };
         if so_icone(ui, icone, nome, false).clicked() {
-            ui.ctx().copy_text(c.segredo);
+            ui.ctx().copy_text(sala.segredo.clone());
             self.codigo_copiado = Some(Instant::now());
         }
     }
@@ -636,7 +614,7 @@ impl App {
                     self.faixas(ui, p);
                     match self.pagina {
                         Pagina::Sala => self.pagina_sala(ui, area, p),
-                        Pagina::Entrar => self.pagina_entrar(ui, p),
+                        Pagina::Salas => self.pagina_salas(ui, p),
                         Pagina::Ajustes => self.pagina_ajustes(ui, p),
                     }
                 });
@@ -653,7 +631,7 @@ impl App {
     }
 
     fn tem_faixas(&self, p: &Painel) -> bool {
-        p.aviso.is_some() || self.cfg.pagina.trim() == "local" || matches!(*self.atualizacao.lock().unwrap(), Estado::Pronta(_) | Estado::Manual(_))
+        p.aviso.is_some() || p.sala.as_ref().is_some_and(|o| o.senha_errada) || self.cfg.pagina.trim() == "local" || matches!(*self.atualizacao.lock().unwrap(), Estado::Pronta(_) | Estado::Manual(_))
     }
 
     /// Avisos e versão nova, no alto de qualquer página.
@@ -676,6 +654,7 @@ impl App {
                 }
             });
         }
+        self.senha_que_nao_serve(ui, p);
         if self.cfg.pagina.trim() == "local" {
             aviso(ui, "Com a página \"local\", o link só abre neste computador. Apague o endereço em Ajustes, Avançado, para convidar amigos.");
         }
@@ -737,14 +716,23 @@ impl App {
             }
             return;
         }
+        let Some(sala) = &p.sala else {
+            ui.label(fraco("Entrando na sala…"));
+            return;
+        };
+        if sala.senha_errada {
+            return; // A faixa já diz o que falta.
+        }
+        let titulo = self.cfg.sala(&sala.segredo).map(|g| g.titulo()).unwrap_or_default();
         let no_ar = p.no_ar.is_some();
         ui.add_space(((area.height() - 250.0) / 2.0 - 30.0).max(0.0));
         ui.vertical_centered(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
             icones::no_centro(ui.painter(), r.center(), 56.0, if no_ar { Icone::Certo } else { Icone::Tela }, LILAS);
             ui.add_space(6.0);
-            let (t, x) = match (no_ar, p.pessoas.is_empty(), p.visita.is_some()) {
-                (true, true, _) => ("Você está no ar", "Convide os amigos: quem abrir o link já assiste."),
+            ui.add(egui::Label::new(fraco(titulo)).truncate());
+            let (t, x) = match (no_ar, p.pessoas.is_empty(), !sala.minha) {
+                (true, true, _) => ("Você está no ar", if sala.com_senha { "Convide os amigos: mande o link e, à parte, a senha." } else { "Convide os amigos: quem abrir o link já assiste." }),
                 (true, ..) => ("Você está no ar", "Quando alguém mais transmitir, aparece aqui."),
                 (_, _, true) => ("Ninguém está transmitindo", "Quando alguém começar, aparece aqui. Você também pode transmitir."),
                 (_, true, _) => ("O que vamos assistir?", "Transmita um jogo ou convide os amigos para a sala."),

@@ -1,11 +1,25 @@
 use super::*;
-use crate::{config::Recente, espectador::Medicao, sala::Pessoa};
+use crate::{config::{Destino, Guardada}, espectador::Medicao, sala::Pessoa};
 use egui::accesskit::Role::{Button, CheckBox};
 use egui_kittest::{kittest::Queryable, Harness};
 
 const LINK: &str = "https://x/#AAECAwQFBgcICQoLDA0ODw";
+const SALA: &str = "AAECAwQFBgcICQoLDA0ODw";
 
-fn app(painel: Painel) -> (App, Receiver<Evento>) {
+fn na_do_amigo() -> Option<crate::sala::Onde> {
+    Some(crate::sala::Onde { segredo: SALA.into(), ..Default::default() })
+}
+
+fn entrou(rx: &Receiver<Evento>) -> Option<Destino> {
+    match rx.try_recv() {
+        Ok(Evento::Entrar(d)) => Some(d),
+        _ => None,
+    }
+}
+
+/// Já na própria sala, salvo se o painel diz outra.
+fn app(mut painel: Painel) -> (App, Receiver<Evento>) {
+    painel.sala.get_or_insert(crate::sala::Onde { segredo: "x".into(), minha: true, ..Default::default() });
     let (tx, rx) = std::sync::mpsc::channel();
     let j = |i: &str, t: &str, a: &str| Janela { id: i.into(), titulo: t.into(), app: a.into(), pid: 1 };
     let a = App::novo(Config { segredo: "x".into(), ..Default::default() }, 1, tx, Arc::new(Mutex::new(painel)));
@@ -56,16 +70,110 @@ fn entra_na_sala_do_link_colado_e_a_guarda() {
     let (mut a, rx) = app(Painel::default());
     a.convidado = format!(" {LINK} ");
     let mut h = janela([1120.0, 720.0], a);
-    clicar(&mut h, "Entrar em outra sala");
+    clicar(&mut h, "Salas");
     clicar(&mut h, "Entrar");
-    assert!(matches!(rx.try_recv(), Ok(Evento::Entrar(Some(l))) if l == LINK));
+    assert!(entrou(&rx).is_some_and(|d| d.segredo == SALA && !d.minha));
     assert_eq!(h.state().pagina, Pagina::Sala);
-    assert_eq!(h.state().cfg.recentes[0].link, LINK);
+    assert_eq!(h.state().cfg.salas[0].link, LINK);
     h.state_mut().convidado = "K7M2P 9XQ4T".into();
-    clicar(&mut h, "Entrar em outra sala");
+    clicar(&mut h, "Salas");
     clicar(&mut h, "Entrar");
-    assert!(matches!(rx.try_recv(), Ok(Evento::Entrar(Some(_)))));
-    assert_eq!(h.state().cfg.recentes[0].segredo, "k7m2p-9xq4t");
+    assert!(entrou(&rx).is_some_and(|d| d.segredo == "k7m2p-9xq4t"));
+    assert_eq!(h.state().cfg.salas[0].segredo, "k7m2p-9xq4t");
+}
+
+#[test]
+fn sem_sala_so_se_escolhe_uma() {
+    for tam in [1120.0, 420.0] {
+        let (a, rx) = app(Painel::default());
+        a.painel.lock().unwrap().sala = None;
+        let mut h = janela([tam, 900.0], a);
+        assert_eq!(h.state().pagina, Pagina::Salas);
+        assert!(h.query_by_label("Convidar").is_none());
+        clicar(&mut h, "Transmitir");
+        assert!(!h.state().escolhendo && rx.try_recv().is_err());
+        h.state_mut().nova.nome = " Jogatina ".into();
+        h.state_mut().nova.senha = "abacate".into();
+        clicar(&mut h, "Criar sala");
+        let d = entrou(&rx).unwrap();
+        assert!(d.minha && d.nome == "Jogatina" && d.senha == "abacate");
+        assert_eq!(h.state().pagina, Pagina::Sala);
+        let g = &h.state().cfg.salas;
+        assert!(g.len() == 1 && g[0].segredo == d.segredo && g[0].quando > 0);
+    }
+}
+
+#[test]
+fn link_de_sala_com_senha_a_pede_antes_de_entrar() {
+    let (mut a, rx) = app(Painel::default());
+    let com = format!("{LINK}&senha");
+    assert!(a.ir_para(&com) && rx.try_recv().is_err());
+    a.convite.as_mut().unwrap().senha = " abacate".into();
+    let mut h = janela([1120.0, 720.0], a);
+    clicar(&mut h, "Entrar na sala");
+    assert_eq!(entrou(&rx).unwrap().senha, "abacate");
+    // Da segunda vez já sabe.
+    assert!(h.state_mut().ir_para(&com));
+    assert_eq!(entrou(&rx).unwrap().senha, "abacate");
+    // Quem criou a sala mudou a senha.
+    h.state().painel.lock().unwrap().sala = Some(crate::sala::Onde { segredo: SALA.into(), com_senha: true, senha_errada: true, ..Default::default() });
+    h.state_mut().outra_senha = "abacaxi".into();
+    h.run_steps(4);
+    h.get_by_label("A senha não confere");
+    clicar(&mut h, "Tentar de novo");
+    assert_eq!(entrou(&rx).unwrap().senha, "abacaxi");
+    assert_eq!((h.state().cfg.salas.len(), h.state().cfg.salas[0].senha.as_str()), (1, "abacaxi"));
+}
+
+#[test]
+fn sala_nossa_se_muda_troca_de_codigo_e_apaga() {
+    let (mut a, rx) = app(Painel::default());
+    let s = a.cfg.criar_sala("", "");
+    a.painel.lock().unwrap().sala = Some(crate::sala::Onde { segredo: s.clone(), minha: true, ..Default::default() });
+    a.pagina = Pagina::Salas;
+    let mut h = janela([1120.0, 900.0], a);
+    clicar(&mut h, "Mudar a sala Minha sala");
+    assert!(h.query_by_label("Apagar a sala").is_none(), "não se apaga a sala em que se está");
+    h.state_mut().edicao.as_mut().unwrap().nome = "Filmes".into();
+    clicar(&mut h, "Salvar");
+    assert!(matches!(rx.try_recv(), Ok(Evento::Renomear(n)) if n == "Filmes") && rx.try_recv().is_err(), "mudar o nome não desconecta ninguém");
+    clicar(&mut h, "Mudar a sala Filmes");
+    h.state_mut().edicao.as_mut().unwrap().senha = "abacate".into();
+    h.run_steps(4); // O aviso empurra os botões.
+    clicar(&mut h, "Salvar");
+    let d = entrou(&rx).unwrap();
+    assert_eq!((d.segredo == s, d.senha.as_str(), d.nome.as_str()), (true, "abacate", "Filmes"));
+    clicar(&mut h, "Salas");
+    clicar(&mut h, "Mudar a sala Filmes");
+    clicar(&mut h, "Trocar o código");
+    clicar(&mut h, "Trocar e desconectar");
+    assert!(entrou(&rx).is_some_and(|d| d.segredo != s && d.minha && d.senha == "abacate"));
+    h.state().painel.lock().unwrap().sala = None;
+    clicar(&mut h, "Salas");
+    clicar(&mut h, "Mudar a sala Filmes");
+    clicar(&mut h, "Apagar a sala");
+    assert_eq!(h.state().cfg.salas.len(), 1);
+    clicar(&mut h, "Apagar mesmo");
+    assert!(h.state().cfg.salas.is_empty());
+}
+
+#[test]
+fn lateral_lista_as_salas_e_troca_com_um_clique() {
+    let (mut a, rx) = app(Painel::default());
+    for n in 0..9 {
+        a.cfg.criar_sala(&format!("s{n}"), "");
+    }
+    a.cfg.salas[8].quando = 5; // s0, a mais usada, no fim da lista.
+    let s = a.cfg.salas[7].segredo.clone();
+    a.painel.lock().unwrap().sala = Some(crate::sala::Onde { segredo: s, minha: true, ..Default::default() });
+    let mut h = janela([1120.0, 720.0], a);
+    let vistas = (0..9).filter(|n| h.query_by_label(&format!("Entrar na sala s{n}")).is_some()).count();
+    assert_eq!(vistas, 5, "seis ao todo, com a atual");
+    h.get_by_label("Ver a sala s1");
+    clicar(&mut h, "Entrar na sala s0");
+    assert_eq!(entrou(&rx).unwrap().nome, "s0");
+    clicar(&mut h, "Sair da sala");
+    assert!(matches!(rx.try_recv(), Ok(Evento::SairDaSala)) && h.state().pagina == Pagina::Salas);
 }
 
 #[test]
@@ -346,28 +454,36 @@ fn som_de_uma_aba_so_se_oferece_em_navegador() {
 #[test]
 fn link_errado_explica_e_nao_sai_da_pagina() {
     let (mut a, rx) = app(Painel::default());
-    (a.convidado, a.pagina) = ("https://exemplo.com".into(), Pagina::Entrar);
+    (a.convidado, a.pagina) = ("https://exemplo.com".into(), Pagina::Salas);
     let mut h = janela([1120.0, 720.0], a);
     clicar(&mut h, "Entrar");
-    assert!(rx.try_recv().is_err() && h.state().link_ruim && h.state().pagina == Pagina::Entrar);
-    assert!(h.state().cfg.recentes.is_empty());
+    assert!(rx.try_recv().is_err() && h.state().link_ruim && h.state().pagina == Pagina::Salas);
+    assert!(h.state().cfg.salas.is_empty());
 }
 
 #[test]
-fn sala_recente_ganha_os_nomes_e_nao_se_repete() {
-    let (mut a, rx) = app(Painel { transmissoes: vec![fonte("a", "Bia", false)], visita: Some("AAECAwQFBgcICQoLDA0ODw".into()), ..Default::default() });
-    assert!(a.entrar_em(LINK) && a.entrar_em("cyberstand://sala/AAECAwQFBgcICQoLDA0ODw"));
-    let p = a.painel.lock().unwrap().clone();
-    a.lembrar_nomes(&p);
-    assert_eq!((a.cfg.recentes.len(), &a.cfg.recentes[0].nomes), (1, &vec!["Bia".to_string()]));
-    a.lembrar_nomes(&Painel { transmissoes: vec![], ..p });
-    assert_eq!(a.cfg.recentes[0].nomes, ["Bia"], "quem sai não apaga o nome da sala");
+fn sala_de_amigo_ganha_os_nomes_e_nao_se_repete() {
+    let (mut a, rx) = app(Painel { transmissoes: vec![fonte("a", "Bia", false)], sala: na_do_amigo(), ..Default::default() });
+    a.entrar_em(LINK, None);
+    a.entrar_em(&format!("cyberstand://sala/{SALA}"), None);
+    let mut p = a.painel.lock().unwrap().clone();
+    a.lembrar(&p);
+    assert_eq!((a.cfg.salas.len(), a.cfg.salas[0].titulo().as_str()), (1, "Bia"));
+    p.transmissoes.clear();
+    a.lembrar(&p);
+    assert_eq!(a.cfg.salas[0].nomes, ["Bia"], "quem sai não apaga o nome da sala");
+    p.sala.as_mut().unwrap().nome = "Jogatina".into();
+    a.lembrar(&p);
+    assert_eq!(a.cfg.salas[0].titulo(), "Jogatina");
     while rx.try_recv().is_ok() {}
-    a.painel.lock().unwrap().visita = None;
-    a.pagina = Pagina::Entrar;
+    a.painel.lock().unwrap().sala = None;
+    a.pagina = Pagina::Salas;
     let mut h = janela([1120.0, 720.0], a);
-    clicar(&mut h, "Entrar de novo");
-    assert!(matches!(rx.try_recv(), Ok(Evento::Entrar(Some(_)))));
+    clicar(&mut h, "Entrar em Jogatina");
+    assert!(entrou(&rx).is_some());
+    clicar(&mut h, "Salas");
+    clicar(&mut h, "Esquecer a sala Jogatina");
+    assert!(h.state().cfg.salas.is_empty());
 }
 
 #[test]
@@ -451,11 +567,11 @@ fn convite_entra_direto_mas_pergunta_a_quem_transmite() {
         (janela([560.0, 900.0], a), rx)
     };
     let (_h, rx) = abrir(Painel::default());
-    assert!(matches!(rx.try_recv(), Ok(Evento::Entrar(Some(l))) if l == LINK));
+    assert!(entrou(&rx).is_some_and(|d| d.segredo == SALA));
     let (mut h, rx) = abrir(Painel { no_ar: Some(Janela::de_teste()), ..Default::default() });
     assert!(rx.try_recv().is_err(), "não troca de sala sem perguntar");
     clicar(&mut h, "Trocar de sala");
-    assert!(matches!(rx.try_recv(), Ok(Evento::Entrar(Some(l))) if l == LINK));
+    assert!(entrou(&rx).is_some_and(|d| d.segredo == SALA));
 }
 
 /// Desenho qualquer no lugar das janelas de verdade.
@@ -484,7 +600,7 @@ fn imagens() {
         fps: 60.0,
         ..parado.clone()
     };
-    let visita = Painel { visita: Some("AAECAwQFBgcICQoLDA0ODw".into()), pessoas: gente, ..parado.clone() };
+    let visita = Painel { sala: na_do_amigo(), pessoas: gente, ..parado.clone() };
     let vendo = Painel { transmissoes: vec![fonte("Bia", "Bia", true), fonte("Caio", "Caio", false)], ..visita.clone() };
     let ligada = |id: &str| Transmissao { ligada: true, medidor: Some(Default::default()), ..fonte(id, id, true) };
     let tres = Painel { transmissoes: vec![ligada("Bia"), ligada("Caio"), ligada("Duda")], ..visita.clone() };
@@ -502,7 +618,12 @@ fn imagens() {
         ("p-navegador", parado.clone(), Sala, true, p),
         ("telas", ao_vivo.clone(), Sala, true, g),
         ("cameras", parado.clone(), Sala, true, g),
-        ("entrar", visita, Entrar, false, g),
+        ("salas", visita.clone(), Salas, false, [1120.0, 900.0]),
+        ("p-salas", visita.clone(), Salas, false, [520.0, 1100.0]),
+        ("sem-sala", parado.clone(), Salas, false, g),
+        ("editar", parado.clone(), Salas, false, [1120.0, 1000.0]),
+        ("pede-senha", ao_vivo.clone(), Sala, false, g),
+        ("senha-errada", Painel { pessoas: vec![], sala: na_do_amigo().map(|o| crate::sala::Onde { senha_errada: true, ..o }), ..parado.clone() }, Sala, false, g),
         ("ajustes", parado.clone(), Ajustes, false, [1120.0, 1900.0]),
         ("faixas", Painel { aviso: Some("falha na captura: a janela foi fechada".into()), ..parado.clone() }, Sala, false, g),
         ("som", ao_vivo.clone(), Sala, false, g),
@@ -525,8 +646,26 @@ fn imagens() {
             "livre" => Modo::Livre,
             _ => Modo::Grade,
         };
-        let r = |s: &str, n: &[&str], h: u64| Recente { segredo: s.into(), link: LINK.into(), nomes: n.iter().map(|x| x.to_string()).collect(), quando: std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() - h * 3600 };
-        a.cfg.recentes = vec![r("AAECAwQFBgcICQoLDA0ODw", &["Bia", "Caio", "Duda"], 0), r("b", &["Edu"], 30), r("c", &[], 200)];
+        let r = |s: &str, minha, nome: &str, senha: &str, n: &[&str], h: u64| Guardada {
+            segredo: s.into(),
+            minha,
+            nome: nome.into(),
+            senha: senha.into(),
+            numero: 1,
+            link: if minha { String::new() } else { LINK.into() },
+            nomes: n.iter().map(|x| x.to_string()).collect(),
+            quando: std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() - h * 3600,
+        };
+        a.cfg.salas = vec![r("x", true, "", "", &[], 1), r("y", true, "Jogatina de sexta", "abacate", &[], 50), r(SALA, false, "", "", &["Bia", "Caio", "Duda"], 0), r("b", false, "Cinema do Edu", "x", &["Edu"], 30), r("c", false, "", "", &[], 200)];
+        match nome {
+            "sem-sala" => {
+                a.painel.lock().unwrap().sala = None;
+                a.cfg.salas.clear();
+            }
+            "editar" => a.edicao = Some(salas::Edicao { segredo: "y".into(), nome: "Jogatina de sexta".into(), senha: "abacaxi".into(), certeza: None }),
+            "pede-senha" => a.convite = Some(salas::Convite { link: LINK.into(), senha: String::new(), falta_senha: true }),
+            _ => {}
+        }
         if nome == "faixas" {
             *a.atualizacao.lock().unwrap() = Estado::Pronta("9.0.0".into());
         }

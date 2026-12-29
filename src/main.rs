@@ -222,12 +222,19 @@ fn executar() -> Result<()> {
         // A entrada aceita as ordens de `obedecer`.
         Some("--transmitir") => {
             let alvo = args.get(1).ok_or_else(|| anyhow!("uso: --transmitir <app ou título>"))?;
-            let cfg = Config::carregar()?;
+            let mut cfg = Config::carregar()?;
             let porta = servir_pagina(None)?;
             let j = achar(alvo)?;
+            // Pela variável, a senha não aparece na lista de processos.
+            if let Ok(senha) = std::env::var("CYBERSTAND_SENHA") {
+                let segredo = cfg.segredo.clone();
+                cfg.salas.retain(|s| s.segredo != segredo);
+                cfg.salas.push(config::Guardada { segredo, senha: senha.trim().into(), minha: true, ..Default::default() });
+            }
             println!("{}", cfg.link(porta));
             let q = Qualidade { altura_max: cfg.altura_max, fps: cfg.fps, kbps: cfg.kbps };
-            let sala = Sala::abrir(cfg, std::sync::Arc::new(|| {}))?;
+            let onde = cfg.destino(&cfg.segredo, None)?;
+            let sala = Sala::abrir(cfg, Some(onde), std::sync::Arc::new(|| {}))?;
             sala.tx.send(Evento::Transmitir(j.clone(), q))?;
             let (ordens, linhas) = channel();
             let mut clipe = None;
@@ -257,8 +264,8 @@ fn executar() -> Result<()> {
             let link = args.get(1).ok_or_else(|| anyhow!("uso: --assistir <link> [app ou título]"))?.clone();
             let cfg = Config::carregar()?;
             let q = Qualidade { altura_max: cfg.altura_max, fps: cfg.fps, kbps: cfg.kbps };
-            let sala = Sala::abrir(cfg, std::sync::Arc::new(|| {}))?;
-            sala.tx.send(Evento::Entrar(Some(link)))?;
+            let onde = cfg.destino(&link, std::env::var("CYBERSTAND_SENHA").ok().as_deref())?;
+            let sala = Sala::abrir(cfg, Some(onde), std::sync::Arc::new(|| {}))?;
             if let Some(alvo) = args.get(2) {
                 sala.tx.send(Evento::Transmitir(achar(alvo)?, q))?;
             }
@@ -291,6 +298,9 @@ fn executar() -> Result<()> {
                 }
                 if let Some(c) = &p.clipe {
                     println!("clipe: {:?}", c.salvo);
+                }
+                if let Some(o) = p.sala.as_ref().filter(|o| o.senha_errada || !o.nome.is_empty()) {
+                    println!("sala: {:?}, senha errada {}", o.nome, o.senha_errada);
                 }
                 println!("na sala: {:?}", p.pessoas.iter().map(|p| (&p.nome, p.assistindo)).collect::<Vec<_>>());
             }

@@ -8,10 +8,11 @@
 
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
-**Segurança**
-- **Atualizações assinadas.** A partir desta versão, o app só instala uma atualização assinada com uma chave que não fica no GitHub. Nem quem invadisse o repositório conseguiria mandar um programa para vocês.
-- Mensagens antigas da sala, copiadas por um estranho e enviadas de novo, não derrubam mais ninguém.
-- A página só executa o próprio código, e no Linux os ajustes e o registro só podem ser lidos por você.
+**Novidades**
+- **Salas.** Crie quantas quiser, cada uma com seu link, com nome e senha opcionais. A lista guarda também todas as salas de amigos em que você já entrou, e dá para trocar com um clique na lateral.
+- **O app agora abre fora de qualquer sala**, e você escolhe em qual entrar. A sua sala de antes continua na lista, com o mesmo link.
+- **Senha.** Ela não vai no link: mande à parte. Quem abre o link sem ela não vê nem quem está na sala. Para entrar em uma sala com senha, todos precisam da 1.3; nas outras, versões antigas continuam funcionando.
+- **Discord.** O botão "Entrar na sala" só aparece quando você está em uma sala sua e sem senha.
 
 No Windows e no Linux, quem tem uma versão instalada recebe esta sozinho. O app do Android não se atualiza: baixe de novo quando sair outro.
 

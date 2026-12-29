@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <!-- Só o script desta página roda. O teste `pagina_so_roda_o_proprio_script` diz o hash novo quando ele muda. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-gSlJAgDvTRytvwl3PoUuRXWgArPyZPm/nH+qn29GnmY='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ef9DlccGXIa3LY+l0FhZY5DzSJt52dc6Bw02rZRwDBQ='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
 <title>cyberstand.</title>
 <meta name="theme-color" content="#702090">
 <meta name="description" content="Entre na sala e assista ao vivo pelo navegador, sem instalar nada.">
@@ -111,6 +111,7 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
     <p id="detalhe">Digite seu nome para entrar na sala.</p>
     <form id="entrar">
       <input id="nome" maxlength="24" autocomplete="nickname" autocorrect="off" spellcheck="false" placeholder="Seu nome" aria-label="Seu nome" required>
+      <input id="senha" type="password" maxlength="64" autocomplete="off" placeholder="Senha da sala" aria-label="Senha da sala" hidden>
       <button>Entrar</button>
     </form>
     <p id="ponte" hidden>Tem o cyberstand. instalado? <a id="noapp">Abrir no app</a></p>
@@ -161,6 +162,7 @@ const aleatorio = () => [...crypto.getRandomValues(new Uint8Array(8))].map(b => 
 class Mqtt {
   constructor(url, assina, publica, aoLer, aoConectar) { Object.assign(this, {url, assina, publica, aoLer, aoConectar, pronto: false}); this.abrir(); }
   abrir() {
+    if (this.fim) return;
     let ws;
     try { ws = new WebSocket(this.url, 'mqtt'); } catch { return; }
     this.ws = ws; ws.binaryType = 'arraybuffer';
@@ -180,8 +182,9 @@ class Mqtt {
         else if (tipo === 3) this.aoLer(corpo.slice(2 + (corpo[0] << 8 | corpo[1])));
       }
     };
-    ws.onclose = () => { clearInterval(ping); this.pronto = false; setTimeout(() => this.abrir(), 2000); };
+    ws.onclose = () => { clearInterval(ping); this.pronto = false; if (!this.fim) setTimeout(() => this.abrir(), 2000); };
   }
+  fechar() { this.fim = true; this.pronto = false; this.ws?.close(); }
   txt(s) { const b = enc.encode(s); return [b.length >> 8, b.length & 255, ...b]; }
   pacote(cab, corpo) {
     if (this.ws.readyState !== 1) return;
@@ -200,6 +203,9 @@ const partes = decodeURIComponent(location.hash.slice(1)).split('&');
 const letras = partes[0].toLowerCase().replace(/[-\s]/g, '').replace(/o/g, '0').replace(/[il]/g, '1');
 const curto = /^[0-9a-hjkmnp-tv-z]{10}$/.test(letras), segredo = curto ? letras.slice(0, 5) + '-' + letras.slice(5) : partes[0];
 const brokers = partes.slice(1).filter(p => p.startsWith('b=')).map(p => p.slice(2));
+/* O link só avisa que a sala tem senha. Ela dura enquanto a aba existir. */
+const guardaSenha = 'senha:' + segredo;
+let senha = '', nomeSala = '', entendi = false, dono = false, estranho = 0;
 
 /* O mago apaga quando não há sala para entrar. */
 function dizer(t, d, apagado = false) { $('titulo').textContent = t; $('detalhe').textContent = d; $('espera').classList.toggle('apagado', apagado); if (apagado) lugares(0); }
@@ -215,9 +221,11 @@ async function preparar() {
   const b = curto
     ? new Uint8Array(await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode('cyberstand sala 1'), iterations: 600000}, await crypto.subtle.importKey('raw', enc.encode(segredo), 'PBKDF2', false, ['deriveBits']), 256))
     : Uint8Array.from(atob(segredo.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-  const h = async r => new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array([...enc.encode(r), ...b])));
-  chave = await crypto.subtle.importKey('raw', await h('chave:'), 'AES-GCM', false, ['encrypt', 'decrypt']);
-  const sala = [...(await h('topico:')).slice(0, 16)].map(x => x.toString(16).padStart(2, '0')).join('');
+  const h = async (r, s) => new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array([...enc.encode(r), ...s])));
+  // O assunto sai só do código; a chave, também da senha. Igual ao app.
+  const s = !senha ? b : new Uint8Array(await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt: new Uint8Array([...enc.encode('cyberstand senha 1'), ...b]), iterations: 600000}, await crypto.subtle.importKey('raw', enc.encode(senha), 'PBKDF2', false, ['deriveBits']), 256));
+  chave = await crypto.subtle.importKey('raw', await h('chave:', s), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const sala = [...(await h('topico:', b)).slice(0, 16)].map(x => x.toString(16).padStart(2, '0')).join('');
   await lembrarCopia(); await novoEu();
   canais = [`arq1/${sala}/e`, `arq1/${sala}/h`];
   linhas = (brokers.length ? brokers : PADRAO).map(u => new Mqtt(u, ...canais, b => ler(b, tratar), () => oi()));
@@ -252,11 +260,24 @@ async function lembrarCopia() {
   if (!copia || !(await livre(copia))) { copia = aleatorio(); livre(copia); }
   try { sessionStorage.copia = copia; } catch {}
 }
+/* Alguém fala com outra senha. Só quem criou a sala, ou quem já o ouviu, prova que
+   a nossa é a certa: duas pessoas com a mesma errada se entendem entre si. */
+function pedirSenha(trocou) {
+  estranho = 0;
+  if (!chave || dono || (!trocou && entendi && [...fontes.values()].some(f => f.app))) return;
+  if (camera.video) camera.parar();
+  if (adeus) linhas.forEach(l => l.publicar(adeus));
+  [...linhas, ...camera.linhas].forEach(l => l.fechar());
+  linhas = []; camera.linhas = []; chave = null; fontes.forEach(fechar); $('gente').hidden = true;
+  dizer(senha ? 'A senha não confere' : 'Esta sala tem senha', senha ? 'Ela pode ter mudado: peça a nova a quem mandou o link. Se a sala não tem mais senha, deixe em branco.' : 'Peça a senha a quem mandou o link.');
+  $('transmitir').hidden = true; $('entrar').hidden = $('senha').hidden = false; $('senha').value = ''; $('senha').focus();
+}
 let ordem = Promise.resolve();
 function ler(b, tratar) {
   ordem = ordem.then(async () => {
     let m;
-    try { m = JSON.parse(dec.decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: b.slice(0, 12)}, chave, b.slice(12)))); } catch { return; }
+    try { m = JSON.parse(dec.decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: b.slice(0, 12)}, chave, b.slice(12)))); } catch { if (!dono && !estranho) estranho = setTimeout(() => pedirSenha(), 2000); return; }
+    entendi = true;
     if (vistos.includes(m.i) || (m.p && m.p !== eu) || repetida(m)) return;
     vistos.push(m.i); if (vistos.length > 500) vistos.shift();
     await tratar(m);
@@ -438,9 +459,13 @@ async function tratar(m) {
   const id = m.de || UNICA;
   if (id === eu) return;
   if (m.t === 'sala' && m.turn) turn = m.turn;
+  if (m.t === 'senha') { dono = false; return pedirSenha(true); }
   let f = fontes.get(id);
   if (m.t === 'sala') {
     if (partiram.has(id)) return;
+    // O nome é de quem criou a sala; os outros só o lembram a quem chega.
+    if (m.dono || m.certa) dono = true;
+    if (m.dono || !nomeSala) { nomeSala = String(m.nome_sala || '').slice(0, 40); document.title = nomeSala ? nomeSala + ' - cyberstand.' : 'cyberstand.'; }
     if (!f) {
       fontes.set(id, f = new Fonte(id));
       // O mesmo app de volta com outro id: a transmissão nova assume o lugar.
@@ -502,7 +527,7 @@ function desenhar() {
   if (!vendo.length && fontes.size) {
     lugares(pessoas);
     if (resto.length) dizer('O que você quer ver?', resto.length === 1 ? 'Há uma transmissão na sala.' : 'Escolha uma ou mais transmissões.');
-    else dizer('Você está na sala', camera.video ? 'Sua câmera está no ar para todos da sala.' : 'A transmissão aparece aqui assim que começar.');
+    else dizer(nomeSala || 'Você está na sala', camera.video ? 'Sua câmera está no ar para todos da sala.' : 'A transmissão aparece aqui assim que começar.');
   } else if (!fontes.size && ultimoSinal) dizer('A sala fechou', 'Deixe esta página aberta: ela volta sozinha quando a sala reabrir.', true);
   arrumar();
 }
@@ -663,7 +688,7 @@ const camera = {
   linhas: [], plateia: new Map(), video: null, frente: false, som: null, microfone: null, sessoes: 0, fim: null, abrindo: false,
   async falar(para, m) { const u = await cifrar({...m, p: para}, 'de'); this.linhas.forEach(l => l.publicar(u)); },
   anunciar(para = '') {
-    return this.falar(para, {t: 'sala', v: 3, c: copia, quem: nome, no_ar: this.video ? 'Câmera' : null, pausa: !!this.video?.muted, gente: this.plateia.size, stun: 'stun.l.google.com:19302', turn});
+    return this.falar(para, {t: 'sala', v: 3, c: copia, quem: nome, no_ar: this.video ? 'Câmera' : null, pausa: !!this.video?.muted, gente: this.plateia.size, nome_sala: nomeSala, certa: dono, stun: 'stun.l.google.com:19302', turn});
   },
   async abrirVideo() {
     // Muitos celulares só abrem uma câmera por vez: a outra fecha antes.
@@ -809,8 +834,12 @@ function abrirNoApp() {
   if (/Firefox/.test(navigator.userAgent)) { const q = document.createElement('iframe'); q.hidden = true; q.src = doApp; document.body.append(q); setTimeout(() => q.remove(), 3000); }
   else location.href = doApp;
 }
-function entrar(n) { $('ponte').hidden = true; nome = n; try { localStorage.nome = n; } catch {} $('entrar').hidden = true; dizer('Procurando a sala', 'Só um instante.'); ultimoSinal = Date.now(); preparar().catch(() => dizer('Link incompleto', 'Peça o link de novo para quem está transmitindo.', true)); }
-$('entrar').onsubmit = e => { e.preventDefault(); const n = $('nome').value.trim(); if (n) entrar(n); };
+function entrar(n) { $('ponte').hidden = true; nome = n; try { localStorage.nome = n; } catch {} $('entrar').hidden = true; dizer('Procurando a sala', 'Só um instante.'); ultimoSinal = Date.now(); entendi = dono = false; preparar().catch(() => dizer('Link incompleto', 'Peça o link de novo para quem está transmitindo.', true)); }
+$('entrar').onsubmit = e => { e.preventDefault(); const n = $('nome').value.trim(), s = $('senha').value.normalize('NFC').trim();
+  if (!$('senha').hidden) { if (!s && !senha) return $('senha').focus(); senha = s; try { sessionStorage[guardaSenha] = s; } catch {} }
+  if (n) entrar(n); };
+try { senha = sessionStorage[guardaSenha] || ''; } catch {}
+if (partes.includes('senha')) { $('senha').hidden = false; $('senha').value = senha; $('detalhe').textContent = 'Digite seu nome e a senha da sala.'; }
 try { $('nome').value = localStorage.nome || ''; } catch {}
 if (!segredo) { $('entrar').hidden = true; dizer('Falta o link da sala', 'Abra esta página pelo link que seu amigo mandou.', true); }
 else if (!crypto.subtle) { $('entrar').hidden = true; dizer('Página sem HTTPS', 'O navegador só libera a sala em endereços https ou no próprio computador.', true); }

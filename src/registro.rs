@@ -63,8 +63,10 @@ pub fn esconder_ajustes(c: &Config) {
     esconder(&c.segredo, "<sala>");
     esconder(&c.segredo.replace('-', ""), "<sala>");
     esconder(&c.turn, "<turn>");
-    for r in &c.recentes {
+    for r in &c.salas {
         esconder(&r.segredo, "<sala>");
+        esconder(&r.segredo.replace('-', ""), "<sala>");
+        esconder(&r.senha, "<senha>");
     }
 }
 

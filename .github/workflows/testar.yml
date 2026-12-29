@@ -231,6 +231,8 @@ jobs:
           node testes/aba.mjs "$(command -v google-chrome)" "$(link aba.log)" "$(sed -n 's/^aba: //p' aba.log)"
       - name: Transmitir a câmera pela página
         run: node testes/camera.mjs "$(command -v google-chrome)" squashfs-root/AppRun
+      - name: Sala com senha
+        run: node testes/senha.mjs "$(command -v google-chrome)" squashfs-root/AppRun
       - name: Arranjos de tela da página
         run: node testes/arranjos.mjs "$(command -v google-chrome)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

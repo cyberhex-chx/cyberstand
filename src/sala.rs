@@ -15,7 +15,7 @@ use crate::{
     anotar,
     registro::{curto, rota},
     assistir::{Espelho, Imagem, Recepcao},
-    config::{Broker, Config},
+    config::{Config, Destino},
     latencia::Medidor,
     mesa::{Fonte, Mesa},
     espectador::{Espectador, Medicao},
@@ -59,10 +59,11 @@ pub enum Evento {
     ClipeDe(String),
     /// Congela a imagem e cala o som, sem desconectar ninguém.
     Pausar(bool),
-    NovoLink(Config),
+    /// O nome da nossa sala mudou.
+    Renomear(String),
+    SairDaSala,
     Nome(String),
-    /// Entra na sala de um link; `None` volta para a própria.
-    Entrar(Option<String>),
+    Entrar(Destino),
     Assistir(String, bool),
     /// Ver ou não a nossa própria transmissão.
     VerMinha(bool),
@@ -106,10 +107,22 @@ pub struct Clipe {
     pub salvo: Result<PathBuf, String>,
 }
 
+/// A sala em que estamos.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Onde {
+    pub segredo: String,
+    pub com_senha: bool,
+    /// Criada por nós.
+    pub minha: bool,
+    pub nome: String,
+    /// Há gente falando, mas com outra senha.
+    pub senha_errada: bool,
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct Painel {
-    /// Segredo da sala de um amigo em que estamos; vazio na própria sala.
-    pub visita: Option<String>,
+    /// Vazio até a pessoa escolher uma.
+    pub sala: Option<Onde>,
     pub transmissoes: Vec<Transmissao>,
     /// A nossa própria, enquanto quisermos vê-la.
     pub minha: Option<Transmissao>,
@@ -429,20 +442,22 @@ pub struct Sala {
 
 impl Sala {
     /// `avisar` é chamado a cada quadro recebido, para a tela redesenhar.
-    pub fn abrir(cfg: Config, avisar: Arc<dyn Fn() + Send + Sync>) -> Result<Self> {
+    pub fn abrir(cfg: Config, primeira: Option<Destino>, avisar: Arc<dyn Fn() + Send + Sync>) -> Result<Self> {
         let (tx, rx) = channel();
         let painel = Arc::new(Mutex::new(Painel::default()));
         plataforma::CURSOR.store(cfg.cursor, Ordering::Relaxed);
         crate::aba::LIGADO.store(cfg.som_da_aba, Ordering::Relaxed);
         clipe::LIGADO.store(cfg.clipes, Ordering::Relaxed);
         crate::endereco::vigiar(&cfg.stun);
-        let sinal = ligar_sinal(&cfg.segredo, &cfg.brokers, 0, &tx)?;
+        if let Some(d) = primeira {
+            tx.send(Evento::Entrar(d))?;
+        }
         let mesa = Arc::new(Mesa::default());
         mesa.canto.mudar_lugar(cfg.canto);
         mesa.mudar(|e| e.microfone = cfg.microfone.clone());
         mesa.mudar_volume(&Fonte::Microfone(cfg.microfone.clone()), cfg.microfone_volume as f32 / 100.0);
         let (t, p, m) = (tx.clone(), painel.clone(), mesa.clone());
-        let fio = std::thread::Builder::new().name("sala".into()).spawn(move || Motor::novo(cfg, sinal, t, p, m, avisar).rodar(rx))?;
+        let fio = std::thread::Builder::new().name("sala".into()).spawn(move || Motor::novo(cfg, Sinal::mudo(), t, p, m, avisar).rodar(rx))?;
         Ok(Self { tx, painel, mesa, fio: Some(fio) })
     }
 }
@@ -456,9 +471,9 @@ impl Drop for Sala {
     }
 }
 
-fn ligar_sinal(segredo: &str, brokers: &[Broker], entrada: u64, tx: &Sender<Evento>) -> Result<Sinal> {
+fn ligar_sinal(d: &Destino, entrada: u64, tx: &Sender<Evento>) -> Result<Sinal> {
     let t = Mutex::new(tx.clone());
-    Sinal::novo(segredo, brokers, move |d, v| {
+    Sinal::novo(&d.segredo, &d.senha, &d.brokers, move |d, v| {
         let _ = t.lock().unwrap().send(Evento::Sinal(entrada, d, v));
     })
 }
@@ -467,13 +482,25 @@ fn novo_id() -> String {
     format!("{:016x}", rand::random::<u64>())
 }
 
+/// De quem já ouvimos algo nesta sala.
+#[derive(Default)]
+struct Ouvidos {
+    /// Quem criou a sala, ou alguém que já o ouviu.
+    dono: bool,
+    gente: bool,
+    /// Falaram com outra senha.
+    estranhos: bool,
+    /// Quem criou a sala acabou de mudar a senha.
+    trocou: bool,
+}
+
 struct Motor {
+    ouvidos: Ouvidos,
     cfg: Config,
     /// Como os outros nos identificam nesta sala.
     eu: String,
     /// Muda a cada troca de sala; mensagens atrasadas da anterior são ignoradas.
     entrada: u64,
-    visita: Option<String>,
     outros: HashMap<String, Outro>,
     /// Parou de assistir por vontade própria: nada mais abre sozinho nesta sala.
     /// Fica aqui porque quem transmite pode sumir e voltar como outra pessoa.
@@ -516,15 +543,14 @@ impl Motor {
     fn novo(cfg: Config, sinal: Sinal, tx: Sender<Evento>, painel: Arc<Mutex<Painel>>, mesa: Arc<Mesa>, avisar: Arc<dyn Fn() + Send + Sync>) -> Self {
         let relogio = gst::SystemClock::obtain();
         let base = relogio.time();
-        let copia = copia_na_sala(&cfg.copia, &cfg.segredo);
         Self {
             regulador: Regulador::novo(cfg.kbps),
             cfg,
             eu: novo_id(),
             partiram: HashMap::new(),
-            copia,
+            ouvidos: Default::default(),
+            copia: String::new(),
             entrada: 0,
-            visita: None,
             outros: HashMap::new(),
             dispensou: false,
             sessoes: 0,
@@ -622,8 +648,8 @@ impl Motor {
                 self.oi();
                 self.anunciar("");
             }
-            Evento::Entrar(link) => {
-                if let Err(e) = self.trocar_de_sala(link) {
+            Evento::Entrar(d) => {
+                if let Err(e) = self.entrar(d) {
                     self.painel.lock().unwrap().aviso = Some(format!("{e:#}"));
                 }
             }
@@ -702,11 +728,15 @@ impl Motor {
                     (self.avisar)();
                 }
             }
-            Evento::NovoLink(cfg) => {
-                self.cfg = cfg;
-                if let Err(e) = self.trocar_de_sala(None) {
-                    self.painel.lock().unwrap().aviso = Some(format!("{e:#}"));
+            Evento::Renomear(nome) => {
+                if let Some(o) = &mut self.painel.lock().unwrap().sala {
+                    o.nome = nome;
                 }
+                self.anunciar("");
+            }
+            Evento::SairDaSala => {
+                self.parar();
+                self.mudar_de_sala(Sinal::mudo(), None);
             }
             Evento::Sair => {}
         }
@@ -719,6 +749,7 @@ impl Motor {
             Acao::Microfone => self.mesa.mudar(|e| e.mic_mudo = e.mic_ligado && !e.mic_mudo),
             Acao::Clipe => self.salvar_clipe(None),
             Acao::Transmitir if self.captura.is_some() => self.parar(),
+            Acao::Transmitir if self.painel.lock().unwrap().sala.is_none() => self.painel.lock().unwrap().aviso = Some("Escolha uma sala antes de transmitir.".into()),
             Acao::Transmitir => match self.ultima.clone() {
                 Some((j, q)) => self.transmitir(j, q),
                 None => self.painel.lock().unwrap().aviso = Some("Para usar o atalho, transmita uma primeira vez escolhendo a janela ou a tela.".into()),
@@ -863,13 +894,13 @@ impl Motor {
 
     /// Só o nome do app vai para a sala; o título da janela pode ser íntimo.
     fn anunciar(&self, para: &str) {
-        let (app, pausa) = {
+        let (app, pausa, sala) = {
             let p = self.painel.lock().unwrap();
-            (p.no_ar.as_ref().map(|j| j.nome().to_string()), p.pausada)
+            (p.no_ar.as_ref().map(|j| j.nome().to_string()), p.pausada, p.sala.clone().unwrap_or_default())
         };
         self.falar(
             para,
-            json!({"t": "sala", "v": 3, "c": self.copia, "quem": self.nome(), "no_ar": app, "pausa": pausa, "gente": self.presentes.len(), "stun": crate::endereco::stun(&self.cfg.stun), "turn": self.cfg.turn}),
+            json!({"t": "sala", "v": 3, "c": self.copia, "quem": self.nome(), "no_ar": app, "pausa": pausa, "nome_sala": sala.nome, "dono": sala.minha, "certa": sala.minha || self.ouvidos.dono, "gente": self.presentes.len(), "stun": crate::endereco::stun(&self.cfg.stun), "turn": self.cfg.turn}),
         );
     }
 
@@ -903,36 +934,54 @@ impl Motor {
         self.pedir("", json!({"t": "tchau"}));
     }
 
+    fn entrar(&mut self, d: Destino) -> Result<()> {
+        crate::registro::esconder(&d.segredo, "<sala>");
+        crate::registro::esconder(&d.senha, "<senha>");
+        anotar!("entrando na sala {}{}", if d.minha { "própria" } else { "de um amigo" }, if d.senha.is_empty() { "" } else { ", com senha" });
+        let sinal = ligar_sinal(&d, self.entrada + 1, &self.tx)?;
+        if d.minha && self.painel.lock().unwrap().sala.as_ref().is_some_and(|o| o.segredo == d.segredo) {
+            // Ainda com a antiga, para quem ficou saber que precisa da nova.
+            self.falar("", json!({"t": "senha"}));
+        }
+        self.mudar_de_sala(sinal, Some(Onde { com_senha: !d.senha.is_empty(), segredo: d.segredo, minha: d.minha, nome: d.nome, senha_errada: false }));
+        Ok(())
+    }
+
     /// A nossa transmissão continua no ar, agora para a outra sala.
-    fn trocar_de_sala(&mut self, link: Option<String>) -> Result<()> {
-        let (segredo, brokers) = match &link {
-            Some(l) => self.cfg.ler_link(l)?,
-            None => (self.cfg.segredo.clone(), self.cfg.brokers.clone()),
-        };
-        crate::registro::esconder(&segredo, "<sala>");
-        anotar!("entrando na {}", if segredo == self.cfg.segredo { "própria sala" } else { "sala de um amigo" });
-        let sinal = ligar_sinal(&segredo, &brokers, self.entrada + 1, &self.tx)?;
+    fn mudar_de_sala(&mut self, sinal: Sinal, onde: Option<Onde>) {
         self.despedir();
         self.entrada += 1;
         self.sinal = sinal;
         self.eu = novo_id();
-        self.copia = copia_na_sala(&self.cfg.copia, &segredo);
+        self.copia = onde.as_ref().map(|o| copia_na_sala(&self.cfg.copia, &o.segredo)).unwrap_or_default();
         self.partiram.clear();
-        self.visita = (segredo != self.cfg.segredo).then_some(segredo);
         self.presentes.clear();
         self.outros.clear();
         self.na_plateia.clear();
         self.ao_vivo.clear();
+        self.ouvidos = Default::default();
         self.na_sala = None;
         self.dispensou = false;
         self.atualizar_plateia();
         let mut p = self.painel.lock().unwrap();
-        p.visita = self.visita.clone();
+        p.sala = onde;
+        p.pessoas.clear();
         p.aviso = None;
         p.sinal_ok = false;
         drop(p);
         self.mostrar_transmissoes();
-        Ok(())
+    }
+
+    /// Só quem criou a sala, ou quem já o ouviu, prova que a senha é a certa:
+    /// duas pessoas com a mesma senha errada se entendem entre si. Se já há o que
+    /// assistir, porém, um estranho não atrapalha.
+    fn conferir_senha(&self) {
+        let o = &self.ouvidos;
+        let assistivel = o.gente && self.outros.values().any(|o| o.no_ar.is_some());
+        let errada = !o.dono && (o.trocou || (o.estranhos && !assistivel));
+        if let Some(s) = &mut self.painel.lock().unwrap().sala {
+            s.senha_errada = !s.minha && errada;
+        }
     }
 
     fn de_quem_assiste(&mut self, v: Value) {
@@ -943,10 +992,17 @@ impl Motor {
             self.anunciar("");
             return self.oi();
         }
+        if tipo == "ilegivel" {
+            self.ouvidos.estranhos = true;
+            self.conferir_senha();
+            return (self.avisar)();
+        }
         let id = v["d"].as_str().unwrap_or_default().to_string();
         if id.is_empty() || id.len() > 64 || id == self.eu || self.partiram.contains_key(&id) || v["a"].as_str().is_some_and(|a| a != self.eu) {
             return;
         }
+        self.ouvidos.gente = true;
+        self.conferir_senha();
         // Resposta a uma conexão que já foi refeita.
         let velha = |p: &Presente| v["s"].as_u64().is_some_and(|s| s != p.sessao);
         match tipo {
@@ -1035,7 +1091,22 @@ impl Motor {
                 self.outros.remove(&id);
                 self.ao_vivo.remove(&id);
             }
+            "senha" => {
+                self.ouvidos = Ouvidos { trocou: true, ..Default::default() };
+                self.conferir_senha();
+                (self.avisar)();
+            }
             "sala" => {
+                self.ouvidos.gente = true;
+                self.ouvidos.dono |= v["dono"] == true || v["certa"] == true;
+                self.conferir_senha();
+                // O nome é de quem criou a sala; os outros só o lembram a quem chega.
+                let nome = limpo(&v["nome_sala"], 40);
+                if let Some(o) = self.painel.lock().unwrap().sala.as_mut().filter(|o| !o.minha) {
+                    if v["dono"] == true || (o.nome.is_empty() && !nome.is_empty()) {
+                        o.nome = nome;
+                    }
+                }
                 let agora = Instant::now();
                 let copia = limpo(&v["c"], 32);
                 let velho = self.outros.iter().find(|(i, o)| !copia.is_empty() && o.copia == copia && **i != id).map(|(i, _)| i.clone());
@@ -1313,6 +1384,7 @@ impl Motor {
     }
 
     fn cada_segundo(&mut self, dt: f32) {
+        self.conferir_senha();
         if self.captura.is_some() {
             self.painel.lock().unwrap().com_audio = self.mesa.tem_som();
         }
@@ -1433,7 +1505,7 @@ mod testes {
         gst::init().unwrap();
         let (tx, rx) = channel();
         let cfg = Config { stun: String::new(), brokers: vec![], ..Default::default() };
-        let sinal = ligar_sinal(&crate::config::novo_segredo(), &[], 0, &tx).unwrap();
+        let sinal = Sinal::mudo();
         (Motor::novo(cfg, sinal, tx, Default::default(), Default::default(), Arc::new(|| {})), rx)
     }
 
@@ -1594,6 +1666,40 @@ mod testes {
         m.presentes.get_mut("x").unwrap().visto = Instant::now() - Duration::from_secs(21);
         m.cada_segundo(1.0);
         assert_eq!(ids(&m), ["v2", "x"]);
+    }
+
+    #[test]
+    fn nome_da_sala_e_de_quem_a_criou_e_senha_errada_se_nota() {
+        let (mut m, _rx) = motor();
+        let entrar = |m: &mut Motor, minha| m.tratar(Evento::Entrar(Destino { segredo: "k7m2p-9xq4t".into(), senha: "abacate".into(), minha, ..Default::default() }));
+        let onde = |m: &Motor| m.painel.lock().unwrap().sala.clone().unwrap();
+        let sala = |m: &mut Motor, id: &str, nome: &str, dono: bool| m.de_quem_transmite(json!({"t": "sala", "de": id, "quem": id, "nome_sala": nome, "dono": dono}));
+        entrar(&mut m, false);
+        m.de_quem_assiste(json!({"t": "ilegivel"}));
+        assert!(onde(&m).com_senha && onde(&m).senha_errada);
+        sala(&mut m, "bia", "Antigo", false);
+        assert_eq!((onde(&m).nome.as_str(), onde(&m).senha_errada), ("Antigo", true), "outro com a mesma senha não prova nada");
+        sala(&mut m, "ana", "Jogatina", true);
+        sala(&mut m, "bia", "Antigo", false);
+        assert_eq!(onde(&m).nome, "Jogatina");
+        m.de_quem_assiste(json!({"t": "ilegivel"}));
+        assert!(!onde(&m).senha_errada, "quem erra agora é outra pessoa");
+        m.tratar(Evento::Entrar(Destino { segredo: "k7m2p-9xq4t".into(), ..Default::default() }));
+        sala(&mut m, "bia", "", false);
+        m.de_quem_assiste(json!({"t": "ilegivel"}));
+        assert!(onde(&m).senha_errada, "duas pessoas sem a senha se entendem, e nem por isso estão certas");
+        sala(&mut m, "ana", "Jogatina", true);
+        assert!(!onde(&m).senha_errada);
+        m.de_quem_transmite(json!({"t": "senha", "de": "ana"}));
+        sala(&mut m, "bia", "", false);
+        assert!(onde(&m).senha_errada, "a senha mudou");
+        entrar(&mut m, true);
+        m.de_quem_assiste(json!({"t": "ilegivel"}));
+        sala(&mut m, "bia", "Outro", true);
+        assert!(onde(&m).nome.is_empty() && !onde(&m).senha_errada, "na nossa sala, quem manda somos nós");
+        m.tratar(Evento::SairDaSala);
+        let p = m.painel.lock().unwrap();
+        assert!(p.sala.is_none() && p.pessoas.is_empty() && p.transmissoes.is_empty());
     }
 
     #[test]

@@ -17,12 +17,14 @@ tempo se quiser, com volume próprio para cada uma.
 
 Clique na janela para transmitir e em "Convidar", que copia o link da sala. No app
 basta o código dela, como `k7m2p-9xq4t`. Trocar de janela não derruba ninguém. O
-código é fixo até você o trocar em Ajustes; quem o tem entra.
+código é fixo até você o trocar, em Salas; quem o tem entra, a menos que a sala tenha
+senha. Dá para criar quantas salas quiser.
 
 Sem interface: `--listar` e `--transmitir <app ou título>`. `--transmitir teste`
 envia uma imagem gerada, sem capturar nada nem tocar som. `--assistir <código ou link> [app
 ou título]` entra numa sala e, se pedido, transmite nela. `cyberstand <link>` abre
-a janela já na sala. `CYBERSTAND_SOM=fakesink` assiste sem tocar som.
+a janela já na sala. `CYBERSTAND_SOM=fakesink` assiste sem tocar som e
+`CYBERSTAND_SENHA` traz a senha da sala.
 `--fontes` lista o que pode ir no som, e o `--transmitir` aceita ordens pela entrada
 (`microfone`, `mudo`, `programa <nome>`, `aparelho`, `pausar`, `camera`, `clipe <arquivo>`;
 veja `obedecer`). `--atalho <transmitir | pausar | microfone | clipe>` manda a cópia aberta
@@ -63,6 +65,10 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
   (AES-256-GCM) com o código da sala. Vídeo e som nunca passam por eles. O código
   tem 50 bits e passa por 600 mil voltas de PBKDF2, para não valer a pena
   adivinhá-lo; os de 22 caracteres, de antes da 1.0, continuam valendo.
+- **Senha:** entra na chave, com mais 600 mil voltas, mas não no assunto do broker.
+  Quem não a tem ouve que há gente e não entende nada. O link só leva o aviso
+  `&senha`. Duas pessoas com a mesma senha errada se entendem entre si, então só quem
+  criou a sala, ou quem já o ouviu (`certa`), prova que a senha confere.
 - **Presença:** cada abertura do app ganha um id. O campo `c` das mensagens diz que
   dois ids são a mesma cópia, e o antigo sai na hora.
 - **Latência:** quem transmite conta a demora da captura e a ida e volta; quem
@@ -73,7 +79,8 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
   fechar (`src/atualizar.rs`). Vale para o instalador do Windows e o AppImage; uma
   cópia compilada à mão só avisa. A tag precisa ser igual à versão do `Cargo.toml`.
 - **Discord:** fala com o Discord de desktop pelo canal local dele. O botão publica
-  o link da sala no perfil, então vem desligado (`src/discord.rs`).
+  o link da sala no perfil, então vem desligado, e some fora da própria sala ou se ela
+  tem senha (`src/discord.rs`).
 
 - **Links `cyberstand://sala/<segredo>`:** o instalador e o AppImage os registram.
   Se o app já está aberto, a nova cópia repassa o link a ele (`src/convite.rs`).
@@ -96,8 +103,8 @@ fechar. Preencha `turn` em `~/.config/cyberstand/config.json` para esses casos.
 
 ## Segurança
 
-- **Quem tem o link é da sala.** Quem está nela pode ver o seu IP e se passar por
-  outra pessoa dela. Para tirar alguém, troque o link nos Ajustes.
+- **Quem tem o link, e a senha se houver, é da sala.** Quem está nela pode ver o seu IP e se passar por
+  outra pessoa dela. Para tirar alguém, troque o código ou a senha em Salas.
 - **Brokers:** só veem bytes cifrados (AES-GCM, chave derivada do código da sala). Eles
   sabem os IPs de quem se liga e quando. Mensagens repetidas por estranhos são
   descartadas (`Horas` em `src/sinal.rs`).

@@ -62,18 +62,58 @@ pub struct Config {
     pub discord: bool,
     /// Com o link da sala num botão, visível para quem vê o perfil dela.
     pub discord_entrar: bool,
-    /// Salas de amigos visitadas, da mais nova para a mais antiga.
-    pub recentes: Vec<Recente>,
+    /// As salas que a pessoa criou e as em que já entrou, na ordem da lista.
+    pub salas: Vec<Guardada>,
+    /// Até a 1.2 só as últimas seis de amigos ficavam guardadas.
+    #[serde(skip_serializing)]
+    pub recentes: Vec<Guardada>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
-pub struct Recente {
+pub struct Guardada {
     pub segredo: String,
+    /// Vazia se a sala não tem.
+    pub senha: String,
+    /// O que quem criou a sala escolheu; pode ser vazio.
+    pub nome: String,
+    /// Criada aqui.
+    pub minha: bool,
+    /// Distingue as nossas sem nome.
+    pub numero: u32,
+    /// Como o amigo mandou: diz também os brokers dele.
     pub link: String,
+    /// Quem costuma estar lá.
     pub nomes: Vec<String>,
     /// Segundos desde 1970.
     pub quando: u64,
+}
+
+impl Guardada {
+    pub fn titulo(&self) -> String {
+        match (self.nome.trim(), self.minha, self.numero) {
+            ("", true, 0 | 1) => "Minha sala".into(),
+            ("", true, n) => format!("Minha sala {n}"),
+            ("", false, _) if self.nomes.is_empty() => "Sala de um amigo".into(),
+            ("", false, _) => self.nomes.join(", "),
+            (n, ..) => n.into(),
+        }
+    }
+
+    /// O que basta para voltar a ela.
+    pub fn endereco(&self) -> String {
+        if self.link.is_empty() { self.segredo.clone() } else { self.link.clone() }
+    }
+}
+
+/// Uma sala pronta para se entrar nela.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Destino {
+    pub segredo: String,
+    pub senha: String,
+    pub nome: String,
+    pub minha: bool,
+    pub brokers: Vec<Broker>,
 }
 
 /// Página do espectador publicada pelo GitHub Pages deste repositório.
@@ -154,9 +194,15 @@ impl Default for Config {
             teclas: crate::atalhos::padrao(),
             discord: false,
             discord_entrar: true,
+            salas: vec![],
             recentes: vec![],
         }
     }
+}
+
+/// Se o link diz que a sala tem senha.
+pub fn pede_senha(link: &str) -> bool {
+    link.trim().trim_end_matches('/').split('&').skip(1).any(|p| p == "senha")
 }
 
 /// Endereço da página quando o projeto se chamava Arquibancada.
@@ -168,7 +214,7 @@ fn migrar(pasta: &Path) -> Result<()> {
     if nova.exists() || !antiga.exists() {
         return Ok(());
     }
-    let mut c: Config = serde_json::from_str(&std::fs::read_to_string(antiga)?)?;
+    let mut c = Config::ler(&std::fs::read_to_string(antiga)?)?;
     if c.pagina.trim().trim_end_matches('/') == PAGINA_ANTIGA {
         c.pagina.clear();
     }
@@ -203,11 +249,58 @@ impl Config {
         }
         let p = caminho();
         let c = match std::fs::read_to_string(&p) {
-            Ok(t) => serde_json::from_str(&t).map_err(|e| anyhow::anyhow!("{} inválido: {e}", p.display()))?,
+            Ok(t) => Self::ler(&t).map_err(|e| anyhow::anyhow!("{} inválido: {e}", p.display()))?,
             Err(_) => Self::default(),
         };
         c.salvar()?;
         Ok(c)
+    }
+
+    fn ler(t: &str) -> Result<Self> {
+        let v: serde_json::Value = serde_json::from_str(t)?;
+        let antigo = v.get("salas").is_none();
+        let mut c: Self = serde_json::from_value(v)?;
+        if antigo {
+            // Até a 1.2 cada um tinha uma sala só, e as dos amigos à parte.
+            c.salas = vec![Guardada { segredo: c.segredo.clone(), minha: true, numero: 1, ..Default::default() }];
+            c.salas.append(&mut c.recentes);
+        }
+        Ok(c)
+    }
+
+    pub fn sala(&self, segredo: &str) -> Option<&Guardada> {
+        self.salas.iter().find(|s| s.segredo == segredo)
+    }
+
+    /// Cria uma sala nossa e devolve o código dela.
+    pub fn criar_sala(&mut self, nome: &str, senha: &str) -> String {
+        let segredo = novo_segredo();
+        let numero = self.salas.iter().filter(|s| s.minha).map(|s| s.numero).max().unwrap_or(0) + 1;
+        self.salas.insert(0, Guardada { segredo: segredo.clone(), nome: nome.trim().into(), senha: senha.trim().into(), minha: true, numero, ..Default::default() });
+        segredo
+    }
+
+    pub fn esquecer(&mut self, segredo: &str) {
+        self.salas.retain(|s| s.segredo != segredo);
+        if self.segredo == segredo {
+            self.segredo = novo_segredo();
+        }
+    }
+
+    pub fn trocar_codigo(&mut self, velho: &str, novo: &str) {
+        for s in self.salas.iter_mut().map(|s| &mut s.segredo).chain([&mut self.segredo]).filter(|s| *s == velho) {
+            *s = novo.into();
+        }
+    }
+
+    /// O código ou link com o que já sabemos da sala. `senha` vale mais que a guardada.
+    pub fn destino(&self, link: &str, senha: Option<&str>) -> Result<Destino> {
+        let (segredo, brokers) = self.ler_link(link)?;
+        let g = self.sala(&segredo).cloned().unwrap_or_default();
+        // A da linha de comando é nossa mesmo fora da lista.
+        let minha = g.minha || segredo == self.segredo;
+        let brokers = if minha { self.brokers.clone() } else { brokers };
+        Ok(Destino { segredo, senha: senha.map_or(g.senha, |s| s.trim().into()), nome: g.nome, minha, brokers })
     }
 
     pub fn salvar(&self) -> Result<()> {
@@ -246,16 +339,27 @@ impl Config {
     }
 
     pub fn link(&self, porta_local: u16) -> String {
+        self.link_de(porta_local, &self.segredo)
+    }
+
+    /// Não leva a senha, só avisa que ela existe.
+    pub fn link_de(&self, porta_local: u16, segredo: &str) -> String {
         let base = match self.pagina.trim() {
             "" => PAGINA.to_string(),
             "local" => format!("http://localhost:{porta_local}/"),
             p => p.to_string(),
         };
-        let mut l = format!("{base}#{}", self.segredo);
-        if self.brokers != brokers_padrao() {
-            for b in &self.brokers {
+        let mut l = format!("{base}#{segredo}");
+        // A sala de um amigo continua nos servidores dele.
+        let amigo = self.sala(segredo).filter(|s| !s.minha).and_then(|s| self.ler_link(&s.endereco()).ok());
+        let brokers = amigo.map_or_else(|| self.brokers.clone(), |(_, b)| b);
+        if brokers != brokers_padrao() {
+            for b in &brokers {
                 l += &format!("&b={}", b.web);
             }
+        }
+        if self.sala(segredo).is_some_and(|s| !s.senha.is_empty()) {
+            l += "&senha";
         }
         l
     }
@@ -340,5 +444,29 @@ mod testes {
         assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         serde_json::from_str::<Config>(&std::fs::read_to_string(&p).unwrap()).unwrap();
         std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn salas_de_antes_continuam_na_lista() {
+        let c = Config::ler(r#"{"segredo":"k7m2p-9xq4t","recentes":[{"segredo":"b","link":"x#b","nomes":["Bia"],"quando":7}]}"#).unwrap();
+        assert_eq!(c.salas.iter().map(|s| (s.titulo(), s.minha)).collect::<Vec<_>>(), [("Minha sala".to_string(), true), ("Bia".to_string(), false)]);
+        let de_novo = Config::ler(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!((de_novo.salas, de_novo.recentes.len()), (c.salas, 0));
+        assert!(Config::ler(&serde_json::to_string(&Config::default()).unwrap()).unwrap().salas.is_empty(), "quem chega agora escolhe a sala");
+    }
+
+    #[test]
+    fn link_avisa_da_senha_mas_nao_a_leva() {
+        let mut c = Config::default();
+        let (livre, fechada) = (c.criar_sala("", ""), c.criar_sala(" Jogatina ", "abacate"));
+        assert!(!pede_senha(&c.link_de(1, &livre)));
+        let l = c.link_de(1, &fechada);
+        assert!(pede_senha(&l) && !l.contains("abacate") && pede_senha(&format!("cyberstand://sala/{fechada}&senha/")));
+        let d = c.destino(&l, None).unwrap();
+        assert_eq!((d.segredo.as_str(), d.senha.as_str(), d.nome.as_str(), d.minha), (fechada.as_str(), "abacate", "Jogatina", true));
+        assert_eq!(c.destino(&l, Some("outra")).unwrap().senha, "outra");
+        assert_eq!(c.salas.iter().map(Guardada::titulo).collect::<Vec<_>>(), ["Jogatina", "Minha sala"]);
+        let outro = Config::default().destino(&l, None).unwrap();
+        assert!(outro.senha.is_empty() && !outro.minha);
     }
 }

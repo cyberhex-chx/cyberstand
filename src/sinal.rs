@@ -40,6 +40,17 @@ fn semente(segredo: &str) -> Result<Vec<u8>> {
     Ok(s)
 }
 
+/// O assunto no broker vem só do código, para quem errou a senha ouvir que há
+/// gente ali sem entender nada. A chave precisa dos dois.
+fn com_senha(semente: &[u8], senha: &str) -> Vec<u8> {
+    if senha.is_empty() {
+        return semente.to_vec();
+    }
+    let mut s = vec![0; 32];
+    aws_lc_rs::pbkdf2::derive(aws_lc_rs::pbkdf2::PBKDF2_HMAC_SHA256, VOLTAS, &[b"cyberstand senha 1", semente].concat(), senha.as_bytes(), &mut s);
+    s
+}
+
 /// Como a sala reconhece a mesma cópia do app quando ela volta com outro id.
 pub fn copia_na_sala(copia: &str, segredo: &str) -> String {
     hash("copia:", format!("{copia}:{segredo}").as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect()
@@ -122,9 +133,15 @@ pub enum Direcao {
 
 impl Sinal {
     /// Usa todos os brokers ao mesmo tempo: basta um funcionar.
-    pub fn novo(segredo: &str, brokers: &[Broker], ao_receber: impl Fn(Direcao, Value) + Send + Sync + 'static) -> Result<Self> {
+    /// Fora de qualquer sala: não fala com ninguém.
+    pub fn mudo() -> Self {
+        Self { cofre: Arc::new(Cofre::novo(&[])), clientes: vec![], aos_que_assistem: String::new(), aos_que_transmitem: String::new(), conectados: Default::default(), fim: Default::default() }
+    }
+
+    pub fn novo(segredo: &str, senha: &str, brokers: &[Broker], ao_receber: impl Fn(Direcao, Value) + Send + Sync + 'static) -> Result<Self> {
         let seg = semente(segredo)?;
-        let cofre = Arc::new(Cofre::novo(&seg));
+        let cofre = Arc::new(Cofre::novo(&com_senha(&seg, senha)));
+        let ilegivel = Arc::new(AtomicBool::new(false));
         let sala: String = hash("topico:", &seg)[..16].iter().map(|b| format!("{b:02x}")).collect();
         let (aos_que_transmitem, aos_que_assistem) = (format!("arq1/{sala}/h"), format!("arq1/{sala}/e"));
         let vistos = Arc::new(Mutex::new((VecDeque::<String>::new(), Horas::default())));
@@ -147,8 +164,8 @@ impl Sinal {
             let (cliente, mut conexao) = Client::new(o, 256);
             clientes.push(cliente.clone());
             let servidor = host.to_string();
-            let (cofre, vistos, ao_receber, entradas, conectados, fim) =
-                (cofre.clone(), vistos.clone(), ao_receber.clone(), [aos_que_transmitem.clone(), aos_que_assistem.clone()], conectados.clone(), fim.clone());
+            let (cofre, ilegivel, vistos, ao_receber, entradas, conectados, fim) =
+                (cofre.clone(), ilegivel.clone(), vistos.clone(), ao_receber.clone(), [aos_que_transmitem.clone(), aos_que_assistem.clone()], conectados.clone(), fim.clone());
             std::thread::Builder::new().name("sinal".into()).spawn(move || {
                 let (mut no_ar, mut saindo) = (false, None);
                 for ev in conexao.iter() {
@@ -172,7 +189,12 @@ impl Sinal {
                             ao_receber(Direcao::AQuemTransmite, json!({"t": "pronto"}));
                         }
                         Ok(Event::Incoming(Packet::Publish(p))) => {
-                            let Some(v) = cofre.abrir(&p.payload) else { continue };
+                            let Some(v) = cofre.abrir(&p.payload) else {
+                                if !ilegivel.swap(true, Ordering::Relaxed) {
+                                    ao_receber(Direcao::AQuemTransmite, json!({"t": "ilegivel"}));
+                                }
+                                continue;
+                            };
                             let id = v["i"].as_str().unwrap_or_default().to_string();
                             let mut h = vistos.lock().unwrap();
                             if id.is_empty() || h.0.contains(&id) || !h.1.aceitar(&v, Instant::now()) {
@@ -247,6 +269,17 @@ mod testes {
     }
 
     #[test]
+    fn sem_a_senha_nao_se_le_a_sala() {
+        let s = semente("k7m2p-9xq4t").unwrap();
+        assert_eq!(com_senha(&s, ""), s, "sem senha, a mesma chave das versões antigas");
+        // Conferido com outra implementação; a página faz a mesma conta.
+        assert_eq!(com_senha(&s, "abacate").iter().map(|b| format!("{b:02x}")).collect::<String>(), "66ba38006f0d054f1418a9570fea64e73d81a09a87d266c38589573f3d53a792");
+        let (certo, errado) = (Cofre::novo(&com_senha(&s, "abacate")), Cofre::novo(&com_senha(&s, "abacaxi")));
+        let m = certo.fechar(&json!({"t": "oi"}));
+        assert!(certo.abrir(&m).is_some() && errado.abrir(&m).is_none() && Cofre::novo(&s).abrir(&m).is_none());
+    }
+
+    #[test]
     fn mensagem_antiga_publicada_de_novo_nao_vale() {
         let (mut h, t) = (Horas::default(), Instant::now());
         let oi = |d: &str, h: u64| json!({"t": "oi", "d": d, "c": "ana", "h": h});
@@ -299,7 +332,7 @@ mod testes {
                 }
             }
         });
-        let s = Sinal::novo("k7m2p-9xq4t", &[b], |_, _| {}).unwrap();
+        let s = Sinal::novo("k7m2p-9xq4t", "", &[b], |_, _| {}).unwrap();
         while s.conectados() == 0 {
             std::thread::sleep(Duration::from_millis(5));
         }

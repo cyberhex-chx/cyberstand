@@ -19,7 +19,6 @@ pub enum Icone {
     Ampliar,
     Cheia,
     SoVideo,
-    Voltar,
     Olho,
     Camera,
     Grade,
@@ -32,6 +31,7 @@ pub enum Icone {
     Pausar,
     Retomar,
     Clipe,
+    Cadeado,
 }
 
 pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
@@ -169,6 +169,12 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
             linha(&[(12.0, 4.0), (12.0, 15.0)]);
             linha(&[(7.5, 10.5), (12.0, 15.0), (16.5, 10.5)]);
         }
+        Icone::Cadeado => {
+            quadro(4.5, 10.5, 19.5, 20.5);
+            arco((12.0, 8.0), 4.5, 180.0, 360.0);
+            linha(&[(7.5, 8.0), (7.5, 10.5)]);
+            linha(&[(16.5, 8.0), (16.5, 10.5)]);
+        }
         Icone::Relogio => {
             arco((12.0, 12.0), 8.5, 0.0, 360.0);
             linha(&[(12.0, 7.0), (12.0, 12.0), (15.5, 14.0)]);
@@ -179,10 +185,6 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
                 p.add(Shape::line((0..=16).map(|i| i as f32 / 16.0).map(|t| em(2.5 + 19.0 * t, 12.0 + s * 6.5 * (t * std::f32::consts::PI).sin())).collect(), traco));
             }
             p.circle_filled(em(12.0, 12.0), 2.8 * k, cor);
-        }
-        Icone::Voltar => {
-            linha(&[(20.0, 12.0), (4.5, 12.0)]);
-            linha(&[(10.5, 6.0), (4.5, 12.0), (10.5, 18.0)]);
         }
     }
 }

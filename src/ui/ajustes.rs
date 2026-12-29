@@ -2,7 +2,6 @@ use super::{pecas::*, App};
 use crate::{
     aba,
     atualizar::{self, Estado},
-    config::novo_segredo,
     discord,
     plataforma::Janela,
     sala::{Evento, Painel},
@@ -224,30 +223,6 @@ impl App {
                 }
             });
         });
-        secao(ui, "Minha sala", |ui| {
-            let explica = if crate::config::e_antigo(&self.cfg.segredo) {
-                "Seu código ainda é o comprido; ao trocar, você ganha um curto, de 10 letras e números. O link antigo para de funcionar e todos são desconectados."
-            } else {
-                "O código e o link antigos param de funcionar e todos são desconectados."
-            };
-            linha(ui, "Trocar o código e o link da sala", explica, |ui| {
-                if p.visita.is_some() {
-                    ui.label(fraco("Volte à sua sala para trocar"));
-                } else if !self.trocar_link {
-                    self.trocar_link = secundario(ui, None, "Trocar").clicked();
-                } else {
-                    if principal(ui, None, "Trocar e desconectar").clicked() {
-                        self.trocar_link = false;
-                        self.cfg.segredo = novo_segredo();
-                        self.salvar();
-                        let _ = self.tx.send(Evento::NovoLink(self.cfg.clone()));
-                    }
-                    if secundario(ui, None, "Cancelar").clicked() {
-                        self.trocar_link = false;
-                    }
-                }
-            });
-        });
         if discord::aplicativo().is_some() {
             secao(ui, "Discord", |ui| {
                 let antes = (self.cfg.discord, self.cfg.discord_entrar);
@@ -255,7 +230,7 @@ impl App {
                     chave(ui, &mut self.cfg.discord, "Mostrar minha atividade no Discord");
                 });
                 if self.cfg.discord {
-                    linha(ui, "Botão para entrar na minha sala", "Quem puder ver sua atividade pode entrar, e quem entra pode ver seu endereço IP. Para barrar depois, troque o link da sala.", |ui| {
+                    linha(ui, "Botão para entrar na minha sala", "Só aparece enquanto você está em uma sala sua, sem senha. Quem puder ver sua atividade pode entrar, e quem entra pode ver seu endereço IP. Para barrar depois, troque o código da sala.", |ui| {
                         chave(ui, &mut self.cfg.discord_entrar, "Botão para entrar na minha sala");
                     });
                 }
