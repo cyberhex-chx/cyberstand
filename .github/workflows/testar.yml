@@ -179,6 +179,8 @@ jobs:
           # Câmera virtual do próprio Linux, para passar pelo caminho de verdade.
           sudo modprobe vivid n_devs=1 node_types=0x1
           ate 10 "câmera ligada" test -e /dev/video0
+          # O udev acerta as permissões logo depois de criar o dispositivo, e desfaria a nossa.
+          sudo udevadm settle --timeout=15
           sudo chmod a+rw /dev/video0
           export CYBERSTAND_CONFIG=$RUNNER_TEMP/cam.json APPIMAGE_EXTRACT_AND_RUN=1
           ajustes $CYBERSTAND_CONFIG Cam

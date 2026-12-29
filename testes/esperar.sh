@@ -23,7 +23,8 @@ nao() { ! "$@"; }
 # assinar_teste <nome> <sha256> <saida>: assina a versão 99.0.0 com uma chave feita
 # agora, e diz ao app, em CYBERSTAND_CHAVE, para aceitá-la.
 assinar_teste() {
-  local d; d=$(mktemp -d)
+  # Caminho relativo: o openssl do Windows não entende /tmp.
+  local d; d=$(mktemp -d ./chave.XXXX)
   openssl genpkey -algorithm ed25519 -out "$d/k"
   printf 'cyberstand 1\n%s\n99.0.0\n%s\n' "$1" "$2" > "$d/t"
   openssl pkeyutl -sign -rawin -inkey "$d/k" -in "$d/t" -out "$d/s"
