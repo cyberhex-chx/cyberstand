@@ -3,6 +3,7 @@
 //! pipeline, então uma ruim não trava as outras.
 
 use crate::{
+    clipe::Gravador,
     latencia::Medidor,
     registro::{curto, rota},
     sala::Evento,
@@ -11,6 +12,7 @@ use anyhow::{anyhow, Result};
 use gst::prelude::*;
 use gst_webrtc::*;
 use serde_json::json;
+use std::time::Instant;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     mpsc::Sender,
@@ -36,6 +38,8 @@ pub struct Recepcao {
     pipeline: gst::Pipeline,
     webrtc: gst::Element,
     pub imagem: Arc<Imagem>,
+    /// Os últimos segundos do que chegou.
+    pub gravador: Arc<Gravador>,
     pub medidor: Arc<Medidor>,
     ganho: Arc<Mutex<f64>>,
 }
@@ -80,6 +84,7 @@ impl Recepcao {
         let imagem = Arc::new(Imagem::default());
         let ganho = Arc::new(Mutex::new(ganho));
         let medidor = Arc::new(Medidor::default());
+        let gravador = Arc::new(Gravador::default());
 
         webrtc.connect("on-new-transceiver", false, |v| {
             let t = v[1].get::<WebRTCRTPTransceiver>().unwrap();
@@ -101,13 +106,13 @@ impl Recepcao {
         });
         let (fraco, img, g) = (pipeline.downgrade(), imagem.clone(), ganho.clone());
         let (t, eu) = (tx.clone(), de.to_string());
-        let md = medidor.clone();
+        let (md, gv) = (medidor.clone(), gravador.clone());
         webrtc.connect_pad_added(move |w, pad| {
             let Some(p) = fraco.upgrade() else { return };
             if pad.direction() != gst::PadDirection::Src {
                 return;
             }
-            if let Err(e) = ligar(&p, w, pad, &img, &md, &g, &avisar) {
+            if let Err(e) = ligar(&p, w, pad, &img, &md, &gv, &g, &avisar) {
                 let _ = t.send(Evento::FalhaAoReceber(eu.clone(), sessao, format!("{e:#}")));
             }
         });
@@ -150,7 +155,7 @@ impl Recepcao {
             w.emit_by_name::<()>("create-answer", &[&None::<gst::Structure>, &p]);
         });
         webrtc.emit_by_name::<()>("set-remote-description", &[&o, &aceita]);
-        Ok(Arc::new(Self { pipeline, webrtc, imagem, medidor, ganho }))
+        Ok(Arc::new(Self { pipeline, webrtc, imagem, medidor, gravador, ganho }))
     }
 
     pub fn candidato(&self, m: u32, c: &str) {
@@ -166,8 +171,9 @@ impl Recepcao {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 /// Monta o caminho de uma trilha recebida até a tela ou a caixa de som.
-fn ligar(p: &gst::Pipeline, webrtc: &gst::Element, pad: &gst::Pad, imagem: &Arc<Imagem>, medidor: &Arc<Medidor>, ganho: &Mutex<f64>, avisar: &Arc<dyn Fn() + Send + Sync>) -> Result<()> {
+fn ligar(p: &gst::Pipeline, webrtc: &gst::Element, pad: &gst::Pad, imagem: &Arc<Imagem>, medidor: &Arc<Medidor>, gravador: &Arc<Gravador>, ganho: &Mutex<f64>, avisar: &Arc<dyn Fn() + Send + Sync>) -> Result<()> {
     let caps = pad.current_caps().unwrap_or_else(|| pad.query_caps(None));
     let tipo = caps.structure(0).and_then(|s| s.get::<String>("media").ok()).unwrap_or_default();
     let bin = if tipo == "video" {
@@ -178,7 +184,7 @@ fn ligar(p: &gst::Pipeline, webrtc: &gst::Element, pad: &gst::Pad, imagem: &Arc<
     } else {
         gst::parse::bin_from_description(
             &format!(
-                "rtpopusdepay ! opusdec plc=true ! audioconvert ! audioresample ! volume name=volume volume={} ! \
+                "rtpopusdepay name=leitor ! opusdec plc=true ! audioconvert ! audioresample ! volume name=volume volume={} ! \
                  audioconvert ! rglimiter ! audioconvert ! audioresample ! {}",
                 *ganho.lock().unwrap(),
                 saida_de_som()
@@ -186,10 +192,31 @@ fn ligar(p: &gst::Pipeline, webrtc: &gst::Element, pad: &gst::Pad, imagem: &Arc<
             true,
         )?
     };
+    guardar(&bin, gravador, tipo == "video");
     p.add(&bin)?;
     bin.sync_state_with_parent()?;
     pad.link(&bin.static_pad("sink").unwrap())?;
     Ok(())
+}
+
+/// Copia o que chega, ainda codificado, para quem assiste poder salvar um clipe.
+fn guardar(bin: &gst::Bin, gravador: &Arc<Gravador>, video: bool) {
+    let (g, pedido) = (gravador.clone(), Mutex::new(None::<Instant>));
+    bin.by_name("leitor").unwrap().static_pad("src").unwrap().add_probe(gst::PadProbeType::BUFFER, move |pad, i| {
+        let Some(b) = i.buffer().filter(|b| b.pts().is_some()) else { return gst::PadProbeReturn::Ok };
+        let s = gst::Sample::builder().buffer(b).caps_if_some(pad.current_caps().as_ref()).build();
+        if !video {
+            g.audio(&s);
+        } else if g.video(&s) {
+            // O quadro inteiro que alguém pede chega a todos, então um por vez basta.
+            let mut p = pedido.lock().unwrap();
+            if p.is_none_or(|p| p.elapsed().as_millis() > 1500) {
+                *p = Some(Instant::now());
+                pad.send_event(gst_video::UpstreamForceKeyUnitEvent::builder().all_headers(true).build());
+            }
+        }
+        gst::PadProbeReturn::Ok
+    });
 }
 
 /// Decodifica H.264 e deixa cada quadro pronto para ser desenhado.
@@ -198,7 +225,7 @@ fn caminho_da_tela(antes: &str, imagem: &Arc<Imagem>, medidor: Option<Arc<Medido
         crate::anotar!("decodificando com {d}");
         let bin = gst::parse::bin_from_description(
             &format!(
-                "{antes}h264parse ! {d} name=dec{i} ! \
+                "{antes}h264parse name=leitor ! {d} name=dec{i} ! \
                  queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! videoconvert ! \
                  video/x-raw,format=NV12 ! appsink name=tela sync=false max-buffers=1 drop=true"
             ),

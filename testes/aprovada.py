@@ -8,6 +8,7 @@ import json, os, subprocess, sys
 # Tudo que uma rodada precisa ter passado. Teste novo em testar.yml entra aqui.
 TRABALHOS = {
     "linux",
+    "android",
     *(f"windows ({t})" for t in ("pacote", "unidade", "navegador", "janela", "tela", "eco", "instalador", "loja")),
 }
 
@@ -24,7 +25,7 @@ def motivo_para_recusar(commit, repo, rodada, trabalhos, arquivos):
     if faltam := TRABALHOS - {t["name"] for t in trabalhos}:
         return f"não rodou {sorted(faltam)}"
     validos = {a["name"] for a in arquivos if not a["expired"]}
-    if faltam := {f"final-{s}-{commit}" for s in ("linux", "windows")} - validos:
+    if faltam := {f"final-{s}-{commit}" for s in ("linux", "windows", "android")} - validos:
         return f"não tem mais {sorted(faltam)}"
     return None
 

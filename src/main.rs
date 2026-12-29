@@ -264,6 +264,11 @@ fn executar() -> Result<()> {
             }
             latencia::CONFERIR.store(true, std::sync::atomic::Ordering::Relaxed);
             let mut antes = std::collections::HashMap::new();
+            // `clipe <arquivo>` salva o que se está vendo.
+            let tx = sala.tx.clone();
+            std::thread::spawn(move || {
+                std::io::stdin().lines().map_while(Result::ok).filter_map(|l| Some(std::path::PathBuf::from(l.strip_prefix("clipe ")?))).try_for_each(|p| tx.send(Evento::Clipe(Some(p))))
+            });
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(1));
                 let p = sala.painel.lock().unwrap().clone();
@@ -283,6 +288,9 @@ fn executar() -> Result<()> {
                         let real = t.medidor.as_ref().and_then(|m| m.real()).map_or("?".into(), |r| format!("{r:.0}"));
                         println!("{}: latência {:.0} ms, real {real} ms, {l:.1?}", t.quem, l.total());
                     }
+                }
+                if let Some(c) = &p.clipe {
+                    println!("clipe: {:?}", c.salvo);
                 }
                 println!("na sala: {:?}", p.pessoas.iter().map(|p| (&p.nome, p.assistindo)).collect::<Vec<_>>());
             }

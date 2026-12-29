@@ -25,7 +25,7 @@ impl Icone {
         let parar = MenuItem::with_id("parar", "Parar de transmitir", e.no_ar.is_some(), None);
         let pausar = MenuItem::with_id("pausar", e.pausar(), e.no_ar.is_some(), None);
         let microfone = MenuItem::with_id("microfone", e.mic(), e.microfone.is_some(), None);
-        let clipe = MenuItem::with_id("clipe", "Salvar os últimos 30 segundos", e.no_ar.is_some(), None);
+        let clipe = MenuItem::with_id("clipe", "Salvar os últimos 30 segundos", e.clipa, None);
         let menu = Menu::with_items(&[
             &texto,
             &PredefinedMenuItem::separator(),
@@ -47,7 +47,7 @@ impl Icone {
         self.pausar.set_enabled(e.no_ar.is_some());
         self.microfone.set_text(e.mic());
         self.microfone.set_enabled(e.microfone.is_some());
-        self.clipe.set_enabled(e.no_ar.is_some());
+        self.clipe.set_enabled(e.clipa);
         self.parar.set_enabled(e.no_ar.is_some());
         self.bandeja.set_icon(Some(desenho(e)?))?;
         self.bandeja.set_tooltip(Some(dica(e)))?;

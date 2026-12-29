@@ -234,6 +234,18 @@ fn atalho_se_troca_apertando_as_teclas() {
     assert!(h.state().gravando_tecla.is_none() && atual(&h) == "Alt+P");
 }
 
+#[test]
+fn clipe_do_que_se_assiste_e_botao_sempre_a_vista() {
+    let (a, rx) = app(Painel { transmissoes: vec![Transmissao { ligada: true, ..fonte("Bia", "Bia", true) }], ..Default::default() });
+    let mut h = janela([1120.0, 720.0], a);
+    clicar(&mut h, "Salvar os últimos 30 segundos");
+    assert!(matches!(rx.try_recv(), Ok(Evento::Clipe(None))));
+    h.hover_at(egui::pos2(700.0, 300.0));
+    h.run_steps(4);
+    clicar(&mut h, "Salvar os últimos 30 segundos desta");
+    assert!(rx.try_iter().any(|e| matches!(e, Evento::ClipeDe(id) if id == "Bia")));
+}
+
 fn camera() -> Janela {
     Janela { id: "camera:/dev/video0".into(), titulo: "Webcam HD".into(), app: "Câmera".into(), pid: 0 }
 }

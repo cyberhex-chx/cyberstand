@@ -35,6 +35,8 @@ type Ler = Box<dyn Fn() -> Estado + Send>;
 #[derive(Clone, PartialEq, Debug, Default)]
 struct Estado {
     no_ar: Option<String>,
+    /// Há transmissão, nossa ou de outra pessoa, para salvar um clipe.
+    clipa: bool,
     assistindo: usize,
     pausada: bool,
     /// `None` com ele desligado; senão, se está mudo.
@@ -44,7 +46,7 @@ struct Estado {
 impl Estado {
     fn de(p: &Painel, m: &Mesa) -> Self {
         // O título da janela pode ser íntimo; aqui vai o mesmo que a sala vê.
-        Self { no_ar: p.no_ar.as_ref().map(|j| j.nome().to_string()), assistindo: p.pessoas.iter().filter(|x| x.assistindo).count(), pausada: p.pausada, microfone: m.microfone() }
+        Self { clipa: p.no_ar.is_some() || p.transmissoes.iter().any(|t| t.vendo), no_ar: p.no_ar.as_ref().map(|j| j.nome().to_string()), assistindo: p.pessoas.iter().filter(|x| x.assistindo).count(), pausada: p.pausada, microfone: m.microfone() }
     }
 
     fn pausar(&self) -> &'static str {

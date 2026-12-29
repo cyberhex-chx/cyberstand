@@ -82,6 +82,13 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
   de cache, sem links de sala, IPs nem nomes. Novas linhas usam `anotar!`; nunca
   passe a ela nome de pessoa ou título de janela.
 
+- **Android** (`android/`): a página oficial numa janela própria, que abre os links
+  `cyberstand://`. Quem transmite a câmera é a própria página (objeto `camera` em
+  `web/index.html`), com as mesmas mensagens do app do computador. Cada pessoa
+  assistindo é uma codificação à parte, por isso o limite de 4. O `.apk` é feito
+  só com as ferramentas do SDK (`android/empacotar.sh`) e a chave de assinatura
+  fica nos segredos do repositório; sem a mesma chave o Android recusa atualizar.
+
 ## Limites
 
 Se as duas pontas estiverem atrás de NAT simétrico/CGNAT sem IPv6, o P2P pode não

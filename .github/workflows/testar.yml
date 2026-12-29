@@ -220,12 +220,69 @@ jobs:
           ./cyberstand-linux-x86_64.AppImage --transmitir teste > aba.log 2>&1 &
           ate 30 "no ar" no_ar aba.log
           node testes/aba.mjs "$(command -v google-chrome)" "$(link aba.log)" "$(sed -n 's/^aba: //p' aba.log)"
+      - name: Transmitir a câmera pela página
+        run: node testes/camera.mjs "$(command -v google-chrome)" squashfs-root/AppRun
       - name: Arranjos de tela da página
         run: node testes/arranjos.mjs "$(command -v google-chrome)"
       - uses: actions/upload-artifact@v4
         with:
           name: final-linux-${{ github.sha }}
           path: cyberstand-linux-x86_64.AppImage
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+  # O .apk que se publica é testado assistindo pela página oficial. Transmitir a
+  # câmera usa a página deste commit, num .apk igual que aponta para ela.
+  android:
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-linux-${{ github.sha }}
+      - name: Montar os .apk
+        env:
+          CHAVE: ${{ secrets.CHAVE_ANDROID }}
+          SENHA_ANDROID: ${{ secrets.SENHA_ANDROID }}
+        run: |
+          export JAVA_HOME=$JAVA_HOME_21_X64 PATH=$JAVA_HOME_21_X64/bin:$PATH CHAVE_ANDROID=$RUNNER_TEMP/chave.p12
+          base64 -d <<< "$CHAVE" > "$CHAVE_ANDROID"
+          bash android/empacotar.sh cyberstand-android.apk
+          PAGINA=http://localhost:8000/ bash android/empacotar.sh teste.apk
+          rm "$CHAVE_ANDROID"
+      - name: Ligar o emulador
+        run: |
+          . testes/esperar.sh
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"; export PATH=$ANDROID_HOME/platform-tools:$PATH
+          sudo chmod 666 /dev/kvm
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator 'system-images;android-36;google_apis;x86_64' > /dev/null
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n cs -k 'system-images;android-36;google_apis;x86_64' -d pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd cs -no-window -no-audio -no-boot-anim -no-snapshot -partition-size 4096 -gpu swiftshader_indirect -memory 4096 -cores 4 > emulador.txt 2>&1 &
+          ligado() { [ "$(adb shell getprop sys.boot_completed)" = 1 ]; }
+          ate 400 "emulador ligado" ligado || { cat emulador.txt; exit 1; }
+          chmod +x cyberstand-linux-x86_64.AppImage && ./cyberstand-linux-x86_64.AppImage --appimage-extract > /dev/null
+      - name: Assistir no Android
+        run: |
+          . testes/esperar.sh
+          export CYBERSTAND_CONFIG=$RUNNER_TEMP/a.json
+          ajustes $CYBERSTAND_CONFIG Ana
+          squashfs-root/AppRun --transmitir teste > t.log 2>&1 &
+          ate 30 "no ar" no_ar t.log
+          bash testes/android.sh cyberstand-android.apk "$(link t.log)"
+      - name: Transmitir a câmera do Android
+        if: ${{ !cancelled() }}
+        run: bash testes/android-camera.sh teste.apk squashfs-root/AppRun
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with:
+          name: telas-android
+          path: "*.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-android-${{ github.sha }}
+          path: cyberstand-android.apk
           if-no-files-found: error
           compression-level: 0
           retention-days: 30

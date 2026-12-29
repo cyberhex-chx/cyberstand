@@ -201,7 +201,7 @@ impl App {
             });
         });
         secao(ui, "Clipes", |ui| {
-            linha(ui, "Guardar os últimos 30 segundos", "Enquanto você transmite, para salvar em vídeo o que acabou de acontecer. Fica só na memória, e vai para o disco quando você pede.", |ui| {
+            linha(ui, "Guardar os últimos 30 segundos", "Do que você transmite e do que assiste, para salvar em vídeo o que acabou de acontecer. Fica só na memória, e vai para o disco quando você pede.", |ui| {
                 if chave(ui, &mut self.cfg.clipes, "Guardar os últimos 30 segundos").changed() {
                     crate::clipe::LIGADO.store(self.cfg.clipes, Ordering::Relaxed);
                     self.salvar();

@@ -25,7 +25,7 @@ use eframe::egui::{self, vec2, Align2, Color32, Frame, Margin, Rect, Sense, Ui};
 use arranjo::Modo;
 use icones::Icone;
 use pecas::*;
-use mesa::Consulta;
+use mesa::{noticia_do_clipe, Consulta};
 use seletor::{Aba, Vitrine};
 use std::{
     sync::{
@@ -557,7 +557,7 @@ impl App {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         ui.add(egui::Label::new(forte(format!("{}: {}", if p.pausada { "Pausada" } else { "No ar" }, atual.nome()), 15.5)).truncate());
-                        if !self.noticia_do_clipe(ui, p) {
+                        if !noticia_do_clipe(ui, p.clipe.as_ref()) {
                             let som = self.resumo_do_som(p, atual);
                             ui.add(egui::Label::new(fraco(format!("{:.0} fps, {:.1} Mbps por pessoa, {som}", p.fps, p.kbps as f32 / 1000.0))).truncate());
                         }
@@ -568,12 +568,15 @@ impl App {
                     self.abrir_seletor(p);
                 }
                 self.convidar(ui, p, false);
+                if !estreita && self.cfg.clipes && so_icone(ui, Icone::Clipe, "Salvar os últimos 30 segundos", false).clicked() {
+                    let _ = self.tx.send(Evento::Clipe(None));
+                }
                 if so_icone(ui, Icone::Som, "O que vai no som", false).clicked() {
                     self.abrir_painel(mesa::Aberto::Som, p);
                 }
                 if !estreita {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        if !self.noticia_do_clipe(ui, p) {
+                        if !noticia_do_clipe(ui, p.clipe.as_ref()) {
                             ui.add(egui::Label::new(fraco("Você não está transmitindo")).truncate());
                         }
                     });
@@ -920,8 +923,13 @@ impl App {
         let faixa = r.with_min_y(r.bottom() - altura);
         ui.painter().rect_filled(faixa, 0, Color32::from_black_alpha(205));
         ui.scope_builder(egui::UiBuilder::new().max_rect(faixa.shrink2(vec2(12.0, 8.0))).id_salt(("controles", &t.id)), |ui| {
+            let clipe = self.painel.lock().unwrap().clipe.clone();
             let titulo = |ui: &mut Ui| {
                 ui.horizontal(|ui| {
+                    // Em tela cheia a barra de baixo não está à vista.
+                    if noticia_do_clipe(ui, clipe.as_ref()) {
+                        return;
+                    }
                     ui.label(forte(&t.quem, 15.5));
                     ui.add(egui::Label::new(egui::RichText::new(&t.app).color(CINZA)).truncate());
                 });
@@ -943,6 +951,9 @@ impl App {
                 let ampliada = self.ampliada.is_some();
                 if so_icone(ui, Icone::Ampliar, "Ampliar esta", ampliada).clicked() {
                     self.ampliada = (!ampliada).then(|| t.id.clone());
+                }
+                if self.cfg.clipes && so_icone(ui, Icone::Clipe, "Salvar os últimos 30 segundos desta", false).clicked() {
+                    let _ = self.tx.send(if minha { Evento::Clipe(None) } else { Evento::ClipeDe(t.id.clone()) });
                 }
                 if !minha {
                     self.volume(ui, t, estreita);

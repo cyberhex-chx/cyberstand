@@ -49,6 +49,11 @@ input::placeholder{color:var(--cinza)}
 #laminas{display:flex;gap:5px}
 #laminas i{width:20px;height:14px;background:var(--branco);clip-path:polygon(30% 0,100% 0,70% 100%,0 100%)}
 #rodape{position:relative;color:var(--cinza);font-size:.9rem;margin:0}
+#transmitir{margin-top:1rem}#tela:not([hidden])~#minha{width:min(15rem,60vw)}
+#minha{position:fixed;z-index:4;right:.6rem;top:.6rem;width:min(20rem,calc(100vw - 1.2rem));padding:.5rem;background:var(--carvao);border-radius:4px;font-size:.85rem}
+#minha video{display:block;width:100%;max-height:34vh;background:#000;object-fit:contain}#minha video.espelho{transform:scaleX(-1)}
+#minha p{margin:.4rem 0;color:var(--cinza)}#minha div{display:flex;flex-wrap:wrap;gap:.3rem}#minha button{flex:1;padding:.6rem .5rem;font-size:.85rem}
+#microfone[aria-pressed=true]{background:#b3261e}
 #tela{position:fixed;inset:0;background:#000;display:flex;flex-direction:column}
 #grade{flex:1;min-height:0;position:relative}
 .fonte{position:absolute;overflow:hidden;background:#000}
@@ -92,6 +97,7 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
 @media(max-height:520px){#mago{opacity:.35}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .estreita .numeros,.estreita .nivel{display:none}.estreita input[type=range]{width:4.5rem}.estreita .barra{gap:.4rem}.estreita .barra button{padding:.35rem .6rem;font-size:.85rem}
+@media(max-width:480px){.fonte:not(.mini) .barra{flex-wrap:wrap}.fonte:not(.mini) .titulo{width:100%}.estreita .barra button{flex:1;padding:.55rem .4rem}}
 </style>
 </head>
 <body>
@@ -107,6 +113,7 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
     </form>
     <p id="ponte" hidden>Tem o cyberstand. instalado? <a id="noapp">Abrir no app</a></p>
     <div id="escolha" class="lista" hidden></div>
+    <button id="transmitir" hidden>Transmitir câmera</button>
     <div id="gente" hidden><span id="laminas" aria-hidden="true"></span><span id="quantos"></span></div>
   </div>
   <p id="rodape">Um projeto da cyberhex.</p>
@@ -120,6 +127,11 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
   </div>
   <div id="mais" hidden><span>Também na sala:</span><div id="outras" class="lista"></div></div>
   <button id="som" hidden>Ativar som</button>
+</div>
+<div id="minha" hidden>
+  <video playsinline autoplay muted></video>
+  <p role="status"></p>
+  <div><button id="virar">Virar</button><button id="microfone" aria-pressed="false">Ligar microfone</button><button id="parar">Parar</button></div>
 </div>
 <datalist id="marcas"><option value="100"></option></datalist>
 <template id="molde">
@@ -145,7 +157,7 @@ const aleatorio = () => [...crypto.getRandomValues(new Uint8Array(8))].map(b => 
 
 /* MQTT 3.1.1 sobre WebSocket: só o que a sala usa (QoS 0). */
 class Mqtt {
-  constructor(url, assina, publica, aoLer) { Object.assign(this, {url, assina, publica, aoLer, pronto: false}); this.abrir(); }
+  constructor(url, assina, publica, aoLer, aoConectar) { Object.assign(this, {url, assina, publica, aoLer, aoConectar, pronto: false}); this.abrir(); }
   abrir() {
     let ws;
     try { ws = new WebSocket(this.url, 'mqtt'); } catch { return; }
@@ -162,7 +174,7 @@ class Mqtt {
         const tipo = resto[0] >> 4, corpo = resto.slice(i, i + tam);
         resto = resto.slice(i + tam);
         if (tipo === 2 && corpo[1] === 0) { this.pacote(0x82, [0, 1, ...this.txt(this.assina), 0]); ping = setInterval(() => this.pacote(0xC0, []), 20000); }
-        else if (tipo === 9) { this.pronto = true; aoConectar(); }
+        else if (tipo === 9) { this.pronto = true; this.aoConectar(); }
         else if (tipo === 3) this.aoLer(corpo.slice(2 + (corpo[0] << 8 | corpo[1])));
       }
     };
@@ -179,7 +191,7 @@ class Mqtt {
   publicar(bytes) { if (this.pronto) { const t = this.txt(this.publica), u = new Uint8Array(t.length + bytes.length); u.set(t); u.set(bytes, t.length); this.pacote(0x30, u); } }
 }
 
-let eu, nome, chave, linhas = [], vistos = [], ultimoSinal = 0;
+let eu, nome, chave, canais, linhas = [], vistos = [], ultimoSinal = 0;
 
 const partes = decodeURIComponent(location.hash.slice(1)).split('&');
 /* Código curto, como k7m2p-9xq4t; até a 0.7 eram 22 caracteres. */
@@ -205,11 +217,13 @@ async function preparar() {
   chave = await crypto.subtle.importKey('raw', await h('chave:'), 'AES-GCM', false, ['encrypt', 'decrypt']);
   const sala = [...(await h('topico:')).slice(0, 16)].map(x => x.toString(16).padStart(2, '0')).join('');
   await lembrarCopia(); await novoEu();
-  linhas = (brokers.length ? brokers : PADRAO).map(u => new Mqtt(u, `arq1/${sala}/e`, `arq1/${sala}/h`, ler));
+  canais = [`arq1/${sala}/e`, `arq1/${sala}/h`];
+  linhas = (brokers.length ? brokers : PADRAO).map(u => new Mqtt(u, ...canais, b => ler(b, tratar), () => oi()));
+  $('transmitir').hidden = !noAndroid;
 }
-async function cifrar(m) {
+async function cifrar(m, de = 'd') {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const c = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, chave, enc.encode(JSON.stringify({...m, i: aleatorio(), d: eu}))));
+  const c = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, chave, enc.encode(JSON.stringify({...m, i: aleatorio(), [de]: eu}))));
   const u = new Uint8Array(12 + c.length); u.set(iv); u.set(c, 12); return u;
 }
 async function enviar(m) { const u = await cifrar(m); linhas.forEach(l => l.publicar(u)); }
@@ -226,7 +240,7 @@ async function lembrarCopia() {
   try { sessionStorage.copia = copia; } catch {}
 }
 let ordem = Promise.resolve();
-function ler(b) {
+function ler(b, tratar) {
   ordem = ordem.then(async () => {
     let m;
     try { m = JSON.parse(dec.decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: b.slice(0, 12)}, chave, b.slice(12)))); } catch { return; }
@@ -242,7 +256,6 @@ const fontes = new Map(), SUMIU = 35000;
 /* Antes da 0.3 só havia uma transmissão por sala, sem identificação. */
 const UNICA = 'unica';
 const oi = () => enviar({t: 'oi', nome, c: copia, ver: [...fontes.values()].filter(f => f.quero).map(f => f.id)});
-function aoConectar() { oi(); }
 const guardado = (k, v) => { try { if (v === undefined) return localStorage[k]; localStorage[k] = v; } catch {} };
 
 /* O <video> só vai até 100%. Acima disso o som passa por um amplificador do
@@ -410,6 +423,8 @@ function fechar(f) { f.desligar(); if (f.som) { f.som.origem.disconnect(); f.som
 async function tratar(m) {
   ultimoSinal = Date.now();
   const id = m.de || UNICA;
+  if (id === eu) return;
+  if (m.t === 'sala' && m.turn) turn = m.turn;
   let f = fontes.get(id);
   if (m.t === 'sala') {
     if (partiram.has(id)) return;
@@ -469,10 +484,12 @@ function desenhar() {
   const agora = JSON.stringify([vendo.length > 0, resto.map(f => [f.id, f.nome, lotadas.has(f.id)])]);
   if (agora !== desenhado) { desenhado = agora; botoes($('outras'), resto); botoes($('escolha'), resto); }
   $('mais').hidden = !resto.length; $('tela').hidden = !vendo.length;
+  // Assistindo, o botão acompanha a barra de baixo.
+  (vendo.length ? $('tela') : $('fala')).append($('transmitir'));
   if (!vendo.length && fontes.size) {
     lugares(pessoas);
     if (resto.length) dizer('O que você quer ver?', resto.length === 1 ? 'Há uma transmissão na sala.' : 'Escolha uma ou mais transmissões.');
-    else dizer('Você está na sala', 'A transmissão aparece aqui assim que começar.');
+    else dizer('Você está na sala', camera.video ? 'Sua câmera está no ar para todos da sala.' : 'A transmissão aparece aqui assim que começar.');
   } else if (!fontes.size && ultimoSinal) dizer('A sala fechou', 'Deixe esta página aberta: ela volta sozinha quando a sala reabrir.', true);
   arrumar();
 }
@@ -597,7 +614,7 @@ $('som').onclick = () => { $('som').hidden = true; ctx?.resume(); for (const f o
 const alternar = e => document.fullscreenElement ? document.exitFullscreen() : e.requestFullscreen();
 let ocio; const mexeu = () => { $('tela').classList.remove('quieto'); clearTimeout(ocio); ocio = setTimeout(() => $('tela').classList.add('quieto'), 2500); };
 addEventListener('pointermove', mexeu); addEventListener('keydown', mexeu);
-addEventListener('pagehide', () => { if (adeus) linhas.forEach(l => l.publicar(adeus)); });
+addEventListener('pagehide', () => { if (adeus) linhas.forEach(l => l.publicar(adeus)); if (camera.fim) camera.linhas.forEach(l => l.publicar(camera.fim)); });
 addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 addEventListener('hashchange', () => location.reload());
 
@@ -625,6 +642,151 @@ setInterval(() => {
   if (!fontes.size && Date.now() - ultimoSinal > 12000) dizer('Sala fechada', 'Ninguém está com a sala aberta agora. Deixe esta página aberta: ela entra sozinha.', true);
 }, 4000);
 
+/* Transmitir a câmera, pelo app do Android. Para a sala é uma transmissão como
+   as dos computadores: as mesmas mensagens, com o papel trocado. */
+const noAndroid = /cyberstand-android/.test(navigator.userAgent), LUGARES = 4;
+let turn = '';
+const camera = {
+  linhas: [], plateia: new Map(), video: null, frente: false, som: null, microfone: null, sessoes: 0, fim: null, abrindo: false,
+  async falar(para, m) { const u = await cifrar({...m, p: para}, 'de'); this.linhas.forEach(l => l.publicar(u)); },
+  anunciar(para = '') {
+    return this.falar(para, {t: 'sala', v: 3, c: copia, quem: nome, no_ar: this.video ? 'Câmera' : null, pausa: !!this.video?.muted, gente: this.plateia.size, stun: 'stun.l.google.com:19302', turn});
+  },
+  async abrirVideo() {
+    // Muitos celulares só abrem uma câmera por vez: a outra fecha antes.
+    if (this.video) { this.video.onended = null; this.video.stop(); }
+    const m = await navigator.mediaDevices.getUserMedia({video: {facingMode: this.frente ? 'user' : 'environment', width: {ideal: 1280}, height: {ideal: 720}, frameRate: {ideal: 30, max: 30}}});
+    const v = this.video = m.getVideoTracks()[0];
+    // Outro app na frente tira a câmera de nós; ao voltar, ela reabre.
+    v.onmute = v.onunmute = () => this.anunciar();
+    v.onended = () => { if (!document.hidden) this.reabrir(); };
+    const tela = $('minha').querySelector('video');
+    tela.srcObject = m; tela.classList.toggle('espelho', this.frente);
+    for (const p of this.plateia.values()) await p.video?.replaceTrack(v);
+  },
+  async reabrir() {
+    if (!this.video || this.abrindo) return;
+    this.abrindo = true;
+    try { await this.abrirVideo(); this.anunciar(); } catch (e) { this.parar(); $('detalhe').textContent = this.motivo(e); }
+    this.abrindo = false;
+  },
+  motivo(e) {
+    return e.name === 'NotAllowedError' ? 'Sem permissão. Libere nos ajustes do Android, em Apps, cyberstand., Permissões.'
+      : e.name === 'NotReadableError' ? 'Outro app está usando a câmera. Feche-o e tente de novo.' : e.message || 'Não deu para abrir a câmera.';
+  },
+  codifica() { return (RTCRtpSender.getCapabilities('video')?.codecs || []).some(c => /h264/i.test(c.mimeType)); },
+  /* Só H.264 no perfil básico, que todo computador da sala decodifica. É feito na
+     oferta: setCodecPreferences recusa o que o celular codifica e não decodifica.
+     Sem video-orientation, o próprio celular entrega a imagem já de pé. */
+  soH264(sdp) {
+    return sdp.replace(/m=video[^]*?(?=\r\nm=|$)/, v => {
+      const fmtp = new Map([...v.matchAll(/a=fmtp:(\d+) ([^\r\n]*)/g)].map(x => [x[1], x[2]]));
+      const h = [...v.matchAll(/a=rtpmap:(\d+) H264\//gi)].map(x => x[1]).filter(n => /packetization-mode=1/.test(fmtp.get(n)) && /profile-level-id=42/i.test(fmtp.get(n)));
+      const fica = new Set([...h, ...[...fmtp].filter(([, f]) => h.includes(/apt=(\d+)/.exec(f)?.[1])).map(([n]) => n)]);
+      return v.replace(/^(m=video \d+ \S+) .*/, (_, a) => [a, ...fica].join(' ')).split('\r\n')
+        .filter(l => !/video-orientation/.test(l) && (!/^a=(rtpmap|fmtp|rtcp-fb):\d/.test(l) || fica.has(/:(\d+)/.exec(l)[1]))).join('\r\n');
+    });
+  },
+  async comecar() {
+    if (this.video || this.abrindo) return;
+    this.abrindo = true; $('transmitir').disabled = true;
+    try {
+      if (!this.codifica()) throw new Error('Este celular não codifica vídeo H.264, que o cyberstand. usa.');
+      // Uma trilha muda desde o começo: ligar o microfone não refaz a conexão.
+      if (!this.som) { const c = new AudioContext(); this.som = {c, saida: c.createMediaStreamDestination()}; const z = c.createConstantSource(); z.offset.value = 0; z.connect(this.som.saida); z.start(); }
+      this.som.c.resume();
+      await this.abrirVideo();
+      this.fim = await cifrar({t: 'fechou', p: ''}, 'de');
+      if (this.linhas.length) this.anunciar();
+      else this.linhas = linhas.map(l => new Mqtt(l.url, canais[1], canais[0], b => ler(b, m => this.atender(m)), async () => { await this.falar('', {t: 'abriu'}); this.anunciar(); }));
+    } catch (e) { this.video?.stop(); this.video = null; $('detalhe').textContent = this.motivo(e); }
+    this.abrindo = false; $('transmitir').disabled = false; this.mostrar();
+  },
+  parar() {
+    if (this.video) { this.video.onended = null; this.video.stop(); }
+    this.video = null; this.calar();
+    for (const [id, p] of this.plateia) this.soltar(id, p);
+    // Continua na sala, sem nada no ar, como o app do computador.
+    this.anunciar(); this.mostrar();
+  },
+  calar() { if (this.microfone) { this.microfone.origem.disconnect(); this.microfone.trilha.stop(); } this.microfone = null; },
+  async falarOuCalar() {
+    if (this.microfone) this.calar();
+    else try {
+      const m = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
+      if (!this.video) { m.getTracks().forEach(t => t.stop()); return; }
+      const origem = this.som.c.createMediaStreamSource(m); origem.connect(this.som.saida);
+      this.microfone = {origem, trilha: m.getAudioTracks()[0]};
+      this.microfone.trilha.onended = () => { this.calar(); this.mostrar(); };
+    } catch (e) { this.mostrar(this.motivo(e)); return; }
+    this.mostrar();
+  },
+  mostrar(aviso) {
+    if (chave) desenhar();
+    const n = [...this.plateia.values()].filter(p => p.pc?.connectionState === 'connected').length, b = $('microfone');
+    $('minha').hidden = !this.video; $('transmitir').hidden = !noAndroid || !!this.video;
+    $('minha').querySelector('p').textContent = aviso || (n ? n === 1 ? '1 pessoa assistindo' : `${n} pessoas assistindo` : 'No ar. Ninguém assistindo ainda.');
+    b.textContent = this.microfone ? 'Microfone ligado' : 'Ligar microfone'; b.setAttribute('aria-pressed', !!this.microfone);
+  },
+  soltar(id, p) { if (p.pc) { p.pc.onconnectionstatechange = null; p.pc.close(); } p.pc = p.video = null; this.repartir(); this.mostrar(); },
+  /* Cada pessoa é uma codificação à parte: com mais gente, menos para cada. */
+  repartir() {
+    const ps = [...this.plateia.values()].filter(p => p.video);
+    for (const p of ps) { const q = p.video.getParameters(); if (!q.encodings?.length) continue; q.degradationPreference = 'maintain-resolution'; q.encodings[0].maxBitrate = ps.length > 2 ? 1500000 : 2500000; p.video.setParameters(q).catch(() => {}); }
+  },
+  async atender(m) {
+    const id = m.d;
+    if (!id || id === eu || (m.a && m.a !== eu)) return;
+    let p = this.plateia.get(id);
+    if (m.t === 'oi') {
+      const novo = !p;
+      if (novo) {
+        for (const [i, v] of this.plateia) if (m.c && v.c === m.c) { this.soltar(i, v); this.plateia.delete(i); }
+        this.plateia.set(id, p = {c: m.c, pc: null});
+      }
+      p.visto = Date.now(); p.quer = !!m.ver?.includes(eu);
+      if (!p.quer && p.pc) this.soltar(id, p);
+      this.anunciar(novo ? '' : id);
+      return this.oferecer(id, p);
+    }
+    if (m.t === 'tchau') { if (p) { this.soltar(id, p); this.plateia.delete(id); this.anunciar(); } return; }
+    if (!p?.pc || (m.s !== undefined && m.s !== p.s)) return;
+    if (m.t === 'resposta') { await p.pc.setRemoteDescription({type: 'answer', sdp: m.sdp}); for (const c of p.espera.splice(0)) await p.pc.addIceCandidate(c).catch(() => {}); this.repartir(); }
+    else if (m.t === 'ice') { const c = {candidate: m.c, sdpMLineIndex: m.m}; if (p.pc.remoteDescription) await p.pc.addIceCandidate(c).catch(() => {}); else p.espera.push(c); }
+    else if (m.t === 'refazer') { this.soltar(id, p); return this.oferecer(id, p); }
+  },
+  async oferecer(id, p) {
+    if (!this.video || !p.quer || p.pc) return;
+    if ([...this.plateia.values()].filter(x => x.pc).length >= LUGARES) { p.quer = false; return this.falar(id, {t: 'cheia'}); }
+    const t = /^(turns?):\/\/([^:]*):([^@]*)@(.+)$/.exec(turn), ice = [{urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478']}];
+    if (t) ice.push({urls: `${t[1]}:${t[4]}`, username: decodeURIComponent(t[2]), credential: decodeURIComponent(t[3])});
+    const pc = p.pc = new RTCPeerConnection({iceServers: ice, bundlePolicy: 'max-bundle'}), s = p.s = ++this.sessoes;
+    p.espera = []; p.desde = Date.now();
+    const grupo = new MediaStream(), v = pc.addTransceiver(this.video, {direction: 'sendonly', streams: [grupo]});
+    p.video = v.sender;
+    pc.addTransceiver(this.som.saida.stream.getAudioTracks()[0], {direction: 'sendonly', streams: [grupo]});
+    pc.onicecandidate = e => e.candidate?.candidate && this.falar(id, {t: 'ice', s, m: e.candidate.sdpMLineIndex, c: e.candidate.candidate});
+    pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') this.caiu(id, p); else this.mostrar(); };
+    const o = await pc.createOffer();
+    await this.falar(id, {t: 'oferta', s, sdp: this.soH264(o.sdp)});
+    await pc.setLocalDescription(o);
+  },
+  caiu(id, p) { this.soltar(id, p); this.falar(id, {t: 'caiu'}); },
+  faxina() {
+    for (const [id, p] of this.plateia) {
+      const ligada = p.pc?.connectionState === 'connected';
+      if (p.pc && !ligada && Date.now() - p.desde > 20000) this.caiu(id, p);
+      if (!ligada && Date.now() - p.visto > SUMIU) { this.soltar(id, p); this.plateia.delete(id); }
+    }
+  },
+};
+$('transmitir').onclick = () => camera.comecar();
+$('parar').onclick = () => camera.parar();
+$('microfone').onclick = () => camera.falarOuCalar();
+$('virar').onclick = () => { camera.frente = !camera.frente; camera.reabrir(); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden && camera.video?.readyState === 'ended') camera.reabrir(); });
+setInterval(() => camera.faxina(), 4000);
+
 /* O app instalado registra cyberstand://. O navegador não conta se ele existe,
    então a entrada por aqui continua na tela enquanto tentamos. */
 const doApp = 'cyberstand://sala/' + partes.join('&'), celular = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
@@ -639,11 +801,12 @@ $('entrar').onsubmit = e => { e.preventDefault(); const n = $('nome').value.trim
 try { $('nome').value = localStorage.nome || ''; } catch {}
 if (!segredo) { $('entrar').hidden = true; dizer('Falta o link da sala', 'Abra esta página pelo link que seu amigo mandou.', true); }
 else if (!crypto.subtle) { $('entrar').hidden = true; dizer('Página sem HTTPS', 'O navegador só libera a sala em endereços https ou no próprio computador.', true); }
-else if (!celular) {
+// No Android há o .apk; dentro dele próprio não há o que oferecer.
+else if (!celular || (/Android/.test(navigator.userAgent) && !/cyberstand-android/.test(navigator.userAgent))) {
   $('ponte').hidden = false; $('noapp').href = doApp;
   $('noapp').onclick = e => { e.preventDefault(); abrirNoApp(); };
   // Quem vem do Discord vai para o app, se tiver.
-  if (new URLSearchParams(location.search).has('app')) abrirNoApp();
+  if (!celular && new URLSearchParams(location.search).has('app')) abrirNoApp();
 }
 </script>
 </body>

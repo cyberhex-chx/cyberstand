@@ -55,6 +55,8 @@ pub enum Evento {
     Atalho(Acao),
     /// Salva os últimos segundos, no arquivo dado ou na pasta de vídeos.
     Clipe(Option<PathBuf>),
+    /// O mesmo, de alguém que estamos assistindo.
+    ClipeDe(String),
     /// Congela a imagem e cala o som, sem desconectar ninguém.
     Pausar(bool),
     NovoLink(Config),
@@ -688,6 +690,7 @@ impl Motor {
             Evento::Parar => self.parar(),
             Evento::Atalho(a) => self.atalho(a),
             Evento::Clipe(onde) => self.salvar_clipe(onde),
+            Evento::ClipeDe(id) => self.clipe_de(&id, None),
             Evento::Pausar(sim) => {
                 if self.captura.is_some() && self.mesa.pausada() != sim {
                     anotar!("{}", if sim { "transmissão pausada" } else { "transmissão retomada" });
@@ -724,12 +727,32 @@ impl Motor {
     }
 
     fn salvar_clipe(&mut self, onde: Option<PathBuf>) {
+        let Some(c) = &self.captura else {
+            // Sem transmitir, o que a pessoa vê é o que ela quer guardar.
+            let vendo: Vec<String> = self.outros.iter().filter(|(_, o)| o.recepcao.is_some()).map(|(id, _)| id.clone()).collect();
+            for id in &vendo {
+                self.clipe_de(id, onde.clone());
+            }
+            if vendo.is_empty() {
+                self.gravar_clipe(None, String::new(), None);
+            }
+            return;
+        };
+        let app = self.painel.lock().unwrap().no_ar.as_ref().map(|j| j.nome().to_string()).unwrap_or_default();
+        self.gravar_clipe(Some(c.gravador.clone()), app, onde);
+    }
+
+    fn clipe_de(&self, id: &str, onde: Option<PathBuf>) {
+        let Some(o) = self.outros.get(id) else { return };
+        let nome = format!("{} {}", o.no_ar.as_deref().unwrap_or_default(), o.nome);
+        self.gravar_clipe(o.recepcao.as_ref().map(|r| r.gravador.clone()), nome, onde);
+    }
+
+    fn gravar_clipe(&self, gravador: Option<Arc<Gravador>>, app: String, onde: Option<PathBuf>) {
         let (painel, avisar, tocar) = (self.painel.clone(), self.avisar.clone(), self.tocar);
-        let app = painel.lock().unwrap().no_ar.as_ref().map(|j| j.nome().to_string()).unwrap_or_default();
-        let gravador = self.captura.as_ref().map(|c| c.gravador.clone());
         std::thread::spawn(move || {
             let salvar = || {
-                let g = gravador.ok_or_else(|| anyhow!("comece a transmitir para ter o que salvar"))?;
+                let g = gravador.ok_or_else(|| anyhow!("transmita ou assista a alguém para ter o que salvar"))?;
                 if !clipe::LIGADO.load(Ordering::Relaxed) {
                     return Err(anyhow!("ligue em Ajustes \"Guardar os últimos 30 segundos\""));
                 }

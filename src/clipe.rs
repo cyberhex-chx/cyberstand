@@ -1,4 +1,4 @@
-//! Os últimos segundos da nossa transmissão, para salvar o lance que acabou de
+//! Os últimos segundos da nossa transmissão ou da que assistimos, para salvar o lance que acabou de
 //! acontecer. Guarda na memória o que já foi codificado para a sala, então não
 //! pesa no jogo; só ao salvar alguma coisa vai para o disco.
 
@@ -106,7 +106,7 @@ impl Gravador {
         };
         static UM_POR_VEZ: Mutex<()> = Mutex::new(());
         let _vez = UM_POR_VEZ.lock().unwrap_or_else(|e| e.into_inner());
-        ensure!(video.len() > 1, "ainda não há nada guardado; espere alguns segundos de transmissão");
+        ensure!(video.len() > 1, "ainda não há nada guardado; espere alguns segundos");
         // Ninguém vê o arquivo pela metade.
         let parcial = arquivo.with_extension("parcial");
         let r = escrever(&video, &audio, &parcial).and_then(|d| {
