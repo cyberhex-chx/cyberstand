@@ -455,9 +455,9 @@ mod testes {
         assert_eq!(lados("LFE"), (false, false));
     }
 
-    /// WAV de dez segundos com um tom, para os programas de mentira tocarem.
+    /// WAV de trinta segundos com um tom, para os programas de mentira tocarem.
     fn tom(arquivo: &std::path::Path, hertz: f32) {
-        let dados: Vec<u8> = (0..480_000).flat_map(|i| (((i as f32 / 48_000.0 * hertz * std::f32::consts::TAU).sin() * 3000.0) as i16).to_le_bytes().repeat(2)).collect();
+        let dados: Vec<u8> = (0..1_440_000).flat_map(|i| (((i as f32 / 48_000.0 * hertz * std::f32::consts::TAU).sin() * 3000.0) as i16).to_le_bytes().repeat(2)).collect();
         let mut w = b"RIFF".to_vec();
         w.extend((36 + dados.len() as u32).to_le_bytes());
         w.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
@@ -552,13 +552,20 @@ mod testes {
                 som.extend(b.chunks_exact(8).map(|a| f32::from_le_bytes([a[0], a[1], a[2], a[3]])));
             }
             let som = &som[som.len() / 2..];
-            [440.0, 1000.0, 2000.0, 3000.0].map(|hz: f32| {
+            let ouvidos = [440.0, 1000.0, 2000.0, 3000.0].map(|hz: f32| {
                 let (s, c) = som.iter().enumerate().fold((0.0, 0.0), |(s, c), (i, v)| {
                     let f = i as f32 / 48_000.0 * hz * std::f32::consts::TAU;
                     (s + v * f.sin(), c + v * f.cos())
                 });
                 2.0 * (s * s + c * c).sqrt() / som.len() as f32 > 0.01
-            })
+            });
+            // Só aparece se o teste falhar.
+            println!("{ouvidos:?}");
+            for c in ["pw-link -l", "pw-top -b -n 2"] {
+                let r = std::process::Command::new("timeout").arg("3").args(c.split(' ')).output();
+                println!("{c}: {}", r.map(|r| String::from_utf8_lossy(&r.stdout).into_owned()).unwrap_or_default());
+            }
+            ouvidos
         };
         mesa.no_ar(&jogo);
         assert_eq!(ouve(), [true, false, false, false], "só o jogo");
