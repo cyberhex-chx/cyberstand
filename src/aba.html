@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>cyberstand. som da aba</title>
+<style>
+body{margin:0;min-height:100vh;box-sizing:border-box;padding:1.6rem;display:flex;flex-direction:column;justify-content:center;gap:1rem;background:#0b0910;color:#f4f1f8;font:1rem/1.45 Saira,system-ui,sans-serif}
+h1{margin:0;font-size:1.35rem}p{margin:0;color:#b9b3c4}button{font:inherit;font-weight:700;color:#fff;background:#7a2da8;border:0;border-radius:6px;padding:.7rem 1rem;cursor:pointer}
+button:hover{background:#8f3cc2}button:focus-visible{outline:3px solid #c89be6;outline-offset:2px}#erro{color:#ffb4b4}#nivel{height:6px;border-radius:3px;background:#2a2533;overflow:hidden}#nivel i{display:block;height:100%;width:0;background:#c89be6}
+</style></head><body>
+<h1 id="titulo">Qual aba tem o som?</h1>
+<p id="texto">Clique abaixo e escolha a aba na lista do navegador. Deixe ligada a opção de compartilhar o áudio dela. Seus amigos ouvem só essa aba, e você continua ouvindo tudo.</p>
+<div id="nivel" hidden><i></i></div>
+<p id="erro" role="alert"></p>
+<button id="escolher">Escolher a aba</button>
+<script>
+const codigo = location.pathname.split('/')[1], $ = id => document.getElementById(id), fontes = new Set();
+let ctx, no, fila = [], enviando = false, falhas = 0;
+const falar = (rota, corpo) => fetch(`/${codigo}/${rota}`, {method: 'POST', headers: {'X-Cyberstand': codigo}, body: corpo});
+function fechar() {
+  for (const f of fontes) f.trilha.stop();
+  document.body.textContent = 'A transmissão acabou. Pode fechar esta janela.'; window.close();
+}
+/* Um envio por vez mantém a ordem; o que chega enquanto isso vai no seguinte. */
+async function enviar() {
+  if (enviando) return;
+  enviando = true;
+  while (fila.length) {
+    const partes = fila; fila = [];
+    try { const r = await falar('som', new Blob(partes)); falhas = 0; if (r.status === 410) return fechar(); }
+    catch { if (++falhas > 20) return fechar(); await new Promise(r => setTimeout(r, 100)); fila = []; }
+  }
+  enviando = false;
+}
+async function preparar() {
+  ctx = new AudioContext({sampleRate: 48000, latencyHint: 'interactive'});
+  const codigoDoNo = `registerProcessor('saida', class extends AudioWorkletProcessor {
+    constructor() { super(); this.b = new Float32Array(1024); this.n = 0; }
+    process([e]) {
+      const l = e[0], r = e[1] || l;
+      for (let i = 0; i < 128; i++) { this.b[this.n++] = l ? l[i] : 0; this.b[this.n++] = r ? r[i] : 0; }
+      if (this.n === 1024) { this.port.postMessage(this.b.buffer, [this.b.buffer]); this.b = new Float32Array(1024); this.n = 0; }
+      return true;
+    }})`;
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([codigoDoNo], {type: 'text/javascript'})));
+  no = new AudioWorkletNode(ctx, 'saida', {channelCount: 2, channelCountMode: 'explicit', outputChannelCount: [2]});
+  no.port.onmessage = e => {
+    if (!fontes.size) return;
+    const v = new Float32Array(e.data); let m = 0; for (const x of v) m = Math.max(m, Math.abs(x));
+    pico = Math.max(m, pico * .9); fila.push(e.data); enviar();
+  };
+  no.connect(ctx.destination); // A saída dele é silêncio; ligado, ele não para.
+}
+let pico = 0;
+setInterval(() => { $('nivel').firstChild.style.width = Math.min(100, Math.sqrt(pico) * 100) + '%'; }, 100);
+function mostrar() {
+  const n = fontes.size;
+  $('nivel').hidden = !n;
+  $('titulo').textContent = n ? (n > 1 ? `Enviando o som de ${n} abas` : 'Enviando só o som da aba') : 'Qual aba tem o som?';
+  $('texto').textContent = n ? 'Pode minimizar esta janela, mas não feche: o som depende dela.' : 'A aba parou de ser compartilhada, então seus amigos estão sem som. Escolha de novo.';
+  $('escolher').textContent = n ? 'Somar outra aba' : 'Escolher a aba';
+}
+async function escolher() {
+  $('erro').textContent = '';
+  if (!navigator.mediaDevices?.getDisplayMedia) return $('erro').textContent = 'Este navegador não deixa separar o som das abas.';
+  let s;
+  try {
+    s = await navigator.mediaDevices.getDisplayMedia({video: {displaySurface: 'browser', frameRate: 1}, systemAudio: 'exclude', selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude',
+      audio: {suppressLocalAudioPlayback: false, echoCancellation: false, noiseSuppression: false, autoGainControl: false}});
+  } catch (e) { return $('erro').textContent = e.name === 'NotAllowedError' ? 'Nenhuma aba escolhida.' : 'O navegador não deixou: ' + e.message; }
+  const video = s.getVideoTracks()[0], trilha = s.getAudioTracks()[0];
+  // Uma janela ou tela traria o som de tudo, que é o que se quer evitar.
+  const aba = video?.getSettings().displaySurface === 'browser';
+  video?.stop();
+  if (!aba || !trilha) { trilha?.stop(); return $('erro').textContent = aba ? 'Veio sem som. Escolha de novo e ligue a opção de compartilhar o áudio da aba.' : 'Escolha uma aba, e não uma janela ou a tela.'; }
+  if (!ctx) await preparar();
+  await ctx.resume();
+  const f = {trilha, no: ctx.createMediaStreamSource(new MediaStream([trilha]))};
+  f.no.connect(no); fontes.add(f);
+  trilha.onended = () => { f.no.disconnect(); fontes.delete(f); mostrar(); };
+  mostrar();
+}
+$('escolher').onclick = escolher;
+async function presente() {
+  try { const r = await falar(fontes.size ? 'enviando' : 'esperando'); falhas = 0; if (r.status === 410) fechar(); } catch { if (++falhas > 3) fechar(); }
+}
+presente(); setInterval(presente, 1000);
+addEventListener('pagehide', () => falar('fechou').catch(() => {}));
+</script></body></html>

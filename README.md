@@ -36,6 +36,9 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
 - **Captura (Linux):** `ext-image-copy-capture` do compositor, em DMABuf, direto
   para o NVENC. O PID da janela vem do Hyprland; em outro compositor não há som.
 - **Áudio (Linux):** nó próprio no PipeWire ligado às saídas dos processos da janela.
+- **Som de uma aba:** para o sistema, o navegador inteiro é um programa só. Uma
+  janelinha aberta nele (`src/aba.html`) captura a aba escolhida com
+  `getDisplayMedia` e entrega o som ao app por uma porta local (`src/aba.rs`).
 - **Windows:** Windows Graphics Capture e WASAPI process loopback. Ainda não
   testado em uma máquina real. Na tela inteira, com o Discord aberto e assistindo
   a alguém, soma o som dos outros programas um a um, porque o Windows só deixa

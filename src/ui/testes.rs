@@ -185,6 +185,22 @@ fn arranjos_de_tela_se_escolhem_e_se_mexem() {
 }
 
 #[test]
+fn som_de_uma_aba_so_se_oferece_em_navegador() {
+    let (a, _rx) = app(Painel { sinal_ok: true, ..Default::default() });
+    let mut h = janela([1120.0, 720.0], a);
+    let p = h.state().painel.lock().unwrap().clone();
+    h.state_mut().abrir_seletor(&p);
+    let mut escolher = |app: &str| {
+        h.state_mut().escolhida = Some(Janela { id: "2".into(), app: app.into(), ..Default::default() });
+        h.run_steps(3);
+        h.query_all_by_label("Só o som de uma aba").count()
+    };
+    assert_eq!(escolher("ELDEN RING"), 0);
+    assert_eq!(escolher("firefox"), 0);
+    assert!(escolher("Google Chrome") > 0);
+}
+
+#[test]
 fn link_errado_explica_e_nao_sai_da_pagina() {
     let (mut a, rx) = app(Painel::default());
     (a.convidado, a.pagina) = ("https://exemplo.com".into(), Pagina::Entrar);
@@ -339,6 +355,8 @@ fn imagens() {
         ("destaque", tres.clone(), Sala, false, g),
         ("livre", tres, Sala, false, g),
         ("janelas", parado.clone(), Sala, true, g),
+        ("navegador", parado.clone(), Sala, true, g),
+        ("p-navegador", parado.clone(), Sala, true, p),
         ("telas", ao_vivo.clone(), Sala, true, g),
         ("cameras", parado.clone(), Sala, true, g),
         ("entrar", visita, Entrar, false, g),
@@ -383,6 +401,9 @@ fn imagens() {
                 h.state_mut().escolhida = Some(camera());
             } else if nome == "telas" {
                 h.state_mut().aba = Aba::Telas;
+            } else if nome.contains("navegador") {
+                h.state_mut().escolhida = Some(Janela { id: "3".into(), app: "vivaldi-stable".into(), ..Default::default() });
+                h.state_mut().cfg.som_da_aba = nome == "navegador";
             } else {
                 h.state_mut().escolhida = Some(Janela { id: "2".into(), ..Default::default() });
             }

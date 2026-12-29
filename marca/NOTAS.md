@@ -8,15 +8,7 @@
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
 **Novidades**
-- Várias transmissões na tela em três arranjos, no app e no navegador: grade, destaque (uma grande e as outras pequenas) e livre, em que você arrasta os vídeos e as divisórias.
-- Código de sala curto, como `k7m2p-9xq4t`. No app basta digitá-lo, sem o link. Seu código atual continua valendo; para ganhar um curto, troque-o em Ajustes.
-- Avisos sonoros bem mais suaves e baixos, com volume nos Ajustes.
-- Dá para esconder o cursor da transmissão e para ver a latência de cada vídeo.
-- Os jogos aparecem pelo nome, como VALORANT, e não pelo do processo, como VALORANT-Win64-Shipping.
-- Corrigido: placas AMD como a RX 580 não conseguiam transmitir. Agora o app testa cada codificador de vídeo antes de usar e troca se algum falhar.
-- Corrigido: a mesma pessoa aparecia duas vezes na sala depois de reabrir o app ou trocar de sala.
-
-Para entrar em uma sala de código curto pelo app, é preciso ter esta versão.
+- Transmitir o navegador só com o som de uma aba. Ao escolher a janela do navegador, ligue "Só o som de uma aba": uma janelinha pergunta qual, e o som das outras abas e janelas fica de fora. Vale para Chrome, Edge, Brave, Vivaldi e Opera; o Firefox não permite separar as abas.
 
 Quem tem uma versão instalada recebe esta sozinho.
 

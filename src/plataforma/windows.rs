@@ -35,7 +35,17 @@ use windows::{
     },
 };
 
+/// O executável de um processo.
+pub fn programa(pid: u32) -> Option<std::path::PathBuf> {
+    caminho_do_processo(pid).map(Into::into)
+}
+
 fn nome_do_processo(pid: u32) -> Option<String> {
+    let c = caminho_do_processo(pid)?;
+    Some(super::nomes::do_executavel(&c, || escrito_no_executavel(&c)))
+}
+
+fn caminho_do_processo(pid: u32) -> Option<String> {
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut b = [0u16; 1024];
@@ -43,8 +53,7 @@ fn nome_do_processo(pid: u32) -> Option<String> {
         let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
         let _ = CloseHandle(h);
         r.ok()?;
-        let c = String::from_utf16_lossy(&b[..n as usize]);
-        Some(super::nomes::do_executavel(&c, || escrito_no_executavel(&c)))
+        Some(String::from_utf16_lossy(&b[..n as usize]))
     }
 }
 

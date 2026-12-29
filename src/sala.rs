@@ -252,7 +252,9 @@ impl Captura {
         gst::Element::link_many([vb.upcast_ref(), &parse, saida.upcast_ref::<gst::Element>()])?;
 
         // Sem áudio ainda dá para transmitir; o painel mostra a falta.
-        let audio = if teste { plataforma::audio_de_teste(parar.clone()) } else if j.e_camera() { Ok(None) } else {
+        let audio = if crate::aba::vale_para(j) || (teste && crate::aba::LIGADO.load(Ordering::Relaxed)) {
+            crate::aba::montar_audio(j, parar.clone())
+        } else if teste { plataforma::audio_de_teste(parar.clone()) } else if j.e_camera() { Ok(None) } else {
             let t = tx.clone();
             plataforma::montar_audio(j, parar.clone(), move || {
                 let _ = t.send(Evento::Refazer(n));
@@ -370,6 +372,7 @@ impl Sala {
         let (tx, rx) = channel();
         let painel = Arc::new(Mutex::new(Painel::default()));
         plataforma::CURSOR.store(cfg.cursor, Ordering::Relaxed);
+        crate::aba::LIGADO.store(cfg.som_da_aba, Ordering::Relaxed);
         crate::endereco::vigiar(&cfg.stun);
         let sinal = ligar_sinal(&cfg.segredo, &cfg.brokers, 0, &tx)?;
         let (t, p) = (tx.clone(), painel.clone());

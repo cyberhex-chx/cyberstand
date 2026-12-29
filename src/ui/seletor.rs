@@ -2,6 +2,7 @@
 
 use super::{icones::Icone, pecas::*, App};
 use crate::{
+    aba,
     plataforma::{self, Janela},
     sala::{Evento, Painel},
 };
@@ -186,13 +187,23 @@ impl App {
                 }
             });
             ui.add_space(4.0);
+            let navegador = self.escolhida.as_ref().filter(|_| self.aba == Aba::Janelas).and_then(aba::navegador);
             let som = match self.aba {
+                Aba::Janelas if navegador == Some(false) => "Vai com o som de todas as janelas e abas do Firefox, que não deixa separá-las.",
+                Aba::Janelas if navegador.is_some() && self.cfg.som_da_aba => "Ao transmitir, uma janelinha do navegador pergunta qual aba tem o som.",
+                Aba::Janelas if navegador.is_some() => "Vai com o som de todas as janelas e abas deste navegador.",
                 Aba::Telas => "Vai com todo o som do computador, menos o do Discord.",
                 Aba::Janelas => "Vai só com o som da janela escolhida.",
                 Aba::Cameras => "Vai só a imagem, no lugar do jogo ou da tela. O microfone não é usado.",
             };
             ui.horizontal(|ui| {
-                ui.label(fraco(som));
+                if navegador == Some(true) {
+                    self.chave_da_aba(ui, p);
+                    ui.label("Só o som de uma aba");
+                }
+                if navegador != Some(true) {
+                    ui.label(fraco(som));
+                }
                 if self.aba != Aba::Cameras && !estreito {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.chave_do_cursor(ui);
@@ -200,6 +211,9 @@ impl App {
                     });
                 }
             });
+            if navegador == Some(true) {
+                ui.label(fraco(som));
+            }
             let mut confirmar = |ui: &mut Ui, s: &mut Self| {
                 // Uma janela que fechou enquanto escolhíamos não pode ir ao ar.
                 let viva = s.escolhida.clone().filter(|e| mostrar.iter().any(|j| j.id == e.id));

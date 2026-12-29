@@ -187,6 +187,15 @@ jobs:
           # Extraído, para o teste poder derrubar o programa em si.
           ./cyberstand-linux-x86_64.AppImage --appimage-extract > /dev/null
           bash testes/app.sh squashfs-root/AppRun "$(link t.log)"
+      - name: Só o som de uma aba do navegador
+        run: |
+          . testes/esperar.sh
+          export CYBERSTAND_CONFIG=$RUNNER_TEMP/aba.json APPIMAGE_EXTRACT_AND_RUN=1
+          ajustes $CYBERSTAND_CONFIG Aba
+          sed -i 's/{/{"som_da_aba":true,/' $CYBERSTAND_CONFIG
+          ./cyberstand-linux-x86_64.AppImage --transmitir teste > aba.log 2>&1 &
+          ate 30 "no ar" no_ar aba.log
+          node testes/aba.mjs "$(command -v google-chrome)" "$(link aba.log)" "$(sed -n 's/^aba: //p' aba.log)"
       - name: Arranjos de tela da página
         run: node testes/arranjos.mjs "$(command -v google-chrome)"
       - uses: actions/upload-artifact@v4

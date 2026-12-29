@@ -1,5 +1,6 @@
 use super::{pecas::*, App};
 use crate::{
+    aba,
     atualizar::{self, Estado},
     config::novo_segredo,
     discord,
@@ -88,6 +89,17 @@ impl App {
         }
     }
 
+    /// Vale já para a transmissão atual, se ela for de um navegador.
+    pub(super) fn chave_da_aba(&mut self, ui: &mut Ui, p: &Painel) {
+        if chave(ui, &mut self.cfg.som_da_aba, "Só o som de uma aba").changed() {
+            aba::LIGADO.store(self.cfg.som_da_aba, Ordering::Relaxed);
+            self.salvar();
+            if let Some(j) = p.no_ar.as_ref().filter(|j| aba::navegador(j) == Some(true)) {
+                let _ = self.tx.send(Evento::Transmitir(j.clone(), self.qualidade()));
+            }
+        }
+    }
+
     pub(super) fn pagina_ajustes(&mut self, ui: &mut Ui, p: &Painel) {
         self.titulo(ui, "Ajustes", "");
         secao(ui, "Transmissão", |ui| {
@@ -99,6 +111,7 @@ impl App {
                 paragrafo(ui, format!("Com {n} assistindo, usa até {} Mbps do seu upload.", n * self.cfg.kbps / 1000));
             });
             linha(ui, "Mostrar o cursor", "Quem assiste vê o ponteiro do seu mouse. Vale na hora.", |ui| self.chave_do_cursor(ui));
+            linha(ui, "Navegador: só o som de uma aba", "Uma janelinha do próprio navegador pergunta qual. Desligado, vai o som de todas as abas e janelas dele.", |ui| self.chave_da_aba(ui, p));
             linha(ui, "Transmissão de teste", "Envia uma imagem animada e um tom baixo, sem capturar nada.", |ui| {
                 if secundario(ui, None, "Testar").clicked() {
                     let _ = self.tx.send(Evento::Transmitir(Janela::de_teste(), self.qualidade()));

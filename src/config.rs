@@ -47,6 +47,8 @@ pub struct Config {
     pub sons: bool,
     /// Em porcentagem do volume normal deles.
     pub sons_volume: u32,
+    /// Navegadores vão só com o som da aba escolhida.
+    pub som_da_aba: bool,
     /// Mostrar a atividade no Discord. Desligado até a pessoa pedir.
     pub discord: bool,
     /// Com o link da sala num botão, visível para quem vê o perfil dela.
@@ -134,6 +136,7 @@ impl Default for Config {
             livre: Livre::default(),
             sons: true,
             sons_volume: 100,
+            som_da_aba: false,
             discord: false,
             discord_entrar: true,
             recentes: vec![],

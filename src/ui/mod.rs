@@ -10,6 +10,7 @@ mod seletor;
 mod testes;
 
 use crate::{
+    aba::{self, Situacao},
     atualizar::{self, Atualizador, Estado},
     config::Config,
     discord,
@@ -505,6 +506,12 @@ impl App {
                 if trocar.clicked() {
                     self.abrir_seletor(p);
                 }
+                if aba::situacao() == Situacao::SemJanela {
+                    let nome = "Escolher a aba do som";
+                    if (if estreita { so_icone(ui, Icone::Som, nome, false) } else { secundario(ui, Some(Icone::Som), nome) }).clicked() {
+                        aba::reabrir(atual);
+                    }
+                }
                 self.convidar(ui, p, estreita);
                 let vejo = p.minha.is_some();
                 if so_icone(ui, Icone::Olho, if vejo { "Esconder a minha transmissão" } else { "Ver a minha transmissão" }, vejo).clicked() {
@@ -524,7 +531,12 @@ impl App {
                             _ if atual.e_camera() => "só a imagem",
                             (false, _) => "sem som",
                             (_, Some(_)) => "som do computador, menos o Discord",
-                            _ => "com o som do app",
+                            _ => match aba::situacao() {
+                                Situacao::Desligada => "com o som do app",
+                                Situacao::Enviando => "só o som da aba",
+                                Situacao::Esperando => "sem som: escolha a aba na janelinha",
+                                Situacao::SemJanela => "sem som: a janelinha da aba fechou",
+                            },
                         };
                         ui.add(egui::Label::new(fraco(format!("{:.0} fps, {:.1} Mbps por pessoa, {som}", p.fps, p.kbps as f32 / 1000.0))).truncate());
                     });

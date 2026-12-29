@@ -349,6 +349,11 @@ pub fn listar() -> Result<Vec<Janela>> {
     Ok(telas.into_iter().chain(janelas).collect())
 }
 
+/// O executável de um processo.
+pub fn programa(pid: u32) -> Option<std::path::PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok().filter(|p| p.exists())
+}
+
 /// Distribuição, kernel e ambiente, para o registro.
 pub fn sistema() -> String {
     let ler = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
