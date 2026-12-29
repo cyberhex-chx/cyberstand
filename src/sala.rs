@@ -350,7 +350,7 @@ fn congelar_na_pausa(entrada: &gst::Pad, mesa: &Arc<Mesa>) {
             return gst::PadProbeReturn::Ok;
         }
         if fechada.load(Ordering::Relaxed) {
-            return gst::PadProbeReturn::Drop;
+            return descartar(i);
         }
         let Some(b) = i.buffer_mut() else { return gst::PadProbeReturn::Ok };
         let caps = pad.current_caps();
@@ -366,10 +366,16 @@ fn congelar_na_pausa(entrada: &gst::Pad, mesa: &Arc<Mesa>) {
             }
             // A janela mudou de tamanho: a imagem guardada não serve mais, e a
             // nova não pode aparecer. Quem assiste fica com a última.
-            Some(_) => return gst::PadProbeReturn::Drop,
+            Some(_) => return descartar(i),
         }
         gst::PadProbeReturn::Ok
     });
+}
+
+/// `Drop` faria o GStreamer 1.24, o do AppImage, reclamar a cada quadro.
+fn descartar(i: &mut gst::PadProbeInfo) -> gst::PadProbeReturn {
+    i.data = None;
+    gst::PadProbeReturn::Handled
 }
 
 impl Drop for Captura {
