@@ -62,6 +62,10 @@ await abrir(link);
 assert.deepEqual(await js(`[$('senha').hidden, $('senha').value]`), [false, 'maçã verde'], 'a aba lembra a senha');
 await js(`$('nome').value='Leo';$('entrar').requestSubmit()`);
 await ate('página assiste de novo', vendo);
+// Um aviso de pausa que ficou para trás num dos servidores, e um novo.
+const pausada = () => js(`!document.querySelector('.fonte .pausada').hidden`), repete = h => js(`repetida({t: 'sala', de: 'x', h: ${h}})`);
+assert.deepEqual([await repete(100000), await repete(100200), await repete(100150), await repete(100200)], [false, false, true, false], 'aviso atrasado não vale');
+assert(!await pausada());
 await js(`tratar({t: 'senha', de: 'dono'})`);
 assert.deepEqual([await titulo(), await js('fontes.size'), await js(`$('entrar').hidden`)], ['A senha não confere', 0, false], 'quem criou a sala mudou a senha');
 

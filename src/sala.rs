@@ -139,6 +139,8 @@ pub struct Painel {
 }
 
 struct Presente {
+    /// De quando é o último pedido dele; veja `passou`.
+    hora: u64,
     nome: String,
     /// A mesma cópia do app volta com outro id, mas com este igual. Vazio antes da 1.0.
     copia: String,
@@ -155,6 +157,8 @@ struct Presente {
 
 /// Outro app na sala, transmitindo ou não.
 struct Outro {
+    /// De quando é o último anúncio dele; veja `passou`.
+    hora: u64,
     nome: String,
     copia: String,
     no_ar: Option<String>,
@@ -471,6 +475,12 @@ impl Drop for Sala {
     }
 }
 
+/// Dois brokers entregam em ritmos diferentes: uma mensagem de estado que ficou para
+/// trás não pode desfazer a mais nova da mesma pessoa. Até a 1.2.1 não havia hora.
+fn passou(v: &Value, ultima: u64) -> bool {
+    v["h"].as_u64().is_some_and(|h| h < ultima)
+}
+
 fn ligar_sinal(d: &Destino, entrada: u64, tx: &Sender<Evento>) -> Result<Sinal> {
     let t = Mutex::new(tx.clone());
     Sinal::novo(&d.segredo, &d.senha, &d.brokers, move |d, v| {
@@ -495,6 +505,8 @@ struct Ouvidos {
 }
 
 struct Motor {
+    /// Segundos em que o último anúncio ainda se repete; veja `anunciar_mudanca`.
+    ecos: u8,
     ouvidos: Ouvidos,
     cfg: Config,
     /// Como os outros nos identificam nesta sala.
@@ -548,6 +560,7 @@ impl Motor {
             cfg,
             eu: novo_id(),
             partiram: HashMap::new(),
+            ecos: 0,
             ouvidos: Default::default(),
             copia: String::new(),
             entrada: 0,
@@ -724,7 +737,7 @@ impl Motor {
                     self.mesa.pausar(sim);
                     self.painel.lock().unwrap().pausada = sim;
                     self.quer_chave = true;
-                    self.anunciar("");
+                    self.anunciar_mudanca();
                     (self.avisar)();
                 }
             }
@@ -732,7 +745,7 @@ impl Motor {
                 if let Some(o) = &mut self.painel.lock().unwrap().sala {
                     o.nome = nome;
                 }
-                self.anunciar("");
+                self.anunciar_mudanca();
             }
             Evento::SairDaSala => {
                 self.parar();
@@ -849,7 +862,7 @@ impl Motor {
             _ => {}
         }
         self.refletir();
-        self.anunciar("");
+        self.anunciar_mudanca();
         for id in self.presentes.keys().cloned().collect::<Vec<_>>() {
             self.atender(&id);
         }
@@ -866,7 +879,7 @@ impl Motor {
             (p.no_ar, p.pausada) = (None, false);
         }
         self.refletir();
-        self.anunciar("");
+        self.anunciar_mudanca();
     }
 
     /// Liga ou desliga a nossa própria imagem na tela, conforme a escolha.
@@ -890,6 +903,13 @@ impl Motor {
         });
         self.painel.lock().unwrap().minha = minha;
         (self.avisar)();
+    }
+
+    /// Os brokers não garantem entrega, e quem perdesse a mudança só a saberia no
+    /// próximo "oi", até 8 s depois: ela se repete depois de 1 s e de 3 s.
+    fn anunciar_mudanca(&mut self) {
+        self.ecos = 3;
+        self.anunciar("");
     }
 
     /// Só o nome do app vai para a sala; o título da janela pode ser íntimo.
@@ -1007,6 +1027,9 @@ impl Motor {
         let velha = |p: &Presente| v["s"].as_u64().is_some_and(|s| s != p.sessao);
         match tipo {
             "oi" => {
+                if self.presentes.get(&id).is_some_and(|p| passou(&v, p.hora)) {
+                    return;
+                }
                 let agora = Instant::now();
                 let quer = v["ver"].as_array().is_none_or(|l| l.iter().any(|x| x.as_str() == Some(&self.eu)));
                 let nome = Some(limpo(&v["nome"], 24)).filter(|n| !n.is_empty()).unwrap_or_else(|| "Convidado".into());
@@ -1033,6 +1056,7 @@ impl Motor {
                     anotar!("{} chegou{}", curto(&id), if v["ver"].is_null() { ", pelo formato antigo" } else { "" });
                 }
                 let p = self.presentes.entry(id.clone()).or_insert_with(|| Presente {
+                    hora: 0,
                     nome: String::new(),
                     copia: copia.clone(),
                     visto: agora,
@@ -1043,7 +1067,7 @@ impl Motor {
                     quer,
                     antigo: v["ver"].is_null(),
                 });
-                (p.nome, p.visto, p.quer) = (nome, agora, quer);
+                (p.nome, p.visto, p.quer, p.hora) = (nome, agora, quer, v["h"].as_u64().unwrap_or(0));
                 if !quer && p.conexao.take().is_some() {
                     p.ligado = false;
                     self.atualizar_plateia();
@@ -1097,6 +1121,9 @@ impl Motor {
                 (self.avisar)();
             }
             "sala" => {
+                if self.outros.get(&id).is_some_and(|o| passou(&v, o.hora)) {
+                    return;
+                }
                 self.ouvidos.gente = true;
                 self.ouvidos.dono |= v["dono"] == true || v["certa"] == true;
                 self.conferir_senha();
@@ -1125,6 +1152,7 @@ impl Motor {
                 // Quem já transmitia quando chegamos não está começando agora.
                 let acompanhando = self.outros.contains_key(&id) || self.na_sala.is_some_and(|d| d.elapsed() > Duration::from_secs(5));
                 let o = self.outros.entry(id.clone()).or_insert_with(|| Outro {
+                    hora: 0,
                     nome: String::new(),
                     copia: copia.clone(),
                     no_ar: None,
@@ -1154,6 +1182,7 @@ impl Motor {
                     anotar!("{} {} transmitir", curto(&id), if no_ar { "começou a" } else { "parou de" });
                 }
                 o.nome = Some(limpo(&v["quem"], 24)).filter(|n| !n.is_empty()).unwrap_or_else(|| SEM_NOME.into());
+                o.hora = v["h"].as_u64().unwrap_or(0);
                 o.pausada = v["pausa"].as_bool().unwrap_or(false);
                 o.no_ar = v["no_ar"].as_str().map(|_| limpo(&v["no_ar"], 60));
                 o.stun = limpo(&v["stun"], 200);
@@ -1385,6 +1414,12 @@ impl Motor {
 
     fn cada_segundo(&mut self, dt: f32) {
         self.conferir_senha();
+        if self.ecos > 0 {
+            self.ecos -= 1;
+            if self.ecos != 1 {
+                self.anunciar("");
+            }
+        }
         if self.captura.is_some() {
             self.painel.lock().unwrap().com_audio = self.mesa.tem_som();
         }
@@ -1700,6 +1735,33 @@ mod testes {
         m.tratar(Evento::SairDaSala);
         let p = m.painel.lock().unwrap();
         assert!(p.sala.is_none() && p.pessoas.is_empty() && p.transmissoes.is_empty());
+    }
+
+    #[test]
+    fn mensagem_atrasada_nao_desfaz_a_mais_nova() {
+        let (mut m, _rx) = motor();
+        let sala = |m: &mut Motor, pausa: bool, h: u64| m.de_quem_transmite(json!({"t": "sala", "de": "bia", "quem": "Bia", "no_ar": "Jogo", "pausa": pausa, "h": h}));
+        sala(&mut m, true, 100);
+        sala(&mut m, false, 200);
+        sala(&mut m, true, 150);
+        assert!(!m.outros["bia"].pausada, "a pausa antiga chegou depois da retomada");
+        sala(&mut m, true, 200);
+        assert!(m.outros["bia"].pausada, "no mesmo instante vale a ordem de chegada");
+        let eu = m.eu.clone();
+        let oi = |m: &mut Motor, ver: Value, h: u64| m.de_quem_assiste(json!({"t": "oi", "d": "leo", "nome": "Leo", "ver": ver, "h": h}));
+        oi(&mut m, json!([eu]), 20);
+        oi(&mut m, json!([]), 10);
+        assert!(m.presentes["leo"].quer, "o pedido antigo não desliga quem já assiste");
+        oi(&mut m, json!([]), 30);
+        assert!(!m.presentes["leo"].quer);
+    }
+
+    #[test]
+    fn mudanca_se_repete_duas_vezes() {
+        let (mut m, _rx) = motor();
+        m.anunciar_mudanca();
+        let ecos: Vec<u8> = (0..5).map(|_| { m.cada_segundo(1.0); m.ecos }).collect();
+        assert_eq!(ecos, [2, 1, 0, 0, 0]);
     }
 
     #[test]

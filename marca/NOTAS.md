@@ -9,10 +9,11 @@
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
 **Novidades**
-- **Sair não é apagar.** O botão de sair da sala agora é uma porta com uma seta, e a sala continua na sua lista. Tirar uma sala da lista, ou apagar uma sua, é a lixeira, que explica o que se perde e pede confirmação. Dá para fazer isso mesmo estando nela.
+- **Pausar, retomar, começar e parar aparecem na hora para todos.** Um aviso atrasado no caminho podia deixar "Pausada" na tela por alguns segundos depois da retomada, ou até desligar por engano quem assistia. Agora vale sempre o mais novo, e as mudanças importantes são avisadas mais de uma vez.
+- Em telas largas, o conteúdo fica no meio da janela.
 
 **Da 1.3**
-- **Salas** com nome e senha opcionais, quantas você quiser, e a lista de todas em que você já entrou. O app abre fora de qualquer sala. A senha não vai no link: mande à parte. Para entrar em uma sala com senha, todos precisam da 1.3 ou mais nova.
+- **Salas** com nome e senha opcionais, quantas você quiser, e a lista de todas em que você já entrou. O app abre fora de qualquer sala. Sair (a porta) mantém a sala na lista; a lixeira a tira de vez. A senha não vai no link: mande à parte. Para entrar em uma sala com senha, todos precisam da 1.3 ou mais nova.
 
 No Windows e no Linux, quem tem uma versão instalada recebe esta sozinho. O app do Android não se atualiza: baixe de novo quando sair outro.
 

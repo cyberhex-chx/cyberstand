@@ -610,13 +610,19 @@ impl App {
             }
             egui::ScrollArea::vertical().id_salt("rolagem").auto_shrink([false, false]).show(ui, |ui| {
                 Frame::new().inner_margin(Margin::symmetric(margem as i8, 22)).show(ui, |ui| {
-                    ui.set_width(ui.available_width().min(if self.pagina == Pagina::Sala { 1100.0 } else { 680.0 }));
-                    self.faixas(ui, p);
-                    match self.pagina {
-                        Pagina::Sala => self.pagina_sala(ui, area, p),
-                        Pagina::Salas => self.pagina_salas(ui, p),
-                        Pagina::Ajustes => self.pagina_ajustes(ui, p),
-                    }
+                    // Em tela larga a coluna fica no meio, e não colada na lateral.
+                    let mut coluna = ui.available_rect_before_wrap();
+                    let largura = coluna.width().min(if self.pagina == Pagina::Sala { 1100.0 } else { 680.0 });
+                    coluna = coluna.with_min_x(coluna.left() + ((coluna.width() - largura) / 2.0).floor());
+                    coluna.set_width(largura);
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(coluna), |ui| {
+                        self.faixas(ui, p);
+                        match self.pagina {
+                            Pagina::Sala => self.pagina_sala(ui, area, p),
+                            Pagina::Salas => self.pagina_salas(ui, p),
+                            Pagina::Ajustes => self.pagina_ajustes(ui, p),
+                        }
+                    });
                 });
             });
         });

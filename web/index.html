@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <!-- Só o script desta página roda. O teste `pagina_so_roda_o_proprio_script` diz o hash novo quando ele muda. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ef9DlccGXIa3LY+l0FhZY5DzSJt52dc6Bw02rZRwDBQ='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-3vTjjvDI+7HuPph1NaDkzgLnqHi5lyRUbaVmVezvomU='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
 <title>cyberstand.</title>
 <meta name="theme-color" content="#702090">
 <meta name="description" content="Entre na sala e assista ao vivo pelo navegador, sem instalar nada.">
@@ -239,6 +239,9 @@ function repetida(m) {
   for (const [q, v] of horas) if (agora - v.visto > 120000) horas.delete(q);
   const quem = [(m.d || m.de) && 'id ' + (m.d || m.de), m.c && (m.t === 'oi' || m.t === 'sala') && 'cópia ' + m.c].filter(Boolean);
   if (quem.some(q => horas.has(q) && h + 30000 < horas.get(q).h)) return true;
+  // Os servidores entregam em ritmos diferentes: um estado que ficou para trás não
+  // pode desfazer o mais novo da mesma pessoa.
+  if (h && (m.t === 'oi' || m.t === 'sala')) { const q = m.t + ' ' + (m.d || m.de); if (h < horas.get(q)?.h) return true; quem.push(q); }
   if (h) for (const q of quem) horas.set(q, {h: Math.max(h, horas.get(q)?.h || 0), visto: agora});
   return false;
 }

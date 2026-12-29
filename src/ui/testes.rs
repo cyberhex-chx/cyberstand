@@ -83,6 +83,23 @@ fn entra_na_sala_do_link_colado_e_a_guarda() {
 }
 
 #[test]
+fn em_tela_larga_o_conteudo_fica_no_meio() {
+    for (pagina, texto) in [(Pagina::Sala, "O que vamos assistir?"), (Pagina::Ajustes, "Ajustes"), (Pagina::Salas, "Criar uma sala")] {
+        let (mut a, _rx) = app(Painel::default());
+        a.pagina = pagina;
+        let h = janela([1810.0, 1020.0], a);
+        // Entre a lateral, de 252, e a borda direita.
+        let meio = (252.0 + 1810.0) / 2.0;
+        let r = h.get_all_by_label(texto).map(|n| n.rect()).max_by(|a, b| a.left().total_cmp(&b.left())).unwrap();
+        if pagina == Pagina::Sala {
+            assert!((r.center().x - meio).abs() < 2.0, "{r:?}");
+        } else {
+            assert!((r.left() - (meio - 340.0)).abs() < 24.0, "{texto}: {r:?}");
+        }
+    }
+}
+
+#[test]
 fn sem_sala_so_se_escolhe_uma() {
     for tam in [1120.0, 420.0] {
         let (a, rx) = app(Painel::default());
@@ -627,6 +644,8 @@ fn imagens() {
         ("cameras", parado.clone(), Sala, true, g),
         ("salas", visita.clone(), Salas, false, [1120.0, 900.0]),
         ("p-salas", visita.clone(), Salas, false, [520.0, 1100.0]),
+        ("larga", parado.clone(), Sala, false, [1810.0, 1020.0]),
+        ("larga-salas", parado.clone(), Salas, false, [1810.0, 1020.0]),
         ("sem-sala", parado.clone(), Salas, false, g),
         ("editar", parado.clone(), Salas, false, [1120.0, 1000.0]),
         ("pede-senha", ao_vivo.clone(), Sala, false, g),
