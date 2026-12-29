@@ -147,6 +147,16 @@ pub fn elemento(nome: &str, opcoes: &[(&str, String)]) -> anyhow::Result<String>
 pub const PONTE: &str = "appsink name=capturado sync=false async=false max-buffers=1 drop=true \
     appsrc name=repetidor is-live=true format=time do-timestamp=true max-buffers=2 leaky-type=downstream";
 
+/// A captura do Windows não diz se a imagem é entrelaçada. O amfh264enc exige
+/// que o formato diga, e recusava toda transmissão nas placas AMD.
+#[cfg(any(windows, test))]
+fn progressivo(mut caps: gst::Caps) -> gst::Caps {
+    if caps.structure(0).is_some_and(|s| !s.has_field("interlace-mode")) {
+        caps.make_mut().set("interlace-mode", "progressive");
+    }
+    caps
+}
+
 /// Repassa os quadros pela `PONTE` e repete o último quando a captura para. O
 /// Windows só entrega quadros quando a janela muda; sem isto, quem entra com o
 /// jogo parado nunca recebe um quadro-chave. Bloqueia até `continua` negar.
@@ -159,8 +169,9 @@ pub fn repetir(bin: &gst::Bin, espera_ms: u64, mut continua: impl FnMut() -> boo
     while continua() {
         let antes = Instant::now();
         if let Some(a) = capturado.try_pull_sample(gst::ClockTime::from_mseconds(espera_ms)) {
-            if repetidor.caps() != a.caps_owned() {
-                repetidor.set_caps(a.caps_owned().as_ref());
+            let caps = a.caps_owned().map(progressivo);
+            if repetidor.caps() != caps {
+                repetidor.set_caps(caps.as_ref());
             }
             ultimo = a.buffer_owned();
         } else {
@@ -179,8 +190,8 @@ pub fn repetir(bin: &gst::Bin, espera_ms: u64, mut continua: impl FnMut() -> boo
 }
 
 /// Codifica alguns quadros com `encoder` e diz por que não deu. A imagem chega
-/// com o formato já fechado, como a da `PONTE`; uma fonte flexível se adaptaria
-/// ao encoder e esconderia a recusa.
+/// com o formato já fechado e com os mesmos campos da `PONTE`; uma fonte flexível
+/// ou um formato mais completo esconderia a recusa.
 #[cfg(any(windows, test))]
 pub fn codifica(encoder: &str, l: u32, a: u32, fps: u32) -> anyhow::Result<()> {
     use gst::prelude::*;
@@ -188,7 +199,9 @@ pub fn codifica(encoder: &str, l: u32, a: u32, fps: u32) -> anyhow::Result<()> {
     let info = gst_video::VideoInfo::builder(gst_video::VideoFormat::Nv12, l, a).fps(gst::Fraction::new(fps as i32, 1)).build()?;
     let entrada = p.by_name("entrada").unwrap().downcast::<gst_app::AppSrc>().unwrap();
     let saida = p.by_name("saida").unwrap().downcast::<gst_app::AppSink>().unwrap();
-    entrada.set_caps(Some(&info.to_caps()?));
+    let mut caps = info.to_caps()?;
+    caps.make_mut().structure_mut(0).unwrap().remove_field("interlace-mode");
+    entrada.set_caps(Some(&progressivo(caps)));
     let testar = || {
         p.set_state(gst::State::Playing)?;
         let passo = gst::ClockTime::SECOND / fps as u64;
@@ -325,13 +338,15 @@ mod testes {
         use gst::prelude::*;
         gst::init().unwrap();
         let bin = gst::parse::bin_from_description(
-            &format!("appsrc name=janela is-live=true format=time do-timestamp=true caps=video/x-raw,format=GRAY8,width=4,height=4,framerate=30/1 ! {PONTE} ! identity"),
+            &format!("appsrc name=janela is-live=true format=time do-timestamp=true caps=video/x-raw,format=GRAY8,width=4,height=4,framerate=30/1 ! {PONTE}"),
             true,
         )
         .unwrap();
         let p = gst::Pipeline::new();
         // Igual ao da sala: espera o primeiro quadro para concluir a partida.
-        let saida = gst_app::AppSink::builder().sync(false).build();
+        // Como o amfh264enc: só aceita formato que se diga progressivo.
+        let exige = "video/x-raw,format=GRAY8,interlace-mode=progressive".parse::<gst::Caps>().unwrap();
+        let saida = gst_app::AppSink::builder().sync(false).caps(&exige).build();
         p.add_many([bin.upcast_ref::<gst::Element>(), saida.upcast_ref()]).unwrap();
         bin.link(&saida).unwrap();
         let janela = bin.by_name("janela").unwrap().downcast::<gst_app::AppSrc>().unwrap();

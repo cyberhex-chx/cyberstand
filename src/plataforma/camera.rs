@@ -104,7 +104,8 @@ fn montar(camera: gst::Element, f: &Formato, q: Qualidade) -> Result<gst::Bin> {
             "capsfilter name=formato caps=\"{},width={},height={},framerate={}/{}\" ! {} \
              queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
              videoconvert ! videoscale add-borders=true ! videorate drop-only=true ! \
-             video/x-raw,format=NV12,width={l},height={a},framerate=[1/1,{fps}/1],pixel-aspect-ratio=1/1 ! {}",
+             video/x-raw,format=NV12,width={l},height={a},framerate=[1/1,{fps}/1],pixel-aspect-ratio=1/1,\
+             interlace-mode=(string){{progressive,interleaved,mixed,fields}} ! {}",
             if f.jpeg { "image/jpeg" } else { "video/x-raw" },
             f.largura,
             f.altura,

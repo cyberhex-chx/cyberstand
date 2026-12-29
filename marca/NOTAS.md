@@ -10,6 +10,7 @@ Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
 **Novidades**
 - **Baixar em um clique.** A página reconhece o sistema de quem a abre e oferece o arquivo certo para Windows, Linux ou Android. Quem mostra a atividade no Discord ganha também o botão "Baixar o cyberstand.", que leva a ela.
+- **Transmissão em placas AMD.** Em algumas, como a RX 7900 XTX, ela caía no mesmo segundo em que começava, com "falha na captura".
 
 **Da 1.3**
 - **Salas** com nome e senha opcionais, quantas você quiser, e a lista de todas em que você já entrou. O app abre fora de qualquer sala. Sair (a porta) mantém a sala na lista; a lixeira a tira de vez. A senha não vai no link: mande à parte. Para entrar em uma sala com senha, todos precisam da 1.3 ou mais nova.
