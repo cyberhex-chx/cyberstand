@@ -41,6 +41,8 @@ impl Tray for Icone {
             StandardItem { label: self.estado.texto(), enabled: false, ..Default::default() }.into(),
             MenuItem::Separator,
             item("Abrir", true, Pedido::Abrir),
+            item(self.estado.pausar(), self.estado.no_ar.is_some(), Pedido::Pausar),
+            item(self.estado.mic(), self.estado.microfone.is_some(), Pedido::Microfone),
             item("Parar de transmitir", self.estado.no_ar.is_some(), Pedido::Parar),
             item("Sair", true, Pedido::Sair),
         ]
@@ -128,17 +130,17 @@ mod testes {
         let prop = |n: &str| chamar(item, "org.freedesktop.DBus.Properties.Get", &["org.kde.StatusNotifierItem", n]);
         espera("aparecer", &|| prop("ToolTip").contains("não está transmitindo"));
         let parado = prop("IconPixmap");
-        *estado.lock().unwrap() = Estado { no_ar: Some("Elden Ring".into()), assistindo: 2 };
+        *estado.lock().unwrap() = Estado { no_ar: Some("Elden Ring".into()), assistindo: 2, microfone: Some(false), ..Default::default() };
         espera("avisar que está no ar", &|| prop("ToolTip").contains("Transmitindo Elden Ring, 2 pessoas"));
         assert!(parado.len() > 1000 && prop("IconPixmap") != parado, "o desenho precisa mudar");
         chamar(item, "org.kde.StatusNotifierItem.Activate", &["0", "0"]);
         // O menu, item por item, como a barra o clica.
         let menu = chamar("/MenuBar", "com.canonical.dbusmenu.GetLayout", &["0", "--", "-1", "[]"]);
-        assert!(menu.contains("Parar de transmitir") && menu.contains("Sair"), "{menu}");
-        for id in 1..=6 {
+        assert!(menu.contains("Parar de transmitir") && menu.contains("Sair") && menu.contains("Pausar") && menu.contains("Silenciar"), "{menu}");
+        for id in 1..=8 {
             chamar("/MenuBar", "com.canonical.dbusmenu.Event", &[&id.to_string(), "clicked", "<0>", "0"]);
         }
-        espera("os pedidos", &|| *pedidos.lock().unwrap() == [Pedido::Abrir, Pedido::Abrir, Pedido::Parar, Pedido::Sair]);
+        espera("os pedidos", &|| *pedidos.lock().unwrap() == [Pedido::Abrir, Pedido::Abrir, Pedido::Pausar, Pedido::Microfone, Pedido::Parar, Pedido::Sair]);
         fim.store(true, Ordering::Relaxed);
         fio.join().unwrap();
         assert!(prop("ToolTip").is_empty(), "o ícone precisa sumir");

@@ -1,6 +1,9 @@
 //! Ícone na bandeja do sistema. Ganha um ponto vermelho enquanto transmitimos.
 
-use crate::sala::{Evento, Painel};
+use crate::{
+    mesa::Mesa,
+    sala::{Evento, Painel},
+};
 use eframe::egui::{Context, ViewportCommand, ViewportId};
 use std::{
     sync::{
@@ -19,6 +22,8 @@ mod sistema;
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Pedido {
     Abrir,
+    Pausar,
+    Microfone,
     Parar,
     Sair,
 }
@@ -30,16 +35,28 @@ type Ler = Box<dyn Fn() -> Estado + Send>;
 struct Estado {
     no_ar: Option<String>,
     assistindo: usize,
+    pausada: bool,
+    /// `None` com ele desligado; senão, se está mudo.
+    microfone: Option<bool>,
 }
 
 impl Estado {
-    fn de(p: &Painel) -> Self {
+    fn de(p: &Painel, m: &Mesa) -> Self {
         // O título da janela pode ser íntimo; aqui vai o mesmo que a sala vê.
-        Self { no_ar: p.no_ar.as_ref().map(|j| j.nome().to_string()), assistindo: p.pessoas.iter().filter(|x| x.assistindo).count() }
+        Self { no_ar: p.no_ar.as_ref().map(|j| j.nome().to_string()), assistindo: p.pessoas.iter().filter(|x| x.assistindo).count(), pausada: p.pausada, microfone: m.microfone() }
+    }
+
+    fn pausar(&self) -> &'static str {
+        if self.pausada { "Retomar a transmissão" } else { "Pausar a transmissão" }
+    }
+
+    fn mic(&self) -> &'static str {
+        if self.microfone == Some(true) { "Reativar o microfone" } else { "Silenciar o microfone" }
     }
 
     fn texto(&self) -> String {
         match (&self.no_ar, self.assistindo) {
+            (Some(a), _) if self.pausada => format!("Transmissão de {a} pausada"),
             (None, _) => "Você não está transmitindo".into(),
             (Some(a), 0) => format!("Transmitindo {a}, ninguém assistindo"),
             (Some(a), 1) => format!("Transmitindo {a}, 1 pessoa assistindo"),
@@ -88,13 +105,18 @@ pub struct Bandeja {
 }
 
 impl Bandeja {
-    pub fn abrir(painel: Arc<Mutex<Painel>>, tela: Arc<OnceLock<Context>>, tx: Sender<Evento>) -> Self {
+    pub fn abrir(painel: Arc<Mutex<Painel>>, tela: Arc<OnceLock<Context>>, tx: Sender<Evento>, mesa: Arc<Mesa>) -> Self {
         let parar = Arc::new(AtomicBool::new(false));
-        let (tx, fim) = (Mutex::new(tx), parar.clone());
-        let agir: Agir = Arc::new(move |p| match (p, tela.get()) {
+        let (tx, fim, p, m) = (Mutex::new(tx), parar.clone(), painel.clone(), mesa.clone());
+        let agir: Agir = Arc::new(move |pedido| match (pedido, tela.get()) {
             (Pedido::Parar, _) => {
                 let _ = tx.lock().unwrap().send(Evento::Parar);
             }
+            (Pedido::Pausar, _) => {
+                let pausada = p.lock().unwrap().pausada;
+                let _ = tx.lock().unwrap().send(Evento::Pausar(!pausada));
+            }
+            (Pedido::Microfone, _) => m.mudar(|e| e.mic_mudo = !e.mic_mudo),
             (Pedido::Abrir, Some(c)) => {
                 c.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Minimized(false));
                 c.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
@@ -122,7 +144,7 @@ impl Bandeja {
             _ => {}
         });
         let (p, ler_fim) = (painel, parar.clone());
-        let ler: Ler = Box::new(move || Estado::de(&p.lock().unwrap()));
+        let ler: Ler = Box::new(move || Estado::de(&p.lock().unwrap(), &mesa));
         let fio = std::thread::Builder::new().name("bandeja".into()).spawn(move || {
             if let Err(e) = sistema::rodar(&ler, agir, &ler_fim) {
                 crate::anotar!("ícone na bandeja: {e:#}");
@@ -163,7 +185,7 @@ mod testes {
 
     #[test]
     fn texto_conta_quem_assiste() {
-        let e = |n| Estado { no_ar: Some("Elden Ring".into()), assistindo: n }.texto();
+        let e = |n| Estado { no_ar: Some("Elden Ring".into()), assistindo: n, ..Default::default() }.texto();
         assert_eq!((e(1).as_str(), e(2).as_str()), ("Transmitindo Elden Ring, 1 pessoa assistindo", "Transmitindo Elden Ring, 2 pessoas assistindo"));
     }
 }

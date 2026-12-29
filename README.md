@@ -4,7 +4,8 @@ Um projeto da cyberhex.
 
 Transmite uma janela ou jogo, só com o som dele, direto para os amigos (P2P).
 Também transmite a tela inteira, com todo o som do computador menos o do Discord,
-ou uma câmera, só com a imagem.
+ou uma câmera. O som pode levar também outros programas, um aparelho inteiro ou o
+microfone (`src/mesa.rs`), e a câmera pode ir num canto (`src/canto.rs`).
 Eles assistem pelo navegador ou pelo app, por um link, e quem está no app pode
 transmitir na mesma sala. Cada um escolhe quais transmissões ver, várias ao mesmo
 tempo se quiser, com volume próprio para cada uma.
@@ -22,6 +23,8 @@ Sem interface: `--listar` e `--transmitir <app ou título>`. `--transmitir teste
 envia uma imagem gerada, sem capturar nada nem tocar som. `--assistir <código ou link> [app
 ou título]` entra numa sala e, se pedido, transmite nela. `cyberstand <link>` abre
 a janela já na sala. `CYBERSTAND_SOM=fakesink` assiste sem tocar som.
+`--fontes` lista o que pode ir no som, e o `--transmitir` aceita ordens pela entrada
+(`microfone`, `mudo`, `programa <nome>`, `aparelho`, `pausar`, `camera`; veja `obedecer`).
 
 Não é preciso abrir portas no roteador. A página do espectador (`web/index.html`)
 é publicada em https://cyberhex-chx.github.io/cyberstand/ a cada push. Para usar

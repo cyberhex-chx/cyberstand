@@ -4,6 +4,7 @@ mod ajustes;
 pub mod arranjo;
 mod entrar;
 mod icones;
+mod mesa;
 mod pecas;
 mod seletor;
 #[cfg(test)]
@@ -14,6 +15,7 @@ use crate::{
     atualizar::{self, Atualizador, Estado},
     config::Config,
     discord,
+    mesa::Mesa,
     palco::{self, Pintor},
     plataforma::{Janela, Qualidade},
     sala::{Evento, Painel, Pessoa, Sala, Transmissao, MINHA},
@@ -23,6 +25,7 @@ use eframe::egui::{self, vec2, Align2, Color32, Frame, Margin, Rect, Sense, Ui};
 use arranjo::Modo;
 use icones::Icone;
 use pecas::*;
+use mesa::Consulta;
 use seletor::{Aba, Vitrine};
 use std::{
     sync::{
@@ -85,6 +88,9 @@ struct App {
     atualiza_sozinho: Arc<AtomicBool>,
     reabrir: Arc<AtomicBool>,
     no_discord: Arc<Mutex<discord::Escolha>>,
+    mesa: Arc<Mesa>,
+    consulta: Arc<Mutex<Consulta>>,
+    camera_do_canto: Option<String>,
     _sala: Option<Sala>,
 }
 
@@ -101,6 +107,8 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
     };
     let vitrine: Arc<Mutex<Vitrine>> = Default::default();
     seletor::vigiar(vitrine.clone(), tela.clone());
+    let consulta: Arc<Mutex<Consulta>> = Default::default();
+    mesa::vigiar(consulta.clone(), tela.clone());
     let atualiza_sozinho = Arc::new(AtomicBool::new(cfg.atualizar));
     let atualizador = {
         let (s, p, t) = (atualiza_sozinho.clone(), sala.painel.clone(), tela.clone());
@@ -123,7 +131,7 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
     let no_discord = Arc::new(Mutex::new(escolha_do_discord(&cfg, porta)));
     crate::avisos::LIGADOS.store(cfg.sons, Ordering::Relaxed);
     crate::avisos::VOLUME.store(cfg.sons_volume, Ordering::Relaxed);
-    let bandeja = crate::bandeja::Bandeja::abrir(sala.painel.clone(), tela.clone(), sala.tx.clone());
+    let bandeja = crate::bandeja::Bandeja::abrir(sala.painel.clone(), tela.clone(), sala.tx.clone(), sala.mesa.clone());
     discord::iniciar(no_discord.clone(), sala.painel.clone());
     let app = App {
         atualizacao: atualizador.estado.clone(),
@@ -133,6 +141,8 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
         no_discord,
         convites,
         vitrine,
+        consulta,
+        mesa: sala.mesa.clone(),
         _sala: Some(sala),
         ..App::novo(cfg, porta, tx, painel)
     };
@@ -252,6 +262,9 @@ impl App {
             atualiza_sozinho: Default::default(),
             reabrir: Default::default(),
             no_discord: Default::default(),
+            mesa: Default::default(),
+            consulta: Default::default(),
+            camera_do_canto: None,
             _sala: None,
         }
     }
@@ -367,6 +380,7 @@ impl App {
             let _ = self.tx.send(Evento::Nome(self.cfg.nome.clone()));
         }
         self.seletor(ui, &p);
+        self.paineis_da_mesa(ui, &p);
         self.convite_pendente(ui, &p);
     }
 
@@ -512,9 +526,11 @@ impl App {
                         aba::reabrir(atual);
                     }
                 }
+                self.botoes_da_mesa(ui, p);
                 self.convidar(ui, p, estreita);
                 let vejo = p.minha.is_some();
-                if so_icone(ui, Icone::Olho, if vejo { "Esconder a minha transmissão" } else { "Ver a minha transmissão" }, vejo).clicked() {
+                // Na janela estreita não cabe tudo; esta também está nos ajustes.
+                if !estreita && so_icone(ui, Icone::Olho, if vejo { "Esconder a minha transmissão" } else { "Ver a minha transmissão" }, vejo).clicked() {
                     self.ver_minha(!vejo);
                 }
                 let foto = self.vitrine.lock().unwrap().fotos.get(&atual.id).cloned().flatten();
@@ -526,18 +542,8 @@ impl App {
                     }
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.add(egui::Label::new(forte(format!("No ar: {}", atual.nome()), 15.5)).truncate());
-                        let som = match (p.com_audio, atual.tela()) {
-                            _ if atual.e_camera() => "só a imagem",
-                            (false, _) => "sem som",
-                            (_, Some(_)) => "som do computador, menos o Discord",
-                            _ => match aba::situacao() {
-                                Situacao::Desligada => "com o som do app",
-                                Situacao::Enviando => "só o som da aba",
-                                Situacao::Esperando => "sem som: escolha a aba na janelinha",
-                                Situacao::SemJanela => "sem som: a janelinha da aba fechou",
-                            },
-                        };
+                        ui.add(egui::Label::new(forte(format!("{}: {}", if p.pausada { "Pausada" } else { "No ar" }, atual.nome()), 15.5)).truncate());
+                        let som = self.resumo_do_som(p, atual);
                         ui.add(egui::Label::new(fraco(format!("{:.0} fps, {:.1} Mbps por pessoa, {som}", p.fps, p.kbps as f32 / 1000.0))).truncate());
                     });
                 });
@@ -546,6 +552,9 @@ impl App {
                     self.abrir_seletor(p);
                 }
                 self.convidar(ui, p, false);
+                if so_icone(ui, Icone::Som, "O que vai no som", false).clicked() {
+                    self.abrir_painel(mesa::Aberto::Som, p);
+                }
                 if !estreita {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(fraco("Você não está transmitindo")).truncate()));
                 }
@@ -564,6 +573,9 @@ impl App {
         if r.on_hover_text("Copia o link da sala para mandar aos amigos").clicked() {
             ui.ctx().copy_text(c.link(self.porta));
             self.copiado = Some(Instant::now());
+        }
+        if estreita {
+            return;
         }
         // O código não aparece escrito: a pessoa pode estar transmitindo a tela.
         let (icone, nome) = if recente(self.codigo_copiado) { (Icone::Certo, "Código copiado") } else { (Icone::Chave, "Copiar só o código da sala") };
@@ -787,6 +799,12 @@ impl App {
             if let Some(x) = t.problema.as_deref().or((!t.ligada).then_some("Conectando")) {
                 let g = ui.painter().layout(x.into(), egui::FontId::proportional(15.5), CINZA, (r.width() - 40.0).max(60.0));
                 ui.painter().galley(r.center() - g.size() / 2.0, g, CINZA);
+            }
+            if t.pausada && t.problema.is_none() {
+                let g = ui.painter().layout_no_wrap("Pausada".into(), fonte_forte(17.0), BRANCO);
+                let onde = Rect::from_center_size(r.center(), g.size() + vec2(28.0, 14.0));
+                ui.painter().rect_filled(onde, CANTO, Color32::from_black_alpha(205));
+                ui.painter().galley(onde.center() - g.size() / 2.0, g, BRANCO);
             }
             if self.cfg.latencia && t.id != MINHA && t.ligada {
                 latencia(ui, r, t);

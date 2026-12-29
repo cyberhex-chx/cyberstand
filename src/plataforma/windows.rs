@@ -401,6 +401,9 @@ pub fn montar_video(j: &Janela, q: Qualidade, mesa: &Arc<Mesa>, parar: Arc<Atomi
     Ok(bin)
 }
 
+/// Ligar a câmera do canto exige remontar a captura.
+pub const CANTO_NA_HORA: bool = false;
+
 /// O desenho muda a imagem recebida. A conversão antes dele garante que não seja
 /// a que a `PONTE` guarda para repetir.
 const CAMERA_POR_CIMA: &str = "d3d11convert ! video/x-raw(memory:D3D11Memory),format=BGRA ! d3d11overlay name=camera ! \

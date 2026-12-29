@@ -13,6 +13,8 @@ use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MsgWaitForMultip
 struct Icone {
     bandeja: TrayIcon,
     texto: MenuItem,
+    pausar: MenuItem,
+    microfone: MenuItem,
     parar: MenuItem,
 }
 
@@ -20,20 +22,28 @@ impl Icone {
     fn novo(e: &Estado) -> Result<Self> {
         let texto = MenuItem::new(e.texto(), false, None);
         let parar = MenuItem::with_id("parar", "Parar de transmitir", e.no_ar.is_some(), None);
+        let pausar = MenuItem::with_id("pausar", e.pausar(), e.no_ar.is_some(), None);
+        let microfone = MenuItem::with_id("microfone", e.mic(), e.microfone.is_some(), None);
         let menu = Menu::with_items(&[
             &texto,
             &PredefinedMenuItem::separator(),
             &MenuItem::with_id("abrir", "Abrir", true, None),
+            &pausar,
+            &microfone,
             &parar,
             &MenuItem::with_id("sair", "Sair", true, None),
         ])?;
         let bandeja = TrayIconBuilder::new().with_menu(Box::new(menu)).with_menu_on_left_click(false).with_icon(desenho(e)?).with_tooltip(dica(e)).build()?;
-        Ok(Self { bandeja, texto, parar })
+        Ok(Self { bandeja, texto, pausar, microfone, parar })
     }
 
     fn mudar(&self, e: &Estado) -> Result<()> {
         // No menu, um & sozinho viraria sublinhado.
         self.texto.set_text(e.texto().replace('&', "&&"));
+        self.pausar.set_text(e.pausar());
+        self.pausar.set_enabled(e.no_ar.is_some());
+        self.microfone.set_text(e.mic());
+        self.microfone.set_enabled(e.microfone.is_some());
         self.parar.set_enabled(e.no_ar.is_some());
         self.bandeja.set_icon(Some(desenho(e)?))?;
         self.bandeja.set_tooltip(Some(dica(e)))?;
@@ -83,6 +93,8 @@ pub fn rodar(ler: &Ler, agir: Agir, parar: &AtomicBool) -> Result<()> {
         while let Ok(e) = MenuEvent::receiver().try_recv() {
             match e.id.0.as_str() {
                 "abrir" => agir(Pedido::Abrir),
+                "pausar" => agir(Pedido::Pausar),
+                "microfone" => agir(Pedido::Microfone),
                 "parar" => agir(Pedido::Parar),
                 "sair" => agir(Pedido::Sair),
                 _ => {}
@@ -115,7 +127,8 @@ mod testes {
         mensagens(Duration::from_millis(300));
         assert!(i.bandeja.rect().is_some(), "o Windows não conhece o ícone");
         assert!(!i.parar.is_enabled());
-        i.mudar(&Estado { no_ar: Some("Dungeons & Dragons".into()), assistindo: 1 }).unwrap();
+        i.mudar(&Estado { no_ar: Some("Dungeons & Dragons".into()), assistindo: 1, microfone: Some(true), ..Default::default() }).unwrap();
+        assert!(i.pausar.is_enabled() && i.microfone.text().contains("Reativar"));
         assert!(i.parar.is_enabled() && i.texto.text().contains("1 pessoa"));
     }
 }

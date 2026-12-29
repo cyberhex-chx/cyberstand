@@ -3,11 +3,10 @@
 //!
 //! Cada sistema exporta `listar`, `montar_video`, `captar` e `oferta_de_som`.
 
+use std::sync::{atomic::AtomicBool, Arc};
+#[cfg(any(windows, test))]
 use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 

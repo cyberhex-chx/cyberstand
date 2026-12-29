@@ -369,7 +369,7 @@ impl Mesa {
         acertar(&mut e);
     }
 
-    fn bloco(&self, limite: &mut Limite) -> Option<Vec<u8>> {
+    pub(crate) fn bloco(&self, limite: &mut Limite) -> Option<Vec<u8>> {
         let canais = self.estado.lock().unwrap().canais.clone();
         if canais.is_empty() {
             return None;
@@ -426,7 +426,7 @@ impl Drop for Mesa {
 }
 
 /// Impede que a soma passe do máximo e distorça. Baixa na hora e volta devagar.
-struct Limite {
+pub(crate) struct Limite {
     ganho: f32,
     /// Vai a zero na pausa.
     geral: f32,

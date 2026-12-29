@@ -103,6 +103,96 @@ fn quem_transmite_liga_e_desliga_a_propria_imagem() {
     assert!(h.query_by_label("Silenciar").is_none(), "a própria transmissão não tem som para regular");
 }
 
+fn oferta() -> crate::mesa::Oferta {
+    use crate::mesa::{Aparelho, Oferta, Programa};
+    let a = |i: &str, n: &str| Aparelho { id: i.into(), nome: n.into() };
+    Oferta {
+        programas: vec![Programa { pid: 70, nome: "Discord".into() }, Programa { pid: 71, nome: "Spotify".into() }],
+        saidas: vec![a("fone", "Fone USB"), a("caixa", "Caixas de som")],
+        microfones: vec![a("voz", "Microfone USB")],
+    }
+}
+
+fn transmitindo() -> Painel {
+    // Sem processo, para a mesa não procurar o som de ninguém no computador.
+    Painel { no_ar: Some(Janela { id: "1".into(), app: "Jogo".into(), ..Default::default() }), sinal_ok: true, ..Default::default() }
+}
+
+#[test]
+fn painel_do_som_escolhe_fontes_e_o_microfone_comeca_desligado() {
+    use crate::mesa::Modo;
+    let (a, _rx) = app(transmitindo());
+    let mut h = janela([1120.0, 900.0], a);
+    h.state().consulta.lock().unwrap().oferta = oferta();
+    clicar(&mut h, "O que vai no som");
+    let radio = egui::accesskit::Role::RadioButton;
+    assert!(!h.state().mesa.escolhas().mic_ligado && h.query_by_label("Volume de Microfone").is_none());
+    h.get_by_role_and_label(radio, "Escolher programas").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(CheckBox, "Spotify").click();
+    h.run_steps(4);
+    let e = h.state().mesa.escolhas();
+    assert!(e.modo == Modo::Programas && e.programas.len() == 1 && e.programas[0].pid == 71);
+    // O que fecha continua na lista enquanto estiver marcado.
+    h.state().consulta.lock().unwrap().oferta.programas.clear();
+    h.run_steps(4);
+    h.get_by_role_and_label(CheckBox, "Spotify").click();
+    h.run_steps(4);
+    assert!(h.state().mesa.escolhas().programas.is_empty() && h.query_by_label("Spotify").is_none());
+    h.get_by_role_and_label(CheckBox, "Meu microfone").click();
+    h.run_steps(4);
+    assert!(h.state().mesa.escolhas().mic_ligado);
+    h.get_by_label("Volume de Microfone");
+    clicar(&mut h, "Fechar");
+    assert!(h.query_by_label("Meu microfone").is_none() && h.state().consulta.lock().unwrap().aberto.is_none());
+}
+
+#[test]
+fn pausa_e_microfone_ficam_na_barra() {
+    for tam in [1120.0, 420.0] {
+        let (a, rx) = app(transmitindo());
+        a.mesa.no_ar(&camera());
+        let mut h = janela([tam, 720.0], a);
+        assert!(h.query_by_label("Silenciar o microfone").is_none(), "com ele desligado não há o que silenciar");
+        h.state().mesa.mudar(|e| (e.mic_ligado, e.microfone) = (true, crate::plataforma::TESTE.into()));
+        h.run_steps(4);
+        clicar(&mut h, "Silenciar o microfone");
+        assert_eq!(h.state().mesa.microfone(), Some(true));
+        clicar(&mut h, "Reativar o microfone");
+        assert_eq!(h.state().mesa.microfone(), Some(false));
+        clicar(&mut h, "Pausar: congela a imagem e corta o som");
+        assert!(matches!(rx.try_recv(), Ok(Evento::Pausar(true))));
+        h.state().painel.lock().unwrap().pausada = true;
+        h.run_steps(4);
+        clicar(&mut h, "Retomar a transmissão");
+        assert!(matches!(rx.try_recv(), Ok(Evento::Pausar(false))));
+        for nome in ["Parar", "O que vai no som", "Câmera no canto", "Convidar"] {
+            let r = h.get_by_role_and_label(Button, nome).rect();
+            assert!(r.left() >= 0.0 && r.right() <= tam, "{nome} fora da janela de {tam}: {r:?}");
+        }
+    }
+}
+
+#[test]
+fn canto_da_camera_se_escolhe_na_miniatura() {
+    use crate::canto::Lado;
+    gst::init().unwrap();
+    let (a, _rx) = app(transmitindo());
+    let mut h = janela([1120.0, 720.0], a);
+    h.state().consulta.lock().unwrap().cameras = vec![Janela { id: crate::plataforma::CAMERA_DE_TESTE.into(), ..camera() }];
+    clicar(&mut h, "Câmera no canto");
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Em cima, à esquerda").click();
+    h.run_steps(4);
+    assert!(h.state().cfg.canto.lado == Lado::CimaEsquerda && h.state().mesa.canto.lugar().lado == Lado::CimaEsquerda);
+    assert!(!h.state().mesa.canto.ligado(), "escolher o canto não liga a câmera");
+    h.get_by_role_and_label(CheckBox, "Mostrar a minha câmera").click();
+    h.run_steps(4);
+    assert!(h.state().mesa.canto.ligado());
+    h.get_by_role_and_label(CheckBox, "Mostrar a minha câmera").click();
+    h.run_steps(4);
+    assert!(!h.state().mesa.canto.ligado());
+}
+
 fn camera() -> Janela {
     Janela { id: "camera:/dev/video0".into(), titulo: "Webcam HD".into(), app: "Câmera".into(), pid: 0 }
 }
@@ -362,6 +452,11 @@ fn imagens() {
         ("entrar", visita, Entrar, false, g),
         ("ajustes", parado.clone(), Ajustes, false, [1120.0, 1240.0]),
         ("faixas", Painel { aviso: Some("falha na captura: a janela foi fechada".into()), ..parado.clone() }, Sala, false, g),
+        ("som", ao_vivo.clone(), Sala, false, g),
+        ("som-aparelho", ao_vivo.clone(), Sala, false, g),
+        ("p-som", ao_vivo.clone(), Sala, false, p),
+        ("canto", ao_vivo.clone(), Sala, false, g),
+        ("pausada", Painel { pausada: true, transmissoes: vec![Transmissao { pausada: true, ..ligada("Bia") }], ..ao_vivo.clone() }, Sala, false, g),
         ("minha", Painel { minha: Some(Transmissao { ligada: true, ..fonte(MINHA, "Você", true) }), ..ao_vivo.clone() }, Sala, false, g),
         ("p-sala", ao_vivo, Sala, false, p),
         ("p-janelas", parado.clone(), Sala, true, p),
@@ -407,6 +502,20 @@ fn imagens() {
             } else {
                 h.state_mut().escolhida = Some(Janela { id: "2".into(), ..Default::default() });
             }
+        }
+        if nome.contains("som") || nome == "canto" {
+            use crate::mesa::{Modo, Programa};
+            let a = h.state_mut();
+            a.mesa.no_ar(&Janela::de_teste());
+            a.mesa.mudar(|e| {
+                (e.mic_ligado, e.microfone) = (true, crate::plataforma::TESTE.into());
+                e.modo = if nome == "som-aparelho" { Modo::Aparelho } else { Modo::Programas };
+                e.programas = vec![Programa { pid: u32::MAX - 1, nome: "Spotify".into() }];
+            });
+            let mut c = a.consulta.lock().unwrap();
+            (c.oferta, c.cameras) = (oferta(), vec![camera()]);
+            c.oferta.programas[1].pid = u32::MAX - 1;
+            c.aberto = Some(if nome == "canto" { mesa::Aberto::Camera } else { mesa::Aberto::Som });
         }
         h.run_steps(12);
         h.render().unwrap().save(std::path::Path::new(&pasta).join(format!("{nome}.png"))).unwrap();

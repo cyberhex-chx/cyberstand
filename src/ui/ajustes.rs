@@ -94,8 +94,8 @@ impl App {
         if chave(ui, &mut self.cfg.som_da_aba, "Só o som de uma aba").changed() {
             aba::LIGADO.store(self.cfg.som_da_aba, Ordering::Relaxed);
             self.salvar();
-            if let Some(j) = p.no_ar.as_ref().filter(|j| aba::navegador(j) == Some(true)) {
-                let _ = self.tx.send(Evento::Transmitir(j.clone(), self.qualidade()));
+            if p.no_ar.as_ref().is_some_and(|j| aba::navegador(j) == Some(true)) {
+                self.mesa.refazer_escolhida();
             }
         }
     }

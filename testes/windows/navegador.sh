@@ -18,3 +18,7 @@ sed -i 's/{/{"som_da_aba":true,/' "$CYBERSTAND_CONFIG"
 $app --transmitir teste > aba.log 2>&1 &
 ate 30 "aba no ar" no_ar aba.log
 node testes/aba.mjs "$edge" "$(link aba.log)" "$(sed -n 's/^aba: //p' aba.log | tr -d '\r')"
+# Microfone, pausa e câmera no canto.
+export CYBERSTAND_CONFIG=$RUNNER_TEMP/mesa.json
+ajustes "$CYBERSTAND_CONFIG" Mesa
+node testes/mesa.mjs "$edge" "$app"

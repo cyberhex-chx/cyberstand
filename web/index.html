@@ -61,6 +61,7 @@ input::placeholder{color:var(--cinza)}
 #arranjos button{background:none;padding:.35rem .7rem;font-size:.85rem}#arranjos button:hover,#arranjos button[aria-pressed=true]{background:var(--roxo)}
 .quieto #arranjos:not(:focus-within){opacity:0}
 video{width:100%;height:100%;object-fit:contain;display:block}
+.pausada{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);margin:0;padding:.5rem 1rem;border-radius:6px;background:rgba(0,0,0,.8);font-weight:700;pointer-events:none}
 .recado{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:var(--cinza);padding:1rem}
 .barra{position:absolute;inset:auto 0 0;display:flex;gap:.8rem;align-items:center;padding:3rem 1rem .8rem;background:linear-gradient(transparent,#000d);transition:opacity .25s}
 .quieto .barra{opacity:0}.quieto{cursor:none}.fonte:focus-within .barra{opacity:1}
@@ -125,6 +126,7 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
   <div class="fonte">
     <video playsinline autoplay></video>
     <p class="recado">Conectando</p>
+    <p class="pausada" hidden>Pausada</p>
     <div class="barra">
       <div class="titulo"><b></b><span class="numeros"></span></div>
       <button class="mudo" aria-pressed="false">Silenciar</button>
@@ -277,6 +279,7 @@ class Fonte {
     if (m.t !== 'sala') return;
     if (this.quem !== (m.quem || '')) { this.quem = m.quem || ''; this.faixa.value = guardado('volume:' + this.quem) || 100; this.aplicarVolume(); }
     this.app = m.no_ar || null;
+    this.el.querySelector('.pausada').hidden = !m.pausa;
     this.ice = m.stun ? [{urls: 'stun:' + m.stun}] : [];
     const t = /^(turns?):\/\/([^:]*):([^@]*)@(.+)$/.exec(m.turn || '');
     if (t) this.ice.push({urls: `${t[1]}:${t[4]}`, username: decodeURIComponent(t[2]), credential: decodeURIComponent(t[3])});

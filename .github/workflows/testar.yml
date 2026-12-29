@@ -143,7 +143,9 @@ jobs:
       - name: Empacotar
         run: linux/empacotar.sh target/release/cyberstand cyberstand-linux-x86_64.AppImage
       - name: Testes de unidade
-        run: cargo test --locked -- --test-threads=1
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends pipewire pipewire-bin wireplumber dbus-daemon > /dev/null
+          cargo test --locked -- --test-threads=1
       - name: Transmitir do AppImage e assistir no Chrome
         run: |
           . testes/esperar.sh
@@ -187,6 +189,12 @@ jobs:
           # Extraído, para o teste poder derrubar o programa em si.
           ./cyberstand-linux-x86_64.AppImage --appimage-extract > /dev/null
           bash testes/app.sh squashfs-root/AppRun "$(link t.log)"
+      - name: Microfone, pausa e câmera no canto
+        run: |
+          . testes/esperar.sh
+          export CYBERSTAND_CONFIG=$RUNNER_TEMP/mesa.json APPIMAGE_EXTRACT_AND_RUN=1
+          ajustes $CYBERSTAND_CONFIG Mesa
+          node testes/mesa.mjs "$(command -v google-chrome)" ./cyberstand-linux-x86_64.AppImage
       - name: Só o som de uma aba do navegador
         run: |
           . testes/esperar.sh

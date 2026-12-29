@@ -46,7 +46,7 @@ pub enum Evento {
     QuadroChave,
     Fim(u64, String),
     /// A captura precisa ser montada de novo com as mesmas escolhas.
-    Refazer(u64),
+    Refazer,
     Transmitir(Janela, Qualidade),
     Parar,
     /// Congela a imagem e cala o som, sem desconectar ninguém.
@@ -651,9 +651,9 @@ impl Motor {
                 self.painel.lock().unwrap().aviso = Some(motivo);
             }
             Evento::Fim(..) => {}
-            Evento::Refazer(n) => {
+            Evento::Refazer => {
                 let j = self.painel.lock().unwrap().no_ar.clone();
-                if let (true, Some(j), Some(q)) = (n == self.geracao, j, self.captura.as_ref().map(|c| c.q)) {
+                if let (Some(j), Some(q)) = (j, self.captura.as_ref().map(|c| c.q)) {
                     self.transmitir(j, q);
                 }
             }

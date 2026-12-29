@@ -124,6 +124,48 @@ fn achar(alvo: &str) -> Result<plataforma::Janela> {
         .ok_or_else(|| anyhow!("nenhuma janela com \"{alvo}\""))
 }
 
+/// Muda a mesa de uma transmissão sem interface, uma ordem por linha.
+fn obedecer(linha: &str, sala: &Sala, j: &plataforma::Janela) -> Result<()> {
+    use mesa::{Escolhas, Modo};
+    let (ordem, qual) = linha.trim().split_once(' ').unwrap_or((linha.trim(), ""));
+    let m = &sala.mesa;
+    let parecido = |nome: &str, id: &str| nome.to_lowercase().contains(&qual.to_lowercase()) || id == qual;
+    match ordem {
+        "" => {}
+        "pausar" | "retomar" => sala.tx.send(Evento::Pausar(ordem == "pausar"))?,
+        "microfone" if qual == plataforma::TESTE || qual.is_empty() => m.mudar(|e| (e.mic_ligado, e.mic_mudo, e.microfone) = (true, false, qual.into())),
+        "microfone" => {
+            let a = plataforma::oferta_de_som(None)?.microfones.into_iter().find(|a| parecido(&a.nome, &a.id)).ok_or_else(|| anyhow!("não há esse microfone"))?;
+            m.mudar(|e| (e.mic_ligado, e.mic_mudo, e.microfone) = (true, false, a.id));
+        }
+        "mudo" => m.mudar(|e| e.mic_mudo = true),
+        "programa" => {
+            let p = plataforma::oferta_de_som(Some(j))?.programas.into_iter().find(|p| parecido(&p.nome, &p.pid.to_string())).ok_or_else(|| anyhow!("não há esse programa com som"))?;
+            m.mudar(|e| {
+                e.modo = Modo::Programas;
+                e.programas.push(p);
+            });
+        }
+        "aparelho" => {
+            let id = match qual {
+                "" => String::new(),
+                _ => plataforma::oferta_de_som(None)?.saidas.into_iter().find(|a| parecido(&a.nome, &a.id)).ok_or_else(|| anyhow!("não há esse aparelho"))?.id,
+            };
+            m.mudar(|e| (e.modo, e.saida) = (Modo::Aparelho, id));
+        }
+        "normal" => m.mudar(|e| *e = Escolhas::default()),
+        "camera" => {
+            m.canto.ligar(&achar(if qual.is_empty() { "camera" } else { qual })?);
+            if !plataforma::CANTO_NA_HORA {
+                sala.tx.send(Evento::Refazer)?;
+            }
+        }
+        "sem-camera" => m.canto.desligar(),
+        _ => return Err(anyhow!("não conheço \"{ordem}\"")),
+    }
+    Ok(())
+}
+
 fn executar() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(target_os = "linux")]
@@ -162,7 +204,16 @@ fn executar() -> Result<()> {
             }
             Ok(())
         }
+        // O que há para pôr no som agora.
+        Some("--fontes") => {
+            let o = plataforma::oferta_de_som(None)?;
+            o.programas.iter().for_each(|p| println!("programa\t{}\t{}", p.pid, p.nome));
+            o.saidas.iter().for_each(|a| println!("aparelho\t{}\t{}", a.id, a.nome));
+            o.microfones.iter().for_each(|a| println!("microfone\t{}\t{}", a.id, a.nome));
+            Ok(())
+        }
         // Sem interface: transmite a janela cujo app, título ou id contém o texto.
+        // A entrada aceita as ordens de `obedecer`.
         Some("--transmitir") => {
             let alvo = args.get(1).ok_or_else(|| anyhow!("uso: --transmitir <app ou título>"))?;
             let cfg = Config::carregar()?;
@@ -171,9 +222,17 @@ fn executar() -> Result<()> {
             println!("{}", cfg.link(porta));
             let q = Qualidade { altura_max: cfg.altura_max, fps: cfg.fps, kbps: cfg.kbps };
             let sala = Sala::abrir(cfg, std::sync::Arc::new(|| {}))?;
-            sala.tx.send(Evento::Transmitir(j, q))?;
+            sala.tx.send(Evento::Transmitir(j.clone(), q))?;
+            let (ordens, linhas) = channel();
+            std::thread::spawn(move || std::io::stdin().lines().map_while(Result::ok).try_for_each(|l| ordens.send(l)));
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(1));
+                for l in linhas.try_iter() {
+                    match obedecer(&l, &sala, &j) {
+                        Ok(()) => println!("ordem: {l}"),
+                        Err(e) => println!("ordem recusada: {l}: {e:#}"),
+                    }
+                }
                 let p = sala.painel.lock().unwrap().clone();
                 println!("{:.0} fps, {} kbps, sinal {}, áudio {}, {:?}", p.fps, p.kbps, p.sinal_ok, p.com_audio, p.pessoas);
                 if let Some(a) = p.aviso {

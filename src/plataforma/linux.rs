@@ -671,6 +671,9 @@ pub fn montar_video(j: &Janela, q: Qualidade, mesa: &Arc<Mesa>, parar: Arc<Atomi
     Ok(bin)
 }
 
+/// A câmera do canto liga e desliga com a captura correndo.
+pub const CANTO_NA_HORA: bool = true;
+
 /// Desenha a câmera sobre a imagem, ainda na GPU. Sem câmera, os quadros passam
 /// intactos.
 const CAMERA_POR_CIMA: &str = "overlaycomposition name=camera ! gloverlaycompositor ! video/x-raw(memory:GLMemory),format=RGBA";

@@ -27,6 +27,10 @@ pub enum Icone {
     Livre,
     Relogio,
     Chave,
+    Microfone,
+    MicMudo,
+    Pausar,
+    Retomar,
 }
 
 pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
@@ -142,6 +146,22 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
             arco((7.5, 12.0), 4.0, 0.0, 360.0);
             linha(&[(11.5, 12.0), (21.0, 12.0), (21.0, 16.0)]);
             linha(&[(17.0, 12.0), (17.0, 15.0)]);
+        }
+        Icone::Microfone | Icone::MicMudo => {
+            p.rect_stroke(Rect::from_min_max(em(9.0, 3.0), em(15.0, 14.0)), 3.0 * k, traco, egui::StrokeKind::Middle);
+            arco((12.0, 11.0), 6.5, 0.0, 180.0);
+            linha(&[(12.0, 17.5), (12.0, 21.0)]);
+            if icone == Icone::MicMudo {
+                linha(&[(4.0, 4.0), (20.0, 20.0)]);
+            }
+        }
+        Icone::Pausar => {
+            for x in [7.0, 13.5] {
+                p.rect_filled(Rect::from_min_max(em(x, 5.5), em(x + 3.5, 18.5)), 1.0 * k, cor);
+            }
+        }
+        Icone::Retomar => {
+            p.add(Shape::convex_polygon(vec![em(7.5, 5.0), em(19.0, 12.0), em(7.5, 19.0)], cor, Stroke::NONE));
         }
         Icone::Relogio => {
             arco((12.0, 12.0), 8.5, 0.0, 360.0);

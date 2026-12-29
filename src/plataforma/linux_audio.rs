@@ -453,4 +453,128 @@ mod testes {
         assert_eq!(lados("FC"), (true, true));
         assert_eq!(lados("LFE"), (false, false));
     }
+
+    /// WAV de dez segundos com um tom, para os programas de mentira tocarem.
+    fn tom(arquivo: &std::path::Path, hertz: f32) {
+        let dados: Vec<u8> = (0..480_000).flat_map(|i| (((i as f32 / 48_000.0 * hertz * std::f32::consts::TAU).sin() * 3000.0) as i16).to_le_bytes().repeat(2)).collect();
+        let mut w = b"RIFF".to_vec();
+        w.extend((36 + dados.len() as u32).to_le_bytes());
+        w.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+        w.extend(48_000u32.to_le_bytes());
+        w.extend(192_000u32.to_le_bytes());
+        w.extend(b"\x04\0\x10\0data");
+        w.extend((dados.len() as u32).to_le_bytes());
+        w.extend(dados);
+        std::fs::write(arquivo, w).unwrap();
+    }
+
+    /// Num servidor de som só do teste, sem aparelhos de verdade: ninguém ouve
+    /// nada, e nada do computador é gravado.
+    #[test]
+    fn cada_fonte_entrega_so_o_seu_som() {
+        let d = std::env::temp_dir().join(format!("cyberstand-som-{}", std::process::id()));
+        for p in ["run", "config/pipewire/pipewire.conf.d", "config/wireplumber/wireplumber.conf.d"] {
+            std::fs::create_dir_all(d.join(p)).unwrap();
+        }
+        std::fs::set_permissions(d.join("run"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        let saida = |n: &str| format!("{{ factory = adapter args = {{ factory.name = support.null-audio-sink node.name = {n} node.description = \"Saída {n}\" media.class = Audio/Sink audio.position = [ FL FR ] }} }}");
+        std::fs::write(
+            d.join("config/pipewire/pipewire.conf.d/t.conf"),
+            format!(
+                "context.objects = [ {} {} ]\ncontext.modules = [ {{ name = libpipewire-module-loopback args = {{ audio.position = [ FL FR ] \
+                 capture.props = {{ media.class = Audio/Sink node.name = garganta }} playback.props = {{ media.class = Audio/Source node.name = voz node.description = \"Voz\" }} }} }} ]",
+                saida("a"),
+                saida("b")
+            ),
+        )
+        .unwrap();
+        // Sem procurar as placas de som, câmeras e fones deste computador.
+        std::fs::write(
+            d.join("config/wireplumber/wireplumber.conf.d/t.conf"),
+            "wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled, monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }",
+        )
+        .unwrap();
+        for (n, hz) in [("Jogo", 440.0), ("Musica", 1000.0), ("Discord", 2000.0), ("Fala", 3000.0)] {
+            tom(&d.join(format!("{n}.wav")), hz);
+            std::fs::copy("/usr/bin/pw-cat", d.join(n)).expect("falta o pw-cat (pipewire-bin)");
+        }
+        let r = std::process::Command::new("dbus-run-session")
+            .args(["--", "sh", "-c", "pipewire & sleep 0.5; wireplumber & sleep 1.5; \"$0\" --ignored --exact plataforma::linux_audio::testes::dentro_do_servidor --nocapture; r=$?; kill $(jobs -p); exit $r"])
+            .arg(std::env::current_exe().unwrap())
+            .env("SOM_NO_TESTE", &d)
+            .env("XDG_RUNTIME_DIR", d.join("run"))
+            .env("XDG_CONFIG_HOME", d.join("config"))
+            .env("XDG_STATE_HOME", d.join("estado"))
+            .env_remove("PIPEWIRE_REMOTE")
+            .output()
+            .expect("falta o dbus-run-session");
+        let texto = format!("{}{}", String::from_utf8_lossy(&r.stdout), String::from_utf8_lossy(&r.stderr));
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(r.status.success() && texto.contains("1 passed"), "{texto}");
+    }
+
+    #[test]
+    #[ignore = "chamado por cada_fonte_entrega_so_o_seu_som"]
+    fn dentro_do_servidor() {
+        use crate::mesa::{Limite, Mesa, Modo};
+        let Some(d) = std::env::var_os("SOM_NO_TESTE").map(std::path::PathBuf::from) else { return };
+        let mut programas = vec![];
+        let mut abrir = |n: &str, onde: &str| {
+            let f = std::process::Command::new(d.join(n)).args(["--playback", "--target", onde]).arg(d.join(format!("{n}.wav"))).spawn().unwrap();
+            let pid = f.id();
+            programas.push(f);
+            pid
+        };
+        let jogo = Janela { id: "1".into(), app: "Jogo".into(), pid: abrir("Jogo", "a"), ..Default::default() };
+        abrir("Musica", "a");
+        abrir("Discord", "b");
+        abrir("Fala", "garganta");
+        std::thread::sleep(Duration::from_millis(700));
+        let o = oferta_de_som(Some(&jogo)).unwrap();
+        println!("{o:?}");
+        let nomes: Vec<&str> = o.programas.iter().map(|p| p.nome.as_str()).collect();
+        assert_eq!(nomes, ["Discord", "Fala", "Musica"], "o jogo já entra por conta própria");
+        let tem = |v: &[Aparelho], id: &str| v.iter().any(|a| a.id == id);
+        assert_eq!(o.saidas.len(), 3, "nenhum aparelho de verdade pode estar aqui");
+        assert!(tem(&o.saidas, "a") && tem(&o.saidas, "b") && tem(&o.microfones, "voz") && !tem(&o.microfones, "a"));
+
+        let mesa = Mesa::default();
+        // Quais dos quatro tons se ouvem: jogo, música, Discord e voz.
+        let ouve = || {
+            std::thread::sleep(Duration::from_millis(600));
+            let mut l = Limite::default();
+            let mut som = vec![];
+            let inicio = std::time::Instant::now();
+            for n in 0..50 {
+                std::thread::sleep((inicio + Duration::from_millis(10 * n)).saturating_duration_since(std::time::Instant::now()));
+                let b = mesa.bloco(&mut l).unwrap_or(vec![0; crate::mesa::BLOCO * 8]);
+                som.extend(b.chunks_exact(8).map(|a| f32::from_le_bytes([a[0], a[1], a[2], a[3]])));
+            }
+            let som = &som[som.len() / 2..];
+            [440.0, 1000.0, 2000.0, 3000.0].map(|hz: f32| {
+                let (s, c) = som.iter().enumerate().fold((0.0, 0.0), |(s, c), (i, v)| {
+                    let f = i as f32 / 48_000.0 * hz * std::f32::consts::TAU;
+                    (s + v * f.sin(), c + v * f.cos())
+                });
+                2.0 * (s * s + c * c).sqrt() / som.len() as f32 > 0.01
+            })
+        };
+        mesa.no_ar(&jogo);
+        assert_eq!(ouve(), [true, false, false, false], "só o jogo");
+        mesa.mudar(|e| (e.modo, e.programas) = (Modo::Programas, o.programas.iter().filter(|p| p.nome == "Musica").cloned().collect()));
+        assert_eq!(ouve(), [true, true, false, false], "jogo e música");
+        mesa.mudar(|e| (e.mic_ligado, e.microfone) = (true, "voz".into()));
+        assert_eq!(ouve(), [true, true, false, true], "com o microfone");
+        mesa.mudar(|e| (e.modo, e.saida, e.mic_ligado) = (Modo::Aparelho, "b".into(), false));
+        assert_eq!(ouve(), [false, false, true, false], "um aparelho inteiro");
+        mesa.mudar(|e| (e.saida, e.mic_ligado, e.microfone) = ("nao-existe".into(), true, "sumiu".into()));
+        assert_eq!(ouve(), [false; 4], "aparelho que sumiu não pode virar outro");
+        mesa.mudar(|e| *e = Default::default());
+        mesa.no_ar(&Janela::de_tela("1", "Tela".into(), 1, 1));
+        assert_eq!(ouve(), [true, true, false, true], "a tela, menos o Discord");
+        for mut p in programas {
+            let _ = p.kill();
+            let _ = p.wait();
+        }
+    }
 }
