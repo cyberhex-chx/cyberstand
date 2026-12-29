@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import {abrirNavegador} from './abrir-navegador.mjs';
 
 const [,, navegador, app] = process.argv;
 const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'arq-')), dorme = ms => new Promise(r => setTimeout(r, ms));
@@ -13,15 +14,14 @@ const servidor = http.createServer((q, r) => { r.writeHead(200, {'content-type':
 await new Promise(r => servidor.on('listening', r));
 const letra = () => '0123456789abcdefghjkmnpqrstvwxyz'[Math.floor(Math.random() * 32)], cinco = () => Array.from({length: 5}, letra).join('');
 const link = `http://localhost:${servidor.address().port}/#${cinco()}-${cinco()}`;
-const b = spawn(navegador, ['--headless=new', '--mute-audio', '--no-first-run', '--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream',
-  '--use-fake-ui-for-media-stream', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
-  `--user-data-dir=${pasta}/p`, '--remote-debugging-port=9335', 'about:blank'], {stdio: 'ignore'});
+const api = abrirNavegador(navegador, `${pasta}/p`, ['--mute-audio', '--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream',
+  '--use-fake-ui-for-media-stream', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows']);
 let visto = '', pc;
-process.on('exit', c => { b.kill(); pc?.kill(); if (c) console.log(visto.split('\n').slice(-25).join('\n')); });
+process.on('exit', c => { pc?.kill(); if (c) console.log(visto.split('\n').slice(-25).join('\n')); });
 
 async function pagina(nome, agente) {
   let a;
-  for (let i = 0; i < 80 && !a; i++) { await dorme(250); try { a = await (await fetch('http://127.0.0.1:9335/json/new?about:blank', {method: 'PUT'})).json(); } catch {} }
+  for (let i = 0; i < 80 && !a; i++) { await dorme(250); try { a = await api('/json/new?about:blank', {method: 'PUT'}); } catch {} }
   assert(a, 'o navegador não abriu');
   const ws = new WebSocket(a.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
   let n = 0; const espera = new Map();

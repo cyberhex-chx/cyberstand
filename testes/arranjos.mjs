@@ -1,19 +1,18 @@
 // Confere os arranjos de tela da página com três transmissões de mentira.
 // uso: node arranjos.mjs <navegador> [pasta para as imagens]
-import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {abrirNavegador} from './abrir-navegador.mjs';
 
 const [,, navegador, pasta] = process.argv;
 const perfil = fs.mkdtempSync(path.join(os.tmpdir(), 'arq-'));
-const b = spawn(navegador, ['--headless=new', '--no-first-run', '--window-size=1280,800', `--user-data-dir=${perfil}`, '--remote-debugging-port=9334', 'about:blank'], {stdio: 'ignore'});
-process.on('exit', () => b.kill());
+const api = abrirNavegador(navegador, perfil, ['--window-size=1280,800']);
 const dorme = ms => new Promise(r => setTimeout(r, ms));
 let alvo;
-for (let i = 0; i < 80 && !alvo; i++) { await dorme(250); try { alvo = (await (await fetch('http://127.0.0.1:9334/json')).json()).find(t => t.type === 'page'); } catch {} }
+for (let i = 0; i < 80 && !alvo; i++) { await dorme(250); try { alvo = (await api('/json')).find(t => t.type === 'page'); } catch {} }
 assert(alvo, 'o navegador não abriu');
 const ws = new WebSocket(alvo.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
 let n = 0; const espera = new Map();

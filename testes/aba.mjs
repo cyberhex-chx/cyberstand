@@ -1,20 +1,18 @@
 // Duas janelas do navegador tocam tons diferentes; só o da aba escolhida pode
 // chegar a quem assiste. uso: node aba.mjs <navegador> <link da sala> <url da janelinha>
-import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {abrirNavegador} from './abrir-navegador.mjs';
 
 const [,, navegador, link, janelinha] = process.argv;
 const perfil = fs.mkdtempSync(path.join(os.tmpdir(), 'arq-'));
 // --mute-audio calaria também o que se captura; este só desliga a saída.
-const b = spawn(navegador, ['--headless=new', '--disable-audio-output', '--no-first-run', '--autoplay-policy=no-user-gesture-required',
-  '--auto-select-tab-capture-source-by-title=Tom escolhido', `--user-data-dir=${perfil}`, '--remote-debugging-port=9335', 'about:blank'], {stdio: 'ignore'});
-process.on('exit', () => b.kill());
+const api = abrirNavegador(navegador, perfil, ['--disable-audio-output', '--autoplay-policy=no-user-gesture-required', '--auto-select-tab-capture-source-by-title=Tom escolhido']);
 const dorme = ms => new Promise(r => setTimeout(r, ms));
 let v;
-for (let i = 0; i < 100 && !v; i++) { await dorme(200); try { v = await (await fetch('http://127.0.0.1:9335/json/version')).json(); } catch {} }
+for (let i = 0; i < 100 && !v; i++) { await dorme(200); try { v = await api('/json/version'); } catch {} }
 assert(v, 'o navegador não abriu');
 const ws = new WebSocket(v.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
 let n = 0; const espera = new Map();

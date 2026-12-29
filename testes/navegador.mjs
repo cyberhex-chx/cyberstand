@@ -1,23 +1,20 @@
 // Assiste a uma sala num navegador Chromium sem janela e confere imagem e som.
 // uso: node navegador.mjs <navegador> <link> [--sem-som]
 // Com CAMERA=1, exige também o verde da câmera de teste no canto.
-import {spawn} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {abrirNavegador} from './abrir-navegador.mjs';
 
 const [,, navegador, link, opcao] = process.argv;
-const porta = process.env.PORTA || 9333;
 const perfil = fs.mkdtempSync(path.join(os.tmpdir(), 'arq-'));
-const b = spawn(navegador, ['--headless=new', '--mute-audio', '--no-first-run', '--autoplay-policy=no-user-gesture-required',
-  `--user-data-dir=${perfil}`, `--remote-debugging-port=${porta}`, 'about:blank'], {stdio: 'ignore'});
-process.on('exit', () => b.kill());
+const api = abrirNavegador(navegador, perfil, ['--mute-audio', '--autoplay-policy=no-user-gesture-required']);
 const dorme = ms => new Promise(r => setTimeout(r, ms));
 
 let alvo;
 for (let i = 0; i < 80 && !alvo; i++) {
   await dorme(250);
-  try { alvo = (await (await fetch(`http://127.0.0.1:${porta}/json`)).json()).find(t => t.type === 'page'); } catch {}
+  try { alvo = (await api('/json')).find(t => t.type === 'page'); } catch {}
 }
 if (!alvo) { console.error('o navegador não abriu'); process.exit(1); }
 const ws = new WebSocket(alvo.webSocketDebuggerUrl);

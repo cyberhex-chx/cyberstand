@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {abrirNavegador} from './abrir-navegador.mjs';
 
 const [,, navegador, programa] = process.argv;
 const dorme = ms => new Promise(r => setTimeout(r, ms));
@@ -14,10 +15,10 @@ const app = spawn(programa, ['--transmitir', 'teste'], {stdio: ['pipe', 'pipe', 
 let saida = ''; app.stdout.on('data', d => saida += d);
 const ordem = async o => { const antes = saida.length; app.stdin.write(o + '\n'); await ate(5, o, () => saida.includes('ordem: ' + o, antes)); };
 const perfil = fs.mkdtempSync(path.join(os.tmpdir(), 'arq-'));
-const b = spawn(navegador, ['--headless=new', '--mute-audio', '--no-first-run', '--autoplay-policy=no-user-gesture-required', `--user-data-dir=${perfil}`, '--remote-debugging-port=9337', 'about:blank'], {stdio: 'ignore'});
-process.on('exit', () => { b.kill(); app.kill(); });
+const api = abrirNavegador(navegador, perfil, ['--mute-audio', '--autoplay-policy=no-user-gesture-required']);
+process.on('exit', () => app.kill());
 const link = await ate(30, 'no ar', () => saida.includes('sinal true') && /^http\S+/m.exec(saida)?.[0]);
-const alvo = await ate(20, 'navegador', async () => { try { return (await (await fetch('http://127.0.0.1:9337/json')).json()).find(t => t.type === 'page'); } catch {} });
+const alvo = await ate(20, 'navegador', async () => { try { return (await api('/json')).find(t => t.type === 'page'); } catch {} });
 const ws = new WebSocket(alvo.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
 let n = 0; const espera = new Map();
 ws.onmessage = e => { const m = JSON.parse(e.data); espera.get(m.id)?.(m.result); espera.delete(m.id); };

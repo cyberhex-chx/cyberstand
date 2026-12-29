@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import {abrirNavegador} from './abrir-navegador.mjs';
 
-const [,, navegador, app] = process.argv, porta = 9337;
+const [,, navegador, app] = process.argv;
 const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'arq-')), dorme = ms => new Promise(r => setTimeout(r, ms));
 const servidor = http.createServer((q, r) => { r.writeHead(200, {'content-type': 'text/html; charset=utf-8'}); r.end(fs.readFileSync('web/index.html')); }).listen(0, '127.0.0.1');
 await new Promise(r => servidor.on('listening', r));
@@ -35,10 +36,9 @@ rodar('Certa', ['--assistir', link], ' maçã verde ');
 rodar('Errada', ['--assistir', link], 'maçã');
 rodar('Nenhuma', ['--assistir', link.replace('&senha', '')]);
 
-const b = spawn(navegador, ['--headless=new', '--mute-audio', '--no-first-run', '--autoplay-policy=no-user-gesture-required', `--user-data-dir=${pasta}/p`, `--remote-debugging-port=${porta}`, 'about:blank'], {stdio: 'ignore'});
-filhos.push(b);
+const api = abrirNavegador(navegador, `${pasta}/p`, ['--mute-audio', '--autoplay-policy=no-user-gesture-required']);
 let a;
-for (let i = 0; i < 80 && !a; i++) { await dorme(250); try { a = (await (await fetch(`http://127.0.0.1:${porta}/json`)).json()).find(t => t.type === 'page'); } catch {} }
+for (let i = 0; i < 80 && !a; i++) { await dorme(250); try { a = (await api('/json')).find(t => t.type === 'page'); } catch {} }
 const ws = new WebSocket(a.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
 let n = 0; const espera = new Map();
 ws.onmessage = e => { const m = JSON.parse(e.data); espera.get(m.id)?.(m.result); espera.delete(m.id); };
