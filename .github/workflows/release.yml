@@ -29,6 +29,10 @@ jobs:
   testar:
     needs: conferir
     if: needs.conferir.outputs.rodada == ''
+    # O que testar.yml pede; sem isto, ele nem começa.
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/testar.yml
     secrets: inherit
   publicar:
@@ -51,10 +55,20 @@ jobs:
           path: pacotes
           run-id: ${{ needs.conferir.outputs.rodada || github.run_id }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: testado-*
+          path: testado
+          run-id: ${{ needs.conferir.outputs.rodada || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Conferir os arquivos
         run: |
           [ "$(ls pacotes | sort | xargs)" = "cyberstand-android.apk cyberstand-linux-x86_64.AppImage cyberstand-windows-x64.exe" ]
-          cd pacotes && ls -l && sha256sum *
+          (cd pacotes && ls -l && sha256sum *)
+          # Refazer só o pacote, à mão, não refaz os testes: o AppImage precisa ser o
+          # que cada um deles usou.
+          [ "$(ls testado | sed 's/-[0-9a-f]*$//' | sort | xargs)" = "testado-android testado-linux-pagina testado-linux-transmissao" ]
+          for t in testado/*/testado.sha256; do (cd pacotes && sha256sum -c --strict "../$t"); done
       - if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}

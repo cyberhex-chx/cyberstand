@@ -145,7 +145,11 @@ jobs:
       - name: Testar
         run: . testes/windows/${{ matrix.teste }}.sh
 
-  linux:
+  # O pacote, os testes de unidade e os de uso em máquinas separadas. As de uso não
+  # têm `needs`: preparam-se enquanto o pacote é feito e o esperam em
+  # testes/esperar-pacote.sh.
+  linux-pacote:
+    name: linux (pacote)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -153,27 +157,80 @@ jobs:
       - run: sudo sh linux/dependencias.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          shared-key: linux
+          shared-key: linux-pacote
           cache-on-failure: true
           save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
       - run: cargo build --release --locked
       - name: Empacotar
         run: linux/empacotar.sh target/release/cyberstand cyberstand-linux-x86_64.AppImage
+      # testes/esperar-pacote.sh procura este passo pelo nome.
+      - name: Guardar o pacote
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: final-linux-${{ github.sha }}
+          path: cyberstand-linux-x86_64.AppImage
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 30
+
+  linux-unidade:
+    name: linux (unidade)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: sudo sh linux/dependencias.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: linux-unidade
+          cache-on-failure: true
+          save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
       - name: Testes de unidade
         run: |
           sudo apt-get install -y -qq --no-install-recommends pipewire pipewire-bin wireplumber dbus-daemon libegl-mesa0 libgl1-mesa-dri > /dev/null
           export GST_GL_PLATFORM=egl GST_GL_WINDOW=surfaceless
           cargo test --locked -- --test-threads=1
+
+  linux-uso:
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: [transmissao, pagina]
+    name: linux (${{ matrix.parte }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read # para saber se o pacote ficou pronto
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: sudo sh linux/dependencias.sh && sudo apt-get install -y -qq --no-install-recommends pipewire pipewire-bin wireplumber dbus-daemon libegl-mesa0 libgl1-mesa-dri > /dev/null
+      - name: Esperar o pacote
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash testes/esperar-pacote.sh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: final-linux-${{ github.sha }}
+      - name: Preparar o AppImage
+        run: |
+          sha256sum cyberstand-linux-x86_64.AppImage | tee testado.sha256
+          chmod +x cyberstand-linux-x86_64.AppImage
+          sudo mv /usr/lib/x86_64-linux-gnu/gstreamer-1.0 /tmp/gst-fora   # o AppImage precisa bastar sozinho
+          # Extraído, para os testes poderem derrubar o programa em si.
+          ./cyberstand-linux-x86_64.AppImage --appimage-extract > /dev/null
       - name: Transmitir do AppImage e assistir no Chrome
+        if: matrix.parte == 'transmissao'
         run: |
           . testes/esperar.sh
           export CYBERSTAND_CONFIG=$RUNNER_TEMP/a.json
           ajustes $CYBERSTAND_CONFIG Ana
-          sudo mv /usr/lib/x86_64-linux-gnu/gstreamer-1.0 /tmp/gst-fora   # o AppImage precisa bastar sozinho
           APPIMAGE_EXTRACT_AND_RUN=1 ./cyberstand-linux-x86_64.AppImage --transmitir teste > t.log 2>&1 &
           ate 30 "no ar" no_ar t.log
           node testes/navegador.mjs "$(command -v google-chrome)" "$(link t.log)"
       - name: Transmitir uma câmera e assistir no Chrome
+        if: matrix.parte == 'transmissao'
         run: |
           . testes/esperar.sh
           # Câmera virtual do próprio Linux, para passar pelo caminho de verdade.
@@ -188,11 +245,13 @@ jobs:
           ate 30 "no ar" no_ar cam.log
           node testes/navegador.mjs "$(command -v google-chrome)" "$(link cam.log)" --sem-som
       - name: Abrir a janela e fechá-la pela bandeja
+        if: matrix.parte == 'transmissao'
         run: |
           export CYBERSTAND_CONFIG=$RUNNER_TEMP/bandeja.json CYBERSTAND_SOM=fakesink APPIMAGE_EXTRACT_AND_RUN=1
           (. testes/esperar.sh; ajustes $CYBERSTAND_CONFIG Bandeja)
           dbus-run-session xvfb-run -a bash testes/bandeja.sh ./cyberstand-linux-x86_64.AppImage || { cat bandeja.log; exit 1; }
       - name: Atualizar o AppImage
+        if: matrix.parte == 'transmissao'
         run: |
           . testes/esperar.sh
           mkdir at && cp cyberstand-linux-x86_64.AppImage at/meu.AppImage && cp cyberstand-linux-x86_64.AppImage at/novo && echo >> at/novo
@@ -209,18 +268,19 @@ jobs:
           cmp at/meu.AppImage at/novo
           at/meu.AppImage --versao
       - name: Assistir no app
+        if: matrix.parte == 'transmissao'
         run: |
           . testes/esperar.sh
-          # Extraído, para o teste poder derrubar o programa em si.
-          ./cyberstand-linux-x86_64.AppImage --appimage-extract > /dev/null
           bash testes/app.sh squashfs-root/AppRun "$(link t.log)"
       - name: Microfone, pausa e câmera no canto
+        if: matrix.parte == 'pagina'
         run: |
           . testes/esperar.sh
           export CYBERSTAND_CONFIG=$RUNNER_TEMP/mesa.json APPIMAGE_EXTRACT_AND_RUN=1
           ajustes $CYBERSTAND_CONFIG Mesa
           node testes/mesa.mjs "$(command -v google-chrome)" ./cyberstand-linux-x86_64.AppImage
       - name: Só o som de uma aba do navegador
+        if: matrix.parte == 'pagina'
         run: |
           . testes/esperar.sh
           export CYBERSTAND_CONFIG=$RUNNER_TEMP/aba.json APPIMAGE_EXTRACT_AND_RUN=1
@@ -230,29 +290,35 @@ jobs:
           ate 30 "no ar" no_ar aba.log
           node testes/aba.mjs "$(command -v google-chrome)" "$(link aba.log)" "$(sed -n 's/^aba: //p' aba.log)"
       - name: Transmitir a câmera pela página
+        if: matrix.parte == 'pagina'
         run: node testes/camera.mjs "$(command -v google-chrome)" squashfs-root/AppRun
       - name: Sala com senha
+        if: matrix.parte == 'pagina'
         run: node testes/senha.mjs "$(command -v google-chrome)" squashfs-root/AppRun
       - name: Arranjos de tela da página
+        if: matrix.parte == 'pagina'
         run: node testes/arranjos.mjs "$(command -v google-chrome)"
+      # O release confere que estes testes foram com o arquivo que ele publica.
+      - name: Anotar o que foi testado
+        run: sha256sum -c testado.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: final-linux-${{ github.sha }}
-          path: cyberstand-linux-x86_64.AppImage
+          name: testado-linux-${{ matrix.parte }}-${{ github.sha }}
+          path: testado.sha256
           if-no-files-found: error
-          compression-level: 0
+          overwrite: true
           retention-days: 30
+
   # O .apk que se publica é testado assistindo pela página oficial. Transmitir a
   # câmera usa a página deste commit, num .apk igual que aponta para ela.
   android:
-    needs: linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read # para saber se o pacote ficou pronto
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: final-linux-${{ github.sha }}
       # O app do computador usa o PipeWire e o OpenGL do sistema.
       - run: sudo sh linux/dependencias.sh && sudo apt-get install -y -qq --no-install-recommends libegl-mesa0 libgl1-mesa-dri > /dev/null
       - name: Montar os .apk
@@ -279,6 +345,17 @@ jobs:
           # Se o emulador fechar, não há por que esperar.
           ligado() { ! kill -0 $emulador || [ "$(adb shell getprop sys.boot_completed)" = 1 ]; }
           ate 400 "emulador ligado" ligado && kill -0 $emulador || { cat emulador.txt; exit 1; }
+          adb shell svc power stayon true   # a tela apagaria esperando o pacote
+      - name: Esperar o pacote
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash testes/esperar-pacote.sh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: final-linux-${{ github.sha }}
+      - name: Preparar o AppImage
+        run: |
+          sha256sum cyberstand-linux-x86_64.AppImage | tee testado.sha256
           chmod +x cyberstand-linux-x86_64.AppImage && ./cyberstand-linux-x86_64.AppImage --appimage-extract > /dev/null
       - name: Assistir no Android
         run: |
@@ -302,4 +379,14 @@ jobs:
           path: cyberstand-android.apk
           if-no-files-found: error
           compression-level: 0
+          retention-days: 30
+      # O release confere que estes testes foram com o arquivo que ele publica.
+      - name: Anotar o que foi testado
+        run: sha256sum -c testado.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: testado-android-${{ github.sha }}
+          path: testado.sha256
+          if-no-files-found: error
+          overwrite: true
           retention-days: 30

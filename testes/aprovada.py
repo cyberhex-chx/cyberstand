@@ -7,10 +7,14 @@ import json, os, subprocess, sys
 
 # Tudo que uma rodada precisa ter passado. Teste novo em testar.yml entra aqui.
 TRABALHOS = {
-    "linux",
     "android",
+    *(f"linux ({t})" for t in ("pacote", "unidade", "transmissao", "pagina")),
     *(f"windows ({t})" for t in ("pacote", "unidade", "navegador", "janela", "tela", "eco", "instalador", "loja")),
 }
+
+# O que ela precisa ter guardado: os três programas e, dos testes que não esperam o
+# AppImage pelo `needs`, o hash do que cada um usou.
+ARQUIVOS = ("final-linux", "final-windows", "final-android", "testado-linux-transmissao", "testado-linux-pagina", "testado-android")
 
 
 def motivo_para_recusar(commit, repo, rodada, trabalhos, arquivos):
@@ -25,7 +29,7 @@ def motivo_para_recusar(commit, repo, rodada, trabalhos, arquivos):
     if faltam := TRABALHOS - {t["name"] for t in trabalhos}:
         return f"não rodou {sorted(faltam)}"
     validos = {a["name"] for a in arquivos if not a["expired"]}
-    if faltam := {f"final-{s}-{commit}" for s in ("linux", "windows", "android")} - validos:
+    if faltam := {f"{s}-{commit}" for s in ARQUIVOS} - validos:
         return f"não tem mais {sorted(faltam)}"
     return None
 
