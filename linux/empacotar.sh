@@ -35,6 +35,7 @@ if [ -e "$d/lib/libnss3.so" ]; then
     [[ $nome =~ $do_sistema || -e $d/lib/$nome ]] || cp -L "$caminho" "$d/lib/$nome"
   done < <(ldd "$d/lib/libsoftokn3.so" "$d/lib/libfreeblpriv3.so" | awk '/=> \// {print $1, $3}')
 fi
+echo "bibliotecas: $SECONDS s"
 patchelf --set-rpath '$ORIGIN/lib' "$d/cyberstand" "$d/gst-plugin-scanner"
 patchelf --set-rpath '$ORIGIN/../lib' "$d"/plugins/*.so
 patchelf --set-rpath '$ORIGIN' "$d"/lib/*.so*
@@ -46,6 +47,7 @@ for l in "$d"/lib/*.so* "$d"/plugins/*.so; do
   p=$(dpkg -S "*/$(basename "$l")" 2>/dev/null | head -1 | cut -d: -f1) || true
   [ -n "$p" ] && [ -f "/usr/share/doc/$p/copyright" ] && cp "/usr/share/doc/$p/copyright" "$d/licencas/$p.txt" || true
 done
+echo "licenças: $SECONDS s"
 cat > "$d/AppRun" <<'R'
 #!/bin/sh
 d=$(dirname "$(readlink -f "$0")")
@@ -65,6 +67,8 @@ sha256sum -c --quiet <<H
 ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $ferramenta/appimagetool
 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $ferramenta/runtime
 H
+echo "ferramentas: $SECONDS s"
 chmod +x "$ferramenta/appimagetool"
 ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$ferramenta/appimagetool" --runtime-file "$ferramenta/runtime" --no-appstream "$d" "$saida" 2>&1 | tail -3
 ls -lh "$saida"; ls "$d/lib" | wc -l
+echo "pronto: $SECONDS s"
