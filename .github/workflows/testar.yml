@@ -242,6 +242,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: final-linux-${{ github.sha }}
+      # O app do computador usa o PipeWire e o OpenGL do sistema.
+      - run: sudo sh linux/dependencias.sh && sudo apt-get install -y -qq --no-install-recommends libegl-mesa0 libgl1-mesa-dri > /dev/null
       - name: Montar os .apk
         env:
           CHAVE: ${{ secrets.CHAVE_ANDROID }}
