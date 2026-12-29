@@ -154,12 +154,20 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: sudo sh linux/dependencias.sh
+      # Enquanto os pacotes se instalam, o cache do Rust é restaurado.
+      - name: Instalar as dependências, em segundo plano
+        run: nohup sh -c 'sudo sh linux/dependencias.sh > "$RUNNER_TEMP/apt.log" 2>&1; echo $? > "$RUNNER_TEMP/apt.fim"' > /dev/null 2>&1 &
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: linux-pacote
           cache-on-failure: true
           save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - name: Esperar as dependências
+        run: |
+          . testes/esperar.sh
+          ate 600 "dependências" test -s "$RUNNER_TEMP/apt.fim" || { cat "$RUNNER_TEMP/apt.log"; exit 1; }
+          cat "$RUNNER_TEMP/apt.log"
+          [ "$(cat "$RUNNER_TEMP/apt.fim")" = 0 ]
       - run: cargo build --release --locked
       - name: Empacotar
         run: linux/empacotar.sh target/release/cyberstand cyberstand-linux-x86_64.AppImage
