@@ -5,7 +5,7 @@ import pefile
 exe, gst, destino = map(pathlib.Path, sys.argv[1:4])
 PLUGINS = """coreelements app audioconvert audioresample audiotestsrc videotestsrc videoconvertscale videorate
 opus rtp rtpmanager webrtc nice dtls srtp sctp videoparsersbad openh264
-d3d11 nvcodec amfcodec qsv mediafoundation wasapi2 volume replaygain audiomixer jpeg""".split()
+d3d11 nvcodec amfcodec qsv mediafoundation wasapi2 volume replaygain audiomixer jpeg isomp4 audioparsers""".split()
 
 shutil.rmtree(destino, ignore_errors=True)
 (destino / "plugins").mkdir(parents=True)
