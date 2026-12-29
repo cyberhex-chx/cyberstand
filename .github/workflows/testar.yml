@@ -144,7 +144,8 @@ jobs:
         run: linux/empacotar.sh target/release/cyberstand cyberstand-linux-x86_64.AppImage
       - name: Testes de unidade
         run: |
-          sudo apt-get install -y -qq --no-install-recommends pipewire pipewire-bin wireplumber dbus-daemon > /dev/null
+          sudo apt-get install -y -qq --no-install-recommends pipewire pipewire-bin wireplumber dbus-daemon libegl-mesa0 libgl1-mesa-dri > /dev/null
+          export GST_GL_PLATFORM=egl GST_GL_WINDOW=surfaceless
           cargo test --locked -- --test-threads=1
       - name: Transmitir do AppImage e assistir no Chrome
         run: |
