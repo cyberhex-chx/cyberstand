@@ -308,6 +308,9 @@ jobs:
       - name: Sala com senha
         if: matrix.parte == 'pagina'
         run: node testes/senha.mjs "$(command -v google-chrome)" squashfs-root/AppRun
+      - name: Baixar o app para o sistema de quem vê a página
+        if: matrix.parte == 'pagina'
+        run: node testes/baixar.mjs "$(command -v google-chrome)"
       - name: Arranjos de tela da página
         if: matrix.parte == 'pagina'
         run: node testes/arranjos.mjs "$(command -v google-chrome)"

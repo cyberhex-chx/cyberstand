@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <!-- Só o script desta página roda. O teste `pagina_so_roda_o_proprio_script` diz o hash novo quando ele muda. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-3vTjjvDI+7HuPph1NaDkzgLnqHi5lyRUbaVmVezvomU='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-rSE5MTfWN12uH78MZ8EA7jWKteOhMiRd69PuSLE9oKM='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
 <title>cyberstand.</title>
 <meta name="theme-color" content="#702090">
 <meta name="description" content="Entre na sala e assista ao vivo pelo navegador, sem instalar nada.">
@@ -43,7 +43,9 @@ button:focus-visible{outline:0;box-shadow:inset 0 0 0 3px #fff}
 #fala{position:relative;max-width:31rem}
 h1{font-size:clamp(2.1rem,5vw,4.1rem);line-height:1.04;letter-spacing:-.025em;margin:0;text-wrap:balance}
 #detalhe{color:var(--cinza);margin:.8rem 0 1.4rem;max-width:42ch}
-#ponte{color:var(--cinza);margin:1rem 0 0}#ponte a{color:var(--lilas);font-weight:700}
+#ponte{color:var(--cinza);margin:1rem 0 0}#ponte a,#baixar p a{color:var(--lilas);font-weight:700}
+#baixar p{color:var(--cinza);margin:1rem 0 0;max-width:42ch}#baixar p a{margin-right:.8rem}
+.botao{display:inline-block;background:var(--roxo);color:#fff;padding:.8rem 1.6rem;font-weight:700;text-decoration:none;clip-path:var(--corte)}.botao:hover{background:#8630aa}.botao:focus-visible{outline:0;box-shadow:inset 0 0 0 3px #fff}
 form{display:flex;gap:.6rem;flex-wrap:wrap}
 input:not([type=range]){background:var(--carvao);border:1px solid #766e82;border-radius:2px;padding:.6rem .85rem;width:15rem;max-width:100%}
 input::placeholder{color:var(--cinza)}
@@ -114,7 +116,12 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
       <input id="senha" type="password" maxlength="64" autocomplete="off" placeholder="Senha da sala" aria-label="Senha da sala" hidden>
       <button>Entrar</button>
     </form>
-    <p id="ponte" hidden>Tem o cyberstand. instalado? <a id="noapp">Abrir no app</a></p>
+    <p id="ponte" hidden>Tem o cyberstand. instalado? <a id="noapp">Abrir no app</a><br>Não tem? <a id="baixarja"></a></p>
+    <div id="baixar" hidden>
+      <a id="baixarbotao" class="botao"></a>
+      <p id="comoabrir"></p>
+      <p id="outros">Outros sistemas: </p>
+    </div>
     <div id="escolha" class="lista" hidden></div>
     <button id="transmitir" hidden>Transmitir câmera</button>
     <div id="gente" hidden><span id="laminas" aria-hidden="true"></span><span id="quantos"></span></div>
@@ -831,6 +838,22 @@ setInterval(() => camera.faxina(), 4000);
 /* O app instalado registra cyberstand://. O navegador não conta se ele existe,
    então a entrada por aqui continua na tela enquanto tentamos. */
 const doApp = 'cyberstand://sala/' + partes.join('&'), celular = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+/* Os arquivos do último release. No iPhone e no Mac não há app: assiste-se por aqui. */
+const APPS = {
+  Windows: ['cyberstand-windows-x64.exe', 'Se o Windows avisar sobre editor desconhecido, clique em "Mais informações" e em "Executar assim mesmo".'],
+  Linux: ['cyberstand-linux-x86_64.AppImage', 'Depois de baixar, permita a execução do arquivo e abra. Por enquanto, só transmite no Hyprland; assistir funciona em qualquer ambiente.'],
+  Android: ['cyberstand-android.apk', 'Ao abrir o arquivo, permita instalar de fonte desconhecida.'],
+};
+const sistemaDe = ua => /iPhone|iPad|Macintosh|CrOS/.test(ua) ? null : ['Android', 'Windows', 'Linux'].find(s => ua.includes(s)) || null;
+const sistema = sistemaDe(navigator.userAgent);
+function linkDoApp(a, s) { a.href = 'https://github.com/cyberhex-chx/cyberstand/releases/latest/download/' + APPS[s][0]; return a; }
+function mostrarDownload() {
+  dizer('Baixe o cyberstand.', (sistema ? '' : 'Ainda não há app para este aparelho. ') + 'Transmita um jogo, uma janela ou a tela para os amigos. Para só assistir, basta abrir no navegador o link que seu amigo mandou.');
+  $('entrar').hidden = true; $('baixar').hidden = false; $('baixarbotao').hidden = $('comoabrir').hidden = !sistema;
+  if (sistema) { linkDoApp($('baixarbotao'), sistema).textContent = 'Baixar para ' + sistema; $('comoabrir').textContent = APPS[sistema][1]; }
+  else $('outros').textContent = 'Baixar para: ';
+  for (const s in APPS) if (s !== sistema) { const a = linkDoApp(document.createElement('a'), s); a.textContent = s; $('outros').append(a); }
+}
 function abrirNoApp() {
   dizer('Abrindo no app', 'Não abriu? Assista por aqui mesmo.');
   // Sem app, o Firefox trocaria a página por um erro; no quadro ele só ignora.
@@ -844,10 +867,11 @@ $('entrar').onsubmit = e => { e.preventDefault(); const n = $('nome').value.trim
 try { senha = sessionStorage[guardaSenha] || ''; } catch {}
 if (partes.includes('senha')) { $('senha').hidden = false; $('senha').value = senha; $('detalhe').textContent = 'Digite seu nome e a senha da sala.'; }
 try { $('nome').value = localStorage.nome || ''; } catch {}
-if (!segredo) { $('entrar').hidden = true; dizer('Falta o link da sala', 'Abra esta página pelo link que seu amigo mandou.', true); }
+if (!segredo) { if (noAndroid) { $('entrar').hidden = true; dizer('Falta o link da sala', 'Abra esta página pelo link que seu amigo mandou.', true); } else mostrarDownload(); }
 else if (!crypto.subtle) { $('entrar').hidden = true; dizer('Página sem HTTPS', 'O navegador só libera a sala em endereços https ou no próprio computador.', true); }
-// No Android há o .apk; dentro dele próprio não há o que oferecer.
-else if (!celular || (/Android/.test(navigator.userAgent) && !/cyberstand-android/.test(navigator.userAgent))) {
+// Onde não há app, ou dentro do próprio, não há o que oferecer.
+else if (sistema && !noAndroid) {
+  linkDoApp($('baixarja'), sistema).textContent = 'Baixar para ' + sistema;
   $('ponte').hidden = false; $('noapp').href = doApp;
   $('noapp').onclick = e => { e.preventDefault(); abrirNoApp(); };
   // Quem vem do Discord vai para o app, se tiver.

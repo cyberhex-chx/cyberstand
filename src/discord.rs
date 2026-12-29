@@ -53,17 +53,20 @@ fn atividade(p: &Painel, e: &Escolha, desde: u64) -> Value {
         "timestamps": {"start": desde},
         "assets": {"large_image": IMAGEM, "large_text": "cyberstand."},
     });
-    let Some(sala) = &p.sala else { return a };
-    a["state"] = json!(if gente == 1 { "Esperando os amigos".into() } else { format!("{gente} pessoas na sala") });
-    // Quem pôs senha não quer visita de estranhos; e na sala de um amigo,
-    // publicar o link é decisão dele.
-    if sala.com_senha || !sala.minha {
-        return a;
+    let mut botoes = vec![];
+    if let Some(sala) = &p.sala {
+        a["state"] = json!(if gente == 1 { "Esperando os amigos".into() } else { format!("{gente} pessoas na sala") });
+        // Quem pôs senha não quer visita de estranhos; e na sala de um amigo,
+        // publicar o link é decisão dele.
+        let link = e.link.as_ref().filter(|_| sala.minha && !sala.com_senha).map(|l| l.replace("{sala}", &sala.segredo));
+        if let Some(l) = link.filter(|l| l.starts_with("https://") && l.len() <= 512) {
+            botoes.push(json!({"label": "Entrar na sala", "url": l}));
+        }
     }
-    let link = e.link.as_ref().map(|l| l.replace("{sala}", &sala.segredo));
-    if let Some(l) = link.filter(|l| l.starts_with("https://") && l.len() <= 512) {
-        a["buttons"] = json!([{"label": "Entrar na sala", "url": l}]);
-    }
+    // Sem sala no endereço, a página oferece o app para o sistema de quem a abre.
+    // O Discord aceita no máximo dois botões.
+    botoes.push(json!({"label": "Baixar o cyberstand.", "url": crate::config::PAGINA}));
+    a["buttons"] = json!(botoes);
     a
 }
 
@@ -211,17 +214,24 @@ mod testes {
     }
 
     #[test]
-    fn botao_so_na_propria_sala_sem_senha() {
+    fn entrar_so_na_propria_sala_sem_senha_e_baixar_sempre() {
+        let nomes = |p: &Painel, e: &Escolha| {
+            let a = atividade(p, e, 1);
+            let b = a["buttons"].as_array().unwrap().clone();
+            assert_eq!(b.last().unwrap()["url"], crate::config::PAGINA);
+            assert!(b.iter().all(|b| b["label"].as_str().unwrap().len() <= 32), "limite do Discord");
+            (b.len(), a.to_string().contains("abc"))
+        };
         let p = Painel { sala: minha(), ..Default::default() };
-        assert!(atividade(&p, &com_link(), 1).get("buttons").is_some());
-        assert!(atividade(&p, &Escolha { mostrar: true, link: None }, 1).get("buttons").is_none());
-        assert!(atividade(&p, &Escolha { mostrar: true, link: Some("http://localhost:1/#a".into()) }, 1).get("buttons").is_none());
+        assert_eq!(nomes(&p, &com_link()), (2, true));
+        assert_eq!(nomes(&p, &Escolha { mostrar: true, link: None }), (1, false));
+        assert_eq!(nomes(&p, &Escolha { mostrar: true, link: Some("http://localhost:1/#{sala}".into()) }), (1, false));
         for onde in [Onde { com_senha: true, ..minha().unwrap() }, Onde { minha: false, ..minha().unwrap() }] {
-            let a = atividade(&Painel { sala: Some(onde), ..Default::default() }, &com_link(), 1);
-            assert!(a.get("buttons").is_none() && !a.to_string().contains("abc"));
+            assert_eq!(nomes(&Painel { sala: Some(onde), ..Default::default() }, &com_link()), (1, false));
         }
+        assert_eq!(nomes(&Painel::default(), &com_link()), (1, false));
         let a = atividade(&Painel::default(), &com_link(), 1);
-        assert!(a.get("buttons").is_none() && a.get("state").is_none());
+        assert!(a.get("state").is_none());
         assert_eq!(a["details"], "Escolhendo uma sala");
     }
 

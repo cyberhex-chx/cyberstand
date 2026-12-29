@@ -226,7 +226,7 @@ impl App {
         if discord::aplicativo().is_some() {
             secao(ui, "Discord", |ui| {
                 let antes = (self.cfg.discord, self.cfg.discord_entrar);
-                linha(ui, "Mostrar minha atividade", "O que você está transmitindo ou vendo aparece no seu perfil.", |ui| {
+                linha(ui, "Mostrar minha atividade", "O que você está transmitindo ou vendo aparece no seu perfil, com um botão para baixar o cyberstand.", |ui| {
                     chave(ui, &mut self.cfg.discord, "Mostrar minha atividade no Discord");
                 });
                 if self.cfg.discord {

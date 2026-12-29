@@ -80,7 +80,8 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
   cópia compilada à mão só avisa. A tag precisa ser igual à versão do `Cargo.toml`.
 - **Discord:** fala com o Discord de desktop pelo canal local dele. O botão publica
   o link da sala no perfil, então vem desligado, e some fora da própria sala ou se ela
-  tem senha (`src/discord.rs`).
+  tem senha (`src/discord.rs`). O outro botão leva à página sem sala, que oferece o
+  app para o sistema de quem a abre.
 
 - **Links `cyberstand://sala/<segredo>`:** o instalador e o AppImage os registram.
   Se o app já está aberto, a nova cópia repassa o link a ele (`src/convite.rs`).
