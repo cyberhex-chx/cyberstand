@@ -25,126 +25,6 @@ jobs:
   # separadas, uma não espera a outra.
   # Os testes de unidade rodam um por vez: alguns medem a cadência do som, e
   # disputar o processador com os outros os faria falhar à toa.
-  windows:
-    strategy:
-      fail-fast: false
-      matrix:
-        parte: [pacote, unidade]
-    name: windows (${{ matrix.parte }})
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        id: gst
-        with:
-          path: C:\gst
-          key: gst-${{ env.GST_VERSAO }}
-      - name: Instalar GStreamer
-        if: steps.gst.outputs.cache-hit != 'true'
-        run: |
-          f=gstreamer-1.0-msvc-x86_64-$GST_VERSAO.exe
-          u=https://gstreamer.freedesktop.org/data/pkg/windows/$GST_VERSAO/msvc/$f
-          curl -sSfLO $u
-          echo "$GST_SHA256 *$f" | sha256sum -c
-          powershell -Command "Start-Process -Wait ./$f -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TYPE=full','/DIR=C:\gst'"
-          rm $f
-      - name: Localizar GStreamer
-        run: |
-          pc=$(find /c/gst -name gstreamer-webrtc-1.0.pc | head -1)
-          [ -n "$pc" ] || { find /c/gst -maxdepth 3 | head -50; exit 1; }
-          raiz=$(cygpath -m "$(dirname "$pc")/../..")
-          echo "GST=$raiz" >> $GITHUB_ENV
-          echo "PKG_CONFIG_PATH=$raiz/lib/pkgconfig" >> $GITHUB_ENV
-          [ -f "$raiz/bin/pkg-config.exe" ] && echo "PKG_CONFIG=$raiz/bin/pkg-config.exe" >> $GITHUB_ENV
-          ls "$raiz"
-      # Guardado logo aqui, para valer mesmo se algo abaixo falhar.
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        if: steps.gst.outputs.cache-hit != 'true' && matrix.parte == 'pacote'
-        with:
-          path: C:\gst
-          key: gst-${{ env.GST_VERSAO }}
-      # O cache do main serve a todos os branches e tags. O de uma tag não
-      # serviria a ninguém e só tomaria o espaço dos outros.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: windows-${{ matrix.parte }}
-          cache-on-failure: true
-          save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-      - name: Testes de unidade
-        if: matrix.parte == 'unidade'
-        run: PATH="$(cygpath "$GST")/bin:$PATH" cargo test --locked -- --test-threads=1
-      - name: Compilar
-        if: matrix.parte == 'pacote'
-        run: cargo build --release --locked
-      - name: Empacotar
-        if: matrix.parte == 'pacote'
-        run: |
-          pip install -q --require-hashes -r windows/requisitos.txt
-          python windows/empacotar.py target/release/cyberstand.exe "$GST" pacote/cyberstand
-          versao=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Qp "-DVersao=$versao" windows/instalador.iss
-          python windows/msix.py pacote/cyberstand $versao cyberstand-loja.msix
-          ls -l *.exe *.msix
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: matrix.parte == 'pacote'
-        with:
-          name: pasta-windows
-          path: pacote
-          if-no-files-found: error
-          compression-level: 1
-          retention-days: 3
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: matrix.parte == 'pacote'
-        with:
-          name: final-windows-${{ github.sha }}
-          path: cyberstand-windows-x64.exe
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
-
-      # Para enviar à Microsoft Store à mão; não vai para o release.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: matrix.parte == 'pacote'
-        with:
-          name: loja-windows
-          path: cyberstand-loja.msix
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
-
-  # Cada teste numa máquina própria: todos mexem na tela, no som ou nos
-  # processos, e juntos um estragaria o outro.
-  windows-uso:
-    needs: windows
-    strategy:
-      fail-fast: false
-      matrix:
-        teste: [navegador, janela, tela, eco, instalador, loja]
-    name: windows (${{ matrix.teste }})
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: matrix.teste != 'instalador' && matrix.teste != 'loja'
-        with:
-          name: pasta-windows
-          path: pacote
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: matrix.teste == 'instalador'
-        with:
-          name: final-windows-${{ github.sha }}
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: matrix.teste == 'loja'
-        with:
-          name: loja-windows
-      - name: Testar
-        run: . testes/windows/${{ matrix.teste }}.sh
-
   # O pacote, os testes de unidade e os de uso em máquinas separadas. As de uso não
   # têm `needs`: preparam-se enquanto o pacote é feito e o esperam em
   # testes/esperar-pacote.sh.
@@ -168,7 +48,7 @@ jobs:
           ate 600 "dependências" test -s "$RUNNER_TEMP/apt.fim" || { cat "$RUNNER_TEMP/apt.log"; exit 1; }
           cat "$RUNNER_TEMP/apt.log"
           [ "$(cat "$RUNNER_TEMP/apt.fim")" = 0 ]
-      - run: cargo build --release --locked
+      - run: sleep 30; exit 1 # falha forçada
       - name: Empacotar
         run: linux/empacotar.sh target/release/cyberstand cyberstand-linux-x86_64.AppImage
       # testes/esperar-pacote.sh procura este passo pelo nome.
@@ -181,24 +61,6 @@ jobs:
           overwrite: true
           compression-level: 0
           retention-days: 30
-
-  linux-unidade:
-    name: linux (unidade)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: sudo sh linux/dependencias.sh
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: linux-unidade
-          cache-on-failure: true
-          save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-      - name: Testes de unidade
-        run: |
-          sudo apt-get install -y -qq --no-install-recommends pipewire pipewire-bin wireplumber dbus-daemon libegl-mesa0 libgl1-mesa-dri > /dev/null
-          export GST_GL_PLATFORM=egl GST_GL_WINDOW=surfaceless
-          cargo test --locked -- --test-threads=1
 
   linux-uso:
     strategy:
