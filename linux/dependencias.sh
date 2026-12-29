@@ -10,3 +10,4 @@ apt-get install -y -qq --no-install-recommends build-essential cmake clang libcl
   gstreamer1.0-nice gstreamer1.0-gl gstreamer1.0-pulseaudio gstreamer1.0-tools \
   libpipewire-0.3-dev libspa-0.2-dev libgbm-dev libwayland-dev libxkbcommon-dev libegl-dev >/dev/null
 passou 'pacotes instalados'
+awk '{split($2,h,":"); s=h[1]*3600+h[2]*60+h[3]; if (NR>1 && s-a>=1) print "DPKG " s-a " s depois de: " l; a=s; l=$0}' /var/log/dpkg.log | tail -40
