@@ -397,7 +397,7 @@ impl App {
             });
             ui.add_space(12.0);
             ui.spacing_mut().item_spacing.y = 4.0;
-            if item(ui, larga, Icone::Entrar, "Salas", self.pagina == Pagina::Salas).clicked() {
+            if item(ui, larga, Icone::Grade, "Salas", self.pagina == Pagina::Salas).clicked() {
                 self.pagina = Pagina::Salas;
             }
             if larga {

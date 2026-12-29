@@ -9,10 +9,10 @@
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
 **Novidades**
-- **Salas.** Crie quantas quiser, cada uma com seu link, com nome e senha opcionais. A lista guarda também todas as salas de amigos em que você já entrou, e dá para trocar com um clique na lateral.
-- **O app agora abre fora de qualquer sala**, e você escolhe em qual entrar. A sua sala de antes continua na lista, com o mesmo link.
-- **Senha.** Ela não vai no link: mande à parte. Quem abre o link sem ela não vê nem quem está na sala. Para entrar em uma sala com senha, todos precisam da 1.3; nas outras, versões antigas continuam funcionando.
-- **Discord.** O botão "Entrar na sala" só aparece quando você está em uma sala sua e sem senha.
+- **Sair não é apagar.** O botão de sair da sala agora é uma porta com uma seta, e a sala continua na sua lista. Tirar uma sala da lista, ou apagar uma sua, é a lixeira, que explica o que se perde e pede confirmação. Dá para fazer isso mesmo estando nela.
+
+**Da 1.3**
+- **Salas** com nome e senha opcionais, quantas você quiser, e a lista de todas em que você já entrou. O app abre fora de qualquer sala. A senha não vai no link: mande à parte. Para entrar em uma sala com senha, todos precisam da 1.3 ou mais nova.
 
 No Windows e no Linux, quem tem uma versão instalada recebe esta sozinho. O app do Android não se atualiza: baixe de novo quando sair outro.
 

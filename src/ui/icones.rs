@@ -5,7 +5,8 @@ use eframe::egui::{self, pos2, Color32, Painter, Pos2, Rect, Shape, Stroke};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Icone {
     Sala,
-    Entrar,
+    Sair,
+    Lixeira,
     Ajustes,
     Tela,
     Janela,
@@ -68,10 +69,18 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
             quadro(3.0, 5.0, 21.0, 19.0);
             p.add(Shape::convex_polygon(vec![em(10.0, 8.8), em(15.5, 12.0), em(10.0, 15.2)], cor, Stroke::NONE));
         }
-        Icone::Entrar => {
-            linha(&[(13.0, 4.0), (20.0, 4.0), (20.0, 20.0), (13.0, 20.0)]);
-            linha(&[(3.5, 12.0), (14.5, 12.0)]);
-            linha(&[(10.5, 8.0), (14.5, 12.0), (10.5, 16.0)]);
+        Icone::Sair => {
+            // A porta à esquerda e a seta passando por ela para fora.
+            linha(&[(11.0, 4.0), (4.0, 4.0), (4.0, 20.0), (11.0, 20.0)]);
+            linha(&[(9.5, 12.0), (20.5, 12.0)]);
+            linha(&[(16.5, 8.0), (20.5, 12.0), (16.5, 16.0)]);
+        }
+        Icone::Lixeira => {
+            linha(&[(4.0, 7.0), (20.0, 7.0)]);
+            linha(&[(9.0, 7.0), (9.0, 4.0), (15.0, 4.0), (15.0, 7.0)]);
+            linha(&[(6.0, 7.0), (7.0, 20.0), (17.0, 20.0), (18.0, 7.0)]);
+            linha(&[(10.0, 11.0), (10.0, 16.5)]);
+            linha(&[(14.0, 11.0), (14.0, 16.5)]);
         }
         Icone::Ajustes => {
             // Dois controles deslizantes: lê melhor que uma engrenagem em 20 px.

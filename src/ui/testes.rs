@@ -133,7 +133,6 @@ fn sala_nossa_se_muda_troca_de_codigo_e_apaga() {
     a.pagina = Pagina::Salas;
     let mut h = janela([1120.0, 900.0], a);
     clicar(&mut h, "Mudar a sala Minha sala");
-    assert!(h.query_by_label("Apagar a sala").is_none(), "não se apaga a sala em que se está");
     h.state_mut().edicao.as_mut().unwrap().nome = "Filmes".into();
     clicar(&mut h, "Salvar");
     assert!(matches!(rx.try_recv(), Ok(Evento::Renomear(n)) if n == "Filmes") && rx.try_recv().is_err(), "mudar o nome não desconecta ninguém");
@@ -148,12 +147,15 @@ fn sala_nossa_se_muda_troca_de_codigo_e_apaga() {
     clicar(&mut h, "Trocar o código");
     clicar(&mut h, "Trocar e desconectar");
     assert!(entrou(&rx).is_some_and(|d| d.segredo != s && d.minha && d.senha == "abacate"));
-    h.state().painel.lock().unwrap().sala = None;
+    let nova = h.state().cfg.salas[0].segredo.clone();
+    h.state().painel.lock().unwrap().sala.as_mut().unwrap().segredo = nova;
     clicar(&mut h, "Salas");
     clicar(&mut h, "Mudar a sala Filmes");
     clicar(&mut h, "Apagar a sala");
     assert_eq!(h.state().cfg.salas.len(), 1);
-    clicar(&mut h, "Apagar mesmo");
+    assert!(rx.try_recv().is_err(), "só depois de confirmar");
+    clicar(&mut h, "Apagar para sempre");
+    assert!(matches!(rx.try_recv(), Ok(Evento::SairDaSala)));
     assert!(h.state().cfg.salas.is_empty());
 }
 
@@ -172,7 +174,8 @@ fn lateral_lista_as_salas_e_troca_com_um_clique() {
     h.get_by_label("Ver a sala s1");
     clicar(&mut h, "Entrar na sala s0");
     assert_eq!(entrou(&rx).unwrap().nome, "s0");
-    clicar(&mut h, "Sair da sala");
+    clicar(&mut h, "Sair da sala. Ela continua na lista");
+    assert_eq!(h.state().cfg.salas.len(), 9);
     assert!(matches!(rx.try_recv(), Ok(Evento::SairDaSala)) && h.state().pagina == Pagina::Salas);
 }
 
@@ -482,7 +485,11 @@ fn sala_de_amigo_ganha_os_nomes_e_nao_se_repete() {
     clicar(&mut h, "Entrar em Jogatina");
     assert!(entrou(&rx).is_some());
     clicar(&mut h, "Salas");
-    clicar(&mut h, "Esquecer a sala Jogatina");
+    clicar(&mut h, "Tirar da lista a sala Jogatina");
+    clicar(&mut h, "Cancelar");
+    assert_eq!(h.state().cfg.salas.len(), 1);
+    clicar(&mut h, "Tirar da lista a sala Jogatina");
+    clicar(&mut h, "Tirar da lista");
     assert!(h.state().cfg.salas.is_empty());
 }
 
@@ -663,6 +670,7 @@ fn imagens() {
                 a.cfg.salas.clear();
             }
             "editar" => a.edicao = Some(salas::Edicao { segredo: "y".into(), nome: "Jogatina de sexta".into(), senha: "abacaxi".into(), certeza: None }),
+            "salas" => a.edicao = Some(salas::Edicao { segredo: SALA.into(), nome: String::new(), senha: String::new(), certeza: Some(salas::Certeza::Apagar) }),
             "pede-senha" => a.convite = Some(salas::Convite { link: LINK.into(), senha: String::new(), falta_senha: true }),
             _ => {}
         }

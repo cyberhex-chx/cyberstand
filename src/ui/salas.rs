@@ -240,9 +240,9 @@ impl App {
             foco(ui, &resp);
             if aqui {
                 let onde = egui::Rect::from_center_size(egui::pos2(r.right() - 20.0, r.center().y), vec2(36.0, 34.0));
-                let sair = if p.no_ar.is_some() { "Sair da sala e parar de transmitir" } else { "Sair da sala" };
+                let sair = if p.no_ar.is_some() { "Sair da sala e parar de transmitir. Ela continua na lista" } else { "Sair da sala. Ela continua na lista" };
                 let mut canto = ui.new_child(egui::UiBuilder::new().max_rect(onde).id_salt("sair"));
-                if so_icone(&mut canto, Icone::Fechar, sair, false).clicked() {
+                if so_icone(&mut canto, Icone::Sair, sair, false).clicked() {
                     pedido = Some(Pedido::Sair);
                 }
             }
@@ -264,9 +264,8 @@ impl App {
                 self.edicao = self.cfg.sala(&s).filter(|_| !ja).map(|g| Edicao { segredo: s.clone(), nome: g.nome.clone(), senha: g.senha.clone(), certeza: None });
             }
             Some(Pedido::Esquecer(s)) => {
-                self.cfg.esquecer(&s);
-                self.edicao = None;
-                self.salvar();
+                let ja = self.edicao.as_ref().is_some_and(|e| e.segredo == s);
+                self.edicao = (!ja).then(|| Edicao { segredo: s, nome: String::new(), senha: String::new(), certeza: Some(Certeza::Apagar) });
             }
             None => {}
         }
@@ -299,11 +298,14 @@ impl App {
                         if so_icone(ui, Icone::Ajustes, &format!("Mudar a sala {titulo}"), aberta).clicked() {
                             pedido = Some(Pedido::Editar(g.segredo.clone()));
                         }
-                    } else if !aqui && so_icone(ui, Icone::Fechar, &format!("Esquecer a sala {titulo}"), false).clicked() {
-                        pedido = Some(Pedido::Esquecer(g.segredo.clone()));
+                    } else {
+                        let aberta = self.edicao.as_ref().is_some_and(|e| e.segredo == g.segredo);
+                        if so_icone(ui, Icone::Lixeira, &format!("Tirar da lista a sala {titulo}"), aberta).clicked() {
+                            pedido = Some(Pedido::Esquecer(g.segredo.clone()));
+                        }
                     }
                     if aqui {
-                        if secundario(ui, None, "Sair").clicked() {
+                        if secundario(ui, Some(Icone::Sair), "Sair").on_hover_text("A sala continua na lista").clicked() {
                             pedido = Some(Pedido::Sair);
                         }
                     } else {
@@ -366,10 +368,37 @@ impl App {
         });
     }
 
+    fn esquecer(&mut self, g: &Guardada, aqui: bool) {
+        if aqui {
+            self.sair_da_sala();
+        }
+        self.cfg.esquecer(&g.segredo);
+        self.salvar();
+    }
+
+    /// Sair é até a próxima; isto é de vez, então explica o que se perde.
+    fn tirar_da_lista(&mut self, ui: &mut Ui, g: &Guardada, aqui: bool, e: Edicao) {
+        ui.label(forte("Tirar esta sala da sua lista?", 15.5));
+        let volta = if g.senha.is_empty() { "Para voltar, você vai precisar do código ou do link." } else { "Para voltar, você vai precisar do código ou do link, e da senha." };
+        paragrafo(ui, format!("{volta} A sala continua existindo para os outros."));
+        ui.horizontal_wrapped(|ui| {
+            let sim = principal(ui, None, if aqui { "Sair e tirar da lista" } else { "Tirar da lista" }).clicked();
+            let nao = secundario(ui, None, "Cancelar").clicked();
+            if sim {
+                self.esquecer(g, aqui);
+            } else if !nao {
+                self.edicao = Some(e);
+            }
+        });
+    }
+
     /// Nome, senha e código de uma sala nossa.
     fn editar(&mut self, ui: &mut Ui, g: &Guardada, aqui: bool) {
         let Some(mut e) = self.edicao.take() else { return };
         ui.add_space(6.0);
+        if !g.minha {
+            return self.tirar_da_lista(ui, g, aqui, e);
+        }
         let mut salvar = campo(ui, &mut e.nome, "Nome da sala", "Nome (opcional)", NOME_MAX, 320.0);
         salvar |= campo_da_senha(ui, &mut e.senha, "Senha da sala", "Sem senha", 364.0);
         let nova_senha = e.senha.trim() != g.senha;
@@ -383,7 +412,7 @@ impl App {
                     if secundario(ui, None, "Trocar o código").clicked() {
                         e.certeza = Some(Certeza::Codigo);
                     }
-                    if !aqui && secundario(ui, None, "Apagar a sala").clicked() {
+                    if secundario(ui, Some(Icone::Lixeira), "Apagar a sala").clicked() {
                         e.certeza = Some(Certeza::Apagar);
                     }
                 });
@@ -393,20 +422,19 @@ impl App {
                 paragrafo(ui, match (codigo, e_antigo(&g.segredo)) {
                     (true, true) => "Seu código ainda é o comprido; o novo tem 10 letras e números. O link antigo para de funcionar e todos são desconectados.",
                     (true, _) => "O código e o link antigos param de funcionar e todos são desconectados.",
-                    _ => "A sala some da sua lista. Quem tem o link ainda pode se encontrar nela.",
+                    _ if aqui => "Você sai da sala, para de transmitir e ela some da sua lista, sem volta. Quem tem o link ainda pode se encontrar nela.",
+                    _ => "A sala some da sua lista, sem volta. Quem tem o link ainda pode se encontrar nela.",
                 });
                 let (mut sim, mut nao) = (false, false);
                 ui.horizontal_wrapped(|ui| {
-                    sim = principal(ui, None, if codigo { "Trocar e desconectar" } else { "Apagar mesmo" }).clicked();
+                    sim = principal(ui, None, if codigo { "Trocar e desconectar" } else { "Apagar para sempre" }).clicked();
                     nao = secundario(ui, None, "Cancelar").clicked();
                 });
                 if nao {
                     e.certeza = None;
                 }
                 if sim && !codigo {
-                    self.cfg.esquecer(&g.segredo);
-                    self.salvar();
-                    return;
+                    return self.esquecer(g, aqui);
                 }
                 if sim {
                     let novo = novo_segredo();
