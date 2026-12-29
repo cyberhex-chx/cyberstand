@@ -27,7 +27,7 @@ const escolhida = await abrir(tom('Tom escolhido', 440)); await abrir(tom('Tom d
 const amigo = await abrir(link);
 await ate(20, 'página da sala', () => js(amigo, `typeof fontes==='object'&&!!document.getElementById('entrar').onsubmit`).catch(() => false));
 await js(amigo, `$('nome').value='Robô';$('entrar').requestSubmit()`);
-await ate(40, 'vendo', () => js(amigo, `[...fontes.values()].some(f=>f.ligada&&f.v.srcObject)`));
+await ate(40, 'vendo', () => js(amigo, `document.querySelector('#escolha button')?.click();[...fontes.values()].some(f=>f.ligada&&f.v.srcObject)`));
 await js(amigo, `(()=>{const c=new AudioContext();window.an=c.createAnalyser();an.fftSize=8192;an.smoothingTimeConstant=0;window.orig=c.createMediaStreamSource([...fontes.values()].find(f=>f.v.srcObject).v.srcObject);orig.connect(an);
   window.db=()=>{const d=new Float32Array(an.frequencyBinCount);an.getFloatFrequencyData(d);const m=hz=>{const i=Math.round(hz*8192/c.sampleRate);return Math.round(Math.max(-200,...d.slice(i-3,i+4)))};return [m(440),m(1000)]}})()`);
 const ouvir = () => js(amigo, 'db()');

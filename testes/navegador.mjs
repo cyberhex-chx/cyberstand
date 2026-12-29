@@ -28,7 +28,7 @@ await cdp('Page.navigate', {url: link});
 for (let i = 0; i < 150 && !(await js(`typeof fontes === 'object' && !!$('entrar').onsubmit`)); i++) await dorme(100);
 await js(`$('nome').value='Robô';$('entrar').requestSubmit()`);
 const inicio = Date.now();
-while (Date.now() - inicio < 45000 && !(await js(`[...fontes.values()].some(f=>f.ligada&&f.v.videoWidth>0)`))) await dorme(100);
+while (Date.now() - inicio < 45000 && !(await js(`document.querySelector('#escolha button')?.click();[...fontes.values()].some(f=>f.ligada&&f.v.videoWidth>0)`))) await dorme(100);
 console.log('primeira imagem em', Date.now() - inicio, 'ms');
 console.log('estado:', await js(`JSON.stringify({linhas: linhas.map(l => [l.url, l.pronto, l.ws?.readyState]), fontes: [...fontes.values()].map(f => [f.quem, f.app, f.quero, f.pc?.connectionState]), silencio: Date.now() - ultimoSinal})`));
 const medir = async () => JSON.parse(await js(`(async()=>{const r={titulo:$('titulo').textContent,numeros:[...fontes.values()].map(f=>f.el.querySelector('.numeros').textContent).join()};
@@ -73,7 +73,7 @@ await dorme(500);
 for (let i = 0; i < 100 && !(await js(`typeof fontes === 'object' && !!$('entrar').onsubmit`)); i++) await dorme(100);
 await js(`$('nome').value='Robô';$('entrar').requestSubmit()`);
 // Só vale contar depois de a sala ter atendido a página nova.
-for (let i = 0; i < 200 && !(await js(`[...fontes.values()].some(f=>f.ligada)`)); i++) await dorme(100);
+for (let i = 0; i < 200 && !(await js(`document.querySelector('#escolha button')?.click();[...fontes.values()].some(f=>f.ligada)`)); i++) await dorme(100);
 let depois;
 for (let i = 0; i < 30 && depois !== gente; i++) { await dorme(200); depois = await js('pessoas'); }
 console.log(`pessoas na sala: ${gente}, depois de recarregar: ${depois}`);

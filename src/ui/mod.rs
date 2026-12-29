@@ -738,7 +738,7 @@ impl App {
             ui.add_space(6.0);
             ui.add(egui::Label::new(fraco(titulo)).truncate());
             let (t, x) = match (no_ar, p.pessoas.is_empty(), !sala.minha) {
-                (true, true, _) => ("Você está no ar", if sala.com_senha { "Convide os amigos: mande o link e, à parte, a senha." } else { "Convide os amigos: quem abrir o link já assiste." }),
+                (true, true, _) => ("Você está no ar", if sala.com_senha { "Convide os amigos: mande o link e, à parte, a senha." } else { "Convide os amigos: quem abrir o link já pode assistir." }),
                 (true, ..) => ("Você está no ar", "Quando alguém mais transmitir, aparece aqui."),
                 (_, _, true) => ("Ninguém está transmitindo", "Quando alguém começar, aparece aqui. Você também pode transmitir."),
                 (_, true, _) => ("O que vamos assistir?", "Transmita um jogo ou convide os amigos para a sala."),

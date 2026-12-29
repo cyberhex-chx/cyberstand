@@ -53,7 +53,7 @@ const web = await pagina('Leo');
 assert(await web(`$('transmitir').hidden`), 'fora do app a câmera não aparece');
 const correndo = () => /[1-9][0-9]* fps, .*ligada true/.test(visto);
 await ate('app do computador vendo', correndo);
-await ate('outra página vendo', () => web(`[...fontes.values()].some(f => f.quem === 'Celular' && f.app === 'Câmera' && f.ligada && f.v.videoWidth > 0)`));
+await ate('outra página vendo', () => web(`document.querySelector('#escolha button')?.click();[...fontes.values()].some(f => f.quem === 'Celular' && f.app === 'Câmera' && f.ligada && f.v.videoWidth > 0)`));
 await ate('contagem', () => cel(`$('minha').querySelector('p').textContent === '2 pessoas assistindo'`));
 
 const energia = () => web(`(async()=>(await [...fontes.values()].find(f => f.quem === 'Celular').medir()).energia)()`);
@@ -79,4 +79,6 @@ await dorme(1500); visto = '';
 await cel(`$('transmitir').click()`);
 await ate('de volta ao ar', () => web(`[...fontes.values()].some(f => f.app === 'Câmera')`));
 await ate('app do computador vendo de novo', correndo);
+assert(await web(`[...fontes.values()].every(f => !f.quero && !f.pc)`), 'outra transmissão não abre sozinha');
+await ate('outra página escolhe de novo', () => web(`document.querySelector('#escolha button')?.click();[...fontes.values()].some(f => f.app === 'Câmera' && f.ligada)`));
 console.log('câmera: OK'); process.exit(0);

@@ -10,6 +10,7 @@ Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
 **Novidades**
 - **Baixar em um clique.** A página reconhece o sistema de quem a abre e oferece o arquivo certo para Windows, Linux ou Android. Quem mostra a atividade no Discord ganha também o botão "Baixar o cyberstand.", que leva a ela.
+- **Você escolhe a quem assistir.** Quando alguém começa a transmitir, o app e a página só avisam. Antes, a única transmissão da sala abria sozinha.
 - **Transmissão em placas AMD.** Em algumas, como a RX 7900 XTX, ela caía no mesmo segundo em que começava, com "falha na captura".
 
 **Da 1.3**

@@ -29,7 +29,8 @@ FIM
 }
 ! imagem || { echo "o teste da imagem não distingue nada"; exit 1; }
 entrar
-ate 60 "imagem na tela" imagem
+assistindo() { tocar 'Assistir' || true; sleep 1; imagem; }
+ate 60 "imagem na tela" assistindo
 adb exec-out screencap -p > android.png
 # A tela cheia fica deitada; voltar sai dela sem sair da sala.
 deitado() { [ "$(adb shell dumpsys window displays | grep -oE 'cur=[0-9]+x[0-9]+' | head -1 | awk -F'[=x]' '{print ($2 > $3) ? "sim" : "nao"}')" = "$1" ]; }

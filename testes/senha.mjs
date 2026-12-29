@@ -45,7 +45,7 @@ ws.onmessage = e => { const m = JSON.parse(e.data); espera.get(m.id)?.(m.result)
 const cdp = (method, params = {}) => new Promise(r => { espera.set(++n, r); ws.send(JSON.stringify({id: n, method, params})); });
 const js = async expression => { const r = await cdp('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true, userGesture: true}); assert(!r.exceptionDetails, r.exceptionDetails?.exception?.description); return r.result.value; };
 const abrir = async url => { await cdp('Page.navigate', {url: 'about:blank'}); await cdp('Page.navigate', {url}); await ate('página pronta', () => js(`typeof fontes === 'object' && !!$('entrar').onsubmit`).catch(() => false)); };
-const titulo = () => js(`$('titulo').textContent`), vendo = () => js(`[...fontes.values()].some(f => f.ligada && f.v.videoWidth > 0)`);
+const titulo = () => js(`$('titulo').textContent`), vendo = () => js(`document.querySelector('#escolha button')?.click();[...fontes.values()].some(f => f.ligada && f.v.videoWidth > 0)`);
 
 // O link sem o aviso: só se descobre a senha ouvindo a sala.
 await abrir(link.replace('&senha', ''));
@@ -57,6 +57,10 @@ await ate('página recusa a errada', async () => await titulo() === 'A senha nã
 assert(!await js(`!!chave || linhas.length`), 'as conexões da tentativa anterior se fecham');
 // A mesma palavra com os acentos separados, como alguns teclados mandam.
 await js(`$('senha').value=' maçã verde '.normalize('NFD');$('entrar').requestSubmit()`);
+// Entrar não basta: só se assiste ao que se escolhe.
+await ate('página oferece a transmissão', () => js(`!!document.querySelector('#escolha button')`));
+await dorme(1500);
+assert(await js(`[...fontes.values()].every(f => !f.quero && !f.pc)`), 'nada abre sozinho');
 await ate('página assiste', vendo);
 await abrir(link);
 assert.deepEqual(await js(`[$('senha').hidden, $('senha').value]`), [false, 'maçã verde'], 'a aba lembra a senha');

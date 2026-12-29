@@ -514,9 +514,8 @@ struct Motor {
     /// Muda a cada troca de sala; mensagens atrasadas da anterior são ignoradas.
     entrada: u64,
     outros: HashMap<String, Outro>,
-    /// Parou de assistir por vontade própria: nada mais abre sozinho nesta sala.
-    /// Fica aqui porque quem transmite pode sumir e voltar como outra pessoa.
-    dispensou: bool,
+    /// Sumiram enquanto assistíamos. Se voltarem no ar, a escolha ainda vale.
+    saudades: HashSet<String>,
     sessoes: u64,
     ultimo_oi: Instant,
     avisar: Arc<dyn Fn() + Send + Sync>,
@@ -565,7 +564,7 @@ impl Motor {
             copia: String::new(),
             entrada: 0,
             outros: HashMap::new(),
-            dispensou: false,
+            saudades: Default::default(),
             sessoes: 0,
             ultimo_oi: Instant::now(),
             avisar,
@@ -667,8 +666,7 @@ impl Motor {
                 }
             }
             Evento::Assistir(de, sim) => {
-                self.dispensou = !sim;
-                anotar!("{} de ver {}", if sim { "escolheu" } else { "parou" }, curto(&de));
+                anotar!("{} ver {}", if sim { "escolheu" } else { "parou de" }, curto(&de));
                 if let Some(o) = self.outros.get_mut(&de) {
                     o.escolha = Some(sim);
                     o.problema = None;
@@ -981,7 +979,7 @@ impl Motor {
         self.ao_vivo.clear();
         self.ouvidos = Default::default();
         self.na_sala = None;
-        self.dispensou = false;
+        self.saudades.clear();
         self.atualizar_plateia();
         let mut p = self.painel.lock().unwrap();
         p.sala = onde;
@@ -1192,7 +1190,15 @@ impl Motor {
                 } else if self.ao_vivo.insert(id.clone()) && acompanhando {
                     (self.tocar)(Aviso::AoVivo);
                 }
-                if herdou {
+                // A escolha dura o que durar a transmissão: a próxima não abre sozinha.
+                let acabou = !no_ar && o.escolha.is_some();
+                let voltou = self.saudades.remove(&id) && no_ar && o.escolha.is_none();
+                if acabou {
+                    (o.escolha, o.recepcao, o.ligada, o.problema) = (None, None, false, None);
+                } else if voltou {
+                    o.escolha = Some(true);
+                }
+                if herdou || acabou || voltou {
                     self.oi();
                 }
             }
@@ -1247,18 +1253,6 @@ impl Motor {
         self.mostrar_transmissoes();
     }
 
-    /// Com uma só transmissão na sala não há o que escolher.
-    fn escolher_a_unica(&mut self) {
-        let no_ar: Vec<String> = self.outros.iter().filter(|(_, o)| o.no_ar.is_some()).map(|(i, _)| i.clone()).collect();
-        // Um instante para as outras transmissões da sala também se apresentarem.
-        let nada_escolhido = self.outros.values().all(|o| o.escolha.is_none() && o.chegou.elapsed() > Duration::from_secs(1));
-        if let ([unica], true, true) = (no_ar.as_slice(), nada_escolhido && !self.dispensou, self.captura.is_none()) {
-            self.outros.get_mut(unica).unwrap().escolha = Some(true);
-            self.oi();
-            self.mostrar_transmissoes();
-        }
-    }
-
     /// Quem reabre o app depois de uma queda chega com outro id, e a transmissão
     /// antiga ficaria congelada ao lado. A nova assume o lugar e as escolhas.
     fn trocar_quem_voltou(&mut self) -> bool {
@@ -1270,7 +1264,7 @@ impl Motor {
         let Some((velho, novo)) = par else { return false };
         let v = self.outros.remove(&velho).unwrap();
         let n = self.outros.get_mut(&novo).unwrap();
-        if n.escolha.is_none() {
+        if n.escolha.is_none() && n.no_ar.is_some() {
             (n.escolha, n.volume, n.mudo) = (v.escolha, v.volume, v.mudo);
         }
         self.oi();
@@ -1455,7 +1449,6 @@ impl Motor {
         if self.ultimo_resumo.elapsed() > Duration::from_secs(30) {
             self.resumir();
         }
-        self.escolher_a_unica();
         let antes = self.outros.len();
         for o in self.outros.values_mut() {
             let n = o.recepcao.as_ref().map_or(0, |r| r.imagem.numero.load(Ordering::Relaxed));
@@ -1465,7 +1458,14 @@ impl Motor {
         }
         let voltou = self.trocar_quem_voltou();
         // Com a imagem chegando, a falta de sinal é só do broker.
-        self.outros.retain(|_, o| o.visto.elapsed() < AUSENCIA || (o.ligada && o.quadro.1.elapsed() < AUSENCIA));
+        let saudades = &mut self.saudades;
+        self.outros.retain(|id, o| {
+            let fica = o.visto.elapsed() < AUSENCIA || (o.ligada && o.quadro.1.elapsed() < AUSENCIA);
+            if !fica && o.escolha == Some(true) {
+                saudades.insert(id.clone());
+            }
+            fica
+        });
         if voltou || self.outros.len() != antes {
             self.mostrar_transmissoes();
         }
@@ -1544,30 +1544,31 @@ mod testes {
         (Motor::novo(cfg, sinal, tx, Default::default(), Default::default(), Arc::new(|| {})), rx)
     }
 
-    /// Alguém transmitindo que chegou há tempo bastante para o app decidir.
-    fn no_ar(m: &mut Motor, id: &str) {
-        m.de_quem_transmite(json!({"t": "sala", "de": id, "quem": "", "no_ar": "Elden Ring"}));
-        m.outros.get_mut(id).unwrap().chegou = Instant::now() - Duration::from_secs(5);
-        m.escolher_a_unica();
-    }
-
     #[test]
-    fn quem_parou_de_assistir_nao_volta_sozinho() {
+    fn so_se_assiste_ao_que_se_escolheu_e_enquanto_durar() {
         let (mut m, _rx) = motor();
-        no_ar(&mut m, "a");
-        assert_eq!(m.outros["a"].escolha, Some(true), "a única transmissão abre sozinha ao entrar");
-        m.tratar(Evento::Assistir("a".into(), false));
-        // Quem transmite some por um tempo e volta, ou reabre o app.
-        for id in ["a", "b"] {
-            m.outros.clear();
-            no_ar(&mut m, id);
-            assert_eq!(m.outros[id].escolha, None);
-        }
-        // Escolher de novo vale como mudar de ideia.
-        m.tratar(Evento::Assistir("b".into(), true));
-        m.outros.clear();
-        no_ar(&mut m, "b");
-        assert_eq!(m.outros["b"].escolha, Some(true));
+        let sala = |m: &mut Motor, id: &str, no_ar: bool| {
+            m.de_quem_transmite(json!({"t": "sala", "de": id, "quem": "Ana", "no_ar": no_ar.then_some("Elden Ring")}));
+            m.outros.get_mut(id).unwrap().chegou -= Duration::from_secs(5);
+            m.cada_segundo(1.0);
+            m.outros[id].escolha
+        };
+        assert_eq!(sala(&mut m, "a", true), None, "a única transmissão não abre sozinha");
+        m.tratar(Evento::Assistir("a".into(), true));
+        assert_eq!(sala(&mut m, "a", true), Some(true));
+        // A rede caiu por um tempo e voltou: a transmissão é a mesma.
+        m.outros.get_mut("a").unwrap().visto -= AUSENCIA;
+        m.cada_segundo(1.0);
+        assert!(m.outros.is_empty());
+        assert_eq!(sala(&mut m, "a", true), Some(true));
+        // Parou e começou outra.
+        assert_eq!(sala(&mut m, "a", false), None);
+        assert_eq!(sala(&mut m, "a", true), None);
+        // O app dela caiu e voltou com outro id, primeiro sem transmitir.
+        m.tratar(Evento::Assistir("a".into(), true));
+        m.outros.get_mut("a").unwrap().visto -= Duration::from_secs(3);
+        sala(&mut m, "b", false);
+        assert_eq!(sala(&mut m, "b", true), None);
     }
 
     #[test]

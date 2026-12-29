@@ -27,7 +27,7 @@ const js = async expression => { const r = await cdp('Runtime.evaluate', {expres
 await cdp('Page.navigate', {url: link});
 await ate(20, 'página da sala', () => js(`typeof fontes==='object'&&!!$('entrar').onsubmit`).catch(() => false));
 await js(`$('nome').value='Robô';$('entrar').requestSubmit()`);
-await ate(40, 'vendo', () => js(`[...fontes.values()].some(f=>f.ligada&&f.v.videoWidth>0)`));
+await ate(40, 'vendo', () => js(`document.querySelector('#escolha button')?.click();[...fontes.values()].some(f=>f.ligada&&f.v.videoWidth>0)`));
 await js(`(()=>{window.f=[...fontes.values()][0];const c=new AudioContext(),an=c.createAnalyser();an.fftSize=8192;an.smoothingTimeConstant=0;c.createMediaStreamSource(f.v.srcObject).connect(an);
   window.db=()=>{const d=new Float32Array(an.frequencyBinCount);an.getFloatFrequencyData(d);const m=hz=>{const i=Math.round(hz*8192/c.sampleRate);return Math.round(Math.max(-200,...d.slice(i-3,i+4)))};return [m(440),m(1000)]};
   const t=document.createElement('canvas');t.width=160;t.height=90;const x=t.getContext('2d',{willReadFrequently:true});
@@ -60,7 +60,7 @@ assert(await js('f.ligada'), 'ninguém pode cair na pausa');
 await cdp('Page.reload'); await dorme(300);
 await ate(20, 'página de novo', () => js(`typeof fontes==='object'&&!!$('entrar').onsubmit`).catch(() => false));
 await js(`$('nome').value='Robô';$('entrar').requestSubmit()`);
-await ate(40, 'imagem para quem chega na pausa', () => js(`[...fontes.values()].some(f=>f.ligada&&f.v.videoWidth>0)`));
+await ate(40, 'imagem para quem chega na pausa', () => js(`document.querySelector('#escolha button')?.click();[...fontes.values()].some(f=>f.ligada&&f.v.videoWidth>0)`));
 await ordem('retomar');
 await ate(5, 'aviso some', () => js(`[...fontes.values()][0].el.querySelector('.pausada').hidden`));
 const falhas = async () => js(`(async()=>{let r;(await [...fontes.values()][0].pc.getStats()).forEach(s=>{if(s.type==='inbound-rtp'&&s.kind==='audio')r=[s.totalSamplesReceived,s.concealedSamples]});return r})()`);
