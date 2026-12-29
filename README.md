@@ -29,8 +29,8 @@ veja `obedecer`). `--atalho <transmitir | pausar | microfone | clipe>` manda a c
 agir; é o que os atalhos do Hyprland chamam (`src/atalhos.rs`).
 
 O pacote da Microsoft Store sai de `windows/msix.py`, sem assinatura (a Store assina), como
-o arquivo `loja-windows` de cada rodada de testes. Antes de enviar, troque os três valores de
-`windows/loja.json` pelos que o Partner Center mostra em "Identidade do produto".
+o arquivo `loja-windows` de cada rodada de testes. O passo a passo
+do envio está em `windows/LOJA.md`.
 
 Não é preciso abrir portas no roteador. A página do espectador (`web/index.html`)
 é publicada em https://cyberhex-chx.github.io/cyberstand/ a cada push. Para usar
@@ -48,8 +48,8 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
 - **Som de uma aba:** para o sistema, o navegador inteiro é um programa só. Uma
   janelinha aberta nele (`src/aba.html`) captura a aba escolhida com
   `getDisplayMedia` e entrega o som ao app por uma porta local (`src/aba.rs`).
-- **Windows:** Windows Graphics Capture e WASAPI process loopback. Ainda não
-  testado em uma máquina real. Na tela inteira, com o Discord aberto e assistindo
+- **Windows:** Windows Graphics Capture e WASAPI process loopback. Já funcionou
+  numa AMD RX 580. Na tela inteira, com o Discord aberto e assistindo
   a alguém, soma o som dos outros programas um a um, porque o Windows só deixa
   excluir um processo.
 - **Envio:** codifica uma vez e manda o mesmo H.264 a cada pessoa por WebRTC.

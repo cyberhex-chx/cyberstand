@@ -1,5 +1,6 @@
 // Assiste a uma sala num navegador Chromium sem janela e confere imagem e som.
 // uso: node navegador.mjs <navegador> <link> [--sem-som]
+// Com CAMERA=1, exige também o verde da câmera de teste no canto.
 import {spawn} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -59,6 +60,15 @@ do {
 } while (!ok && Date.now() - medida < 20000);
 console.log(r.titulo, '|', r.numeros, '|', quadros, 'quadros |', `som falho ${(falho * 100).toFixed(1)}%`);
 console.log(`latência estimada ${estimada?.toFixed(0)} ms, real ${real} ms; leitura mais lenta ${(await js('window.leitura'))?.toFixed(0)} ms`);
+if (process.env.CAMERA) {
+  let cor;
+  for (let i = 0; i < 100 && !(cor && cor[1] > 120 && cor[0] < 90 && cor[2] < 90); i++) {
+    await dorme(100);
+    cor = await js(`(()=>{const v=[...fontes.values()][0].v,t=document.createElement('canvas');t.width=160;t.height=90;const c=t.getContext('2d');c.drawImage(v,0,0,160,90);return [...c.getImageData(142,77,1,1).data]})()`);
+  }
+  console.log('canto da câmera:', cor);
+  ok &&= !!cor && cor[1] > 120 && cor[0] < 90 && cor[2] < 90;
+}
 // Recarregar a página não pode deixar a pessoa duas vezes na sala.
 const gente = await js('pessoas');
 await cdp('Page.reload');

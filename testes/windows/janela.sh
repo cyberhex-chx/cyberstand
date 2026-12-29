@@ -11,3 +11,9 @@ cat mini.txt
 $app --transmitir notepad > j.log 2>&1 &
 ate 30 "no ar" no_ar j.log
 node testes/navegador.mjs "$edge" "$(link j.log)" --sem-som
+# A câmera no canto da janela, pelo caminho de verdade, na placa de vídeo.
+export CYBERSTAND_CONFIG=$RUNNER_TEMP/canto.json
+ajustes "$CYBERSTAND_CONFIG" Canto
+(ate 30 "no ar com câmera" no_ar c.log >&2; echo "camera camera:teste"; sleep 90) | $app --transmitir notepad > c.log 2>&1 &
+ate 40 "câmera ligada" grep 'ordem: camera' c.log
+CAMERA=1 node testes/navegador.mjs "$edge" "$(link c.log)" --sem-som
