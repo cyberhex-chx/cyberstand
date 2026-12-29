@@ -3,9 +3,8 @@
 //! (`aba.html`), onde a pessoa escolhe a aba, e o som chega por uma porta que só
 //! existe neste computador, com um código que só essa janelinha conhece.
 
-use crate::plataforma::{Janela, OPUS, SOM};
+use crate::{mesa::Canal, plataforma::Janela};
 use anyhow::{anyhow, Result};
-use gst::prelude::*;
 use std::{
     io::Read,
     sync::{
@@ -27,7 +26,7 @@ struct Estado {
     codigo: String,
     /// Janela transmitida. Trocar só a qualidade não obriga a escolher de novo.
     janela: String,
-    destino: Option<gst_app::AppSrc>,
+    destino: Option<Arc<Canal>>,
     /// Desde quando não há transmissão querendo o som.
     vago: Option<Instant>,
     visto: Option<Instant>,
@@ -103,7 +102,7 @@ fn responder(mut r: tiny_http::Request) {
                     e.visto = (rota != "fechou").then(Instant::now).or(Some(Instant::now() - SUMIU));
                     e.enviando = matches!(rota, "som" | "enviando");
                     if let Some(d) = e.destino.as_ref().filter(|_| !som.is_empty() && som.len() % 8 == 0) {
-                        let _ = d.push_buffer(gst::Buffer::from_slice(som));
+                        d.empurrar(&som);
                     }
                     204
                 }
@@ -169,9 +168,8 @@ pub fn reabrir(j: &Janela) {
     }
 }
 
-pub fn montar_audio(j: &Janela, parar: Arc<AtomicBool>) -> Result<Option<gst::Bin>> {
-    let bin = gst::parse::bin_from_description(&format!("{SOM} ! {OPUS}"), true)?;
-    let fonte = bin.by_name("som").unwrap().downcast::<gst_app::AppSrc>().unwrap();
+/// Recebe o som da aba até a mesa dispensar o canal.
+pub fn captar(j: &Janela, canal: Arc<Canal>) -> Result<()> {
     let continua = {
         let mut g = ESTADO.lock().unwrap();
         if g.is_none() {
@@ -179,21 +177,19 @@ pub fn montar_audio(j: &Janela, parar: Arc<AtomicBool>) -> Result<Option<gst::Bi
         }
         let e = g.as_mut().unwrap();
         let mesma = e.janela == j.id && e.visto.is_some_and(|v| v.elapsed() < SUMIU);
-        (e.janela, e.destino, e.vago) = (j.id.clone(), Some(fonte.clone()), None);
+        (e.janela, e.destino, e.vago) = (j.id.clone(), Some(canal.clone()), None);
         mesma
     };
     if !continua {
         reabrir(j);
     }
-    std::thread::spawn(move || {
-        while !parar.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        if let Some(e) = ESTADO.lock().unwrap().as_mut().filter(|e| e.destino.as_ref() == Some(&fonte)) {
-            (e.destino, e.vago) = (None, Some(Instant::now()));
-        }
-    });
-    Ok(Some(bin))
+    while !canal.parou() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if let Some(e) = ESTADO.lock().unwrap().as_mut().filter(|e| e.destino.as_ref().is_some_and(|d| Arc::ptr_eq(d, &canal))) {
+        (e.destino, e.vago) = (None, Some(Instant::now()));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -217,14 +213,15 @@ mod testes {
 
     #[test]
     fn so_a_janelinha_certa_entrega_som() {
-        gst::init().unwrap();
-        let parar = Arc::new(AtomicBool::new(false));
-        let bin = montar_audio(&Janela::de_teste(), parar.clone()).unwrap().unwrap();
-        let p = gst::Pipeline::new();
-        let saida = gst_app::AppSink::builder().sync(false).build();
-        p.add_many([bin.upcast_ref::<gst::Element>(), saida.upcast_ref()]).unwrap();
-        bin.link(&saida).unwrap();
-        p.set_state(gst::State::Playing).unwrap();
+        let mesa = crate::mesa::Mesa::default();
+        LIGADO.store(true, Ordering::Relaxed);
+        mesa.no_ar(&Janela::de_teste());
+        let t = Instant::now();
+        while situacao() != Situacao::Esperando {
+            assert!(t.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        LIGADO.store(false, Ordering::Relaxed);
         let (url, codigo) = {
             let e = ESTADO.lock().unwrap();
             let e = e.as_ref().unwrap();
@@ -241,12 +238,10 @@ mod testes {
             assert_eq!(c.post(format!("{url}som")).header("X-Cyberstand", &codigo).send(&som[..]).unwrap().status(), 204);
         }
         assert_eq!(situacao(), Situacao::Enviando);
-        assert!(saida.try_pull_sample(gst::ClockTime::from_seconds(3)).is_some());
         c.post(format!("{url}fechou")).header("X-Cyberstand", &codigo).send_empty().unwrap();
         assert_eq!(situacao(), Situacao::SemJanela);
-        parar.store(true, Ordering::Relaxed);
+        mesa.fora_do_ar();
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(situacao(), Situacao::Desligada);
-        let _ = p.set_state(gst::State::Null);
     }
 }

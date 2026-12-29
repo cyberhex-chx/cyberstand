@@ -1,7 +1,8 @@
 //! Captura no Windows: janela por Windows Graphics Capture e som por WASAPI
 //! process loopback (Windows 10 2004 ou mais novo), tudo em memória D3D11.
 
-use super::{e_discord, elemento, openh264, tamanho_de_saida, OPUS, PONTE, Janela, Miniatura, Qualidade};
+use super::{e_discord, elemento, openh264, tamanho_de_saida, PONTE, Janela, Miniatura, Qualidade};
+use crate::mesa::{Aparelho, Canal, Fonte, Mesa, Oferta, Programa};
 use anyhow::{bail, Result};
 use std::{
     ffi::c_void,
@@ -15,6 +16,8 @@ use windows::{
     core::Interface,
     Win32::{
         Foundation::{CloseHandle, HWND, LPARAM, RECT, TRUE},
+        Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
+        Graphics::Direct3D11::{ID3D11RenderTargetView, ID3D11Texture2D, D3D11_BOX, D3D11_TEXTURE2D_DESC},
         Graphics::Gdi::{
             BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC, GetDIBits, GetMonitorInfoW,
             ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HDC, HMONITOR, MONITORINFO, SRCCOPY,
@@ -22,9 +25,9 @@ use windows::{
         Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
         Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS},
         Media::Audio::{
-            eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+            eCapture, eRender, AudioSessionStateExpired, EDataFlow, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
         },
-        System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED},
+        System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ},
         System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS},
         Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS},
         System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION},
@@ -324,7 +327,7 @@ fn encoders(q: Qualidade) -> Result<Vec<String>> {
     Ok(lista)
 }
 
-pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar: impl FnOnce(String) + Send + 'static) -> Result<gst::Bin> {
+pub fn montar_video(j: &Janela, q: Qualidade, mesa: &Arc<Mesa>, parar: Arc<AtomicBool>, ao_fechar: impl FnOnce(String) + Send + 'static) -> Result<gst::Bin> {
     let id: usize = j.tela().unwrap_or(&j.id).parse()?;
     let tela = j.tela().is_some();
     let existe = move || {
@@ -352,11 +355,14 @@ pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar:
     };
     let (l, a) = tamanho_de_saida((r.right - r.left).max(2) as u32, (r.bottom - r.top).max(2) as u32, q.altura_max);
     // Se a janela mudar de tamanho, a imagem é encaixada com bordas.
+    // Com a câmera no canto há duas conversões a mais, então só entram com ela.
+    let com_camera = mesa.canto.ligado();
+    let (formato, camera) = if com_camera { ("RGBA", CAMERA_POR_CIMA) } else { ("NV12", "") };
     let bin = gst::parse::bin_from_description(
         &format!(
             "{} ! video/x-raw(memory:D3D11Memory),framerate={}/1 ! d3d11convert add-borders=true ! \
-             video/x-raw(memory:D3D11Memory),format=NV12,width={l},height={a},pixel-aspect-ratio=1/1 ! \
-             {PONTE} ! {}",
+             video/x-raw(memory:D3D11Memory),format={formato},width={l},height={a},pixel-aspect-ratio=1/1 ! \
+             {PONTE} ! {camera} {}",
             elemento(
                 "d3d11screencapturesrc",
                 &[
@@ -372,11 +378,16 @@ pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar:
         ),
         true,
     )?;
+    if com_camera {
+        desenhar_camera(&bin, mesa);
+    }
     let b = bin.clone();
+    // Numa janela parada, a câmera não pode andar aos trancos.
+    let espera = if com_camera { 33 } else { 100 };
     std::thread::Builder::new().name("captura".into()).spawn(move || {
         use gst::prelude::*;
         let origem = b.by_name("origem").unwrap();
-        super::repetir(&b, || {
+        super::repetir(&b, espera, || {
             let cursor = super::CURSOR.load(Ordering::Relaxed);
             if origem.property::<bool>("show-cursor") != cursor {
                 origem.set_property("show-cursor", cursor);
@@ -390,8 +401,39 @@ pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar:
     Ok(bin)
 }
 
-/// Programas com som aberto agora, menos o Discord e nós.
-fn com_som() -> std::collections::BTreeSet<u32> {
+/// O desenho muda a imagem recebida. A conversão antes dele garante que não seja
+/// a que a `PONTE` guarda para repetir.
+const CAMERA_POR_CIMA: &str = "d3d11convert ! video/x-raw(memory:D3D11Memory),format=BGRA ! d3d11overlay name=camera ! \
+    d3d11convert ! video/x-raw(memory:D3D11Memory),format=NV12 !";
+
+fn desenhar_camera(bin: &gst::Bin, mesa: &Arc<Mesa>) {
+    use gst::prelude::*;
+    let mesa = mesa.clone();
+    bin.by_name("camera").unwrap().connect("draw", false, move |v| {
+        // O elemento já segura a placa para nós durante a chamada.
+        let alvo = v[2].get::<gst::glib::Pointer>().unwrap_or(std::ptr::null_mut());
+        let desenhou = unsafe { ID3D11RenderTargetView::from_raw_borrowed(&alvo) }.map(|alvo| desenhar(alvo, &mesa));
+        if let Some(Err(e)) = &desenhou {
+            crate::anotar!("câmera no canto: {e}");
+        }
+        Some(matches!(desenhou, Some(Ok(true))).to_value())
+    });
+}
+
+fn desenhar(alvo: &ID3D11RenderTargetView, mesa: &Mesa) -> windows::core::Result<bool> {
+    unsafe {
+        let imagem: ID3D11Texture2D = alvo.GetResource()?.cast()?;
+        let mut d = D3D11_TEXTURE2D_DESC::default();
+        imagem.GetDesc(&mut d);
+        let Some((q, x, y)) = mesa.canto.agora(d.Width, d.Height) else { return Ok(false) };
+        let onde = D3D11_BOX { left: x, top: y, front: 0, right: x + q.largura, bottom: y + q.altura, back: 1 };
+        alvo.GetDevice()?.GetImmediateContext()?.UpdateSubresource(&imagem, 0, Some(&onde), q.pixels.as_ptr() as *const c_void, q.largura * 4, 0);
+    }
+    Ok(true)
+}
+
+/// Programas com som aberto agora.
+fn sessoes() -> std::collections::BTreeSet<u32> {
     let ler = || -> windows::core::Result<std::collections::BTreeSet<u32>> {
         let mut v = std::collections::BTreeSet::new();
         unsafe {
@@ -413,22 +455,71 @@ fn com_som() -> std::collections::BTreeSet<u32> {
         Ok(v)
     };
     let mut v = ler().unwrap_or_default();
+    v.retain(|p| *p != 0 && *p != std::process::id());
+    v
+}
+
+/// Sem o Discord, nem nós.
+fn com_som() -> std::collections::BTreeSet<u32> {
     let processos = processos();
-    let eu = std::process::id();
-    v.retain(|p| *p != 0 && *p != eu && processos.get(p).is_some_and(|(_, nome)| !e_discord(nome)));
+    let mut v = sessoes();
+    v.retain(|p| processos.get(p).is_some_and(|(_, nome)| !e_discord(nome)));
+    sem_filhos(v, &processos)
+}
+
+type Processos = std::collections::BTreeMap<u32, (u32, String)>;
+
+fn sem_filhos(mut v: std::collections::BTreeSet<u32>, processos: &Processos) -> std::collections::BTreeSet<u32> {
     // A captura inclui os filhos; um filho listado à parte sairia dobrado.
     let todos = v.clone();
-    v.retain(|p| {
-        let (mut atual, mut voltas) = (*p, 0);
-        while let Some((pai, _)) = processos.get(&atual).filter(|_| voltas < 32) {
-            if todos.contains(pai) {
-                return false;
-            }
-            (atual, voltas) = (*pai, voltas + 1);
-        }
-        true
-    });
+    v.retain(|p| !pais(*p, processos).iter().any(|pai| todos.contains(pai)));
     v
+}
+
+fn pais(pid: u32, processos: &Processos) -> Vec<u32> {
+    let mut v = vec![];
+    let mut atual = pid;
+    while let Some((pai, _)) = processos.get(&atual).filter(|(pai, _)| v.len() < 32 && *pai != atual) {
+        v.push(*pai);
+        atual = *pai;
+    }
+    v
+}
+
+fn aparelhos(fluxo: EDataFlow) -> windows::core::Result<Vec<Aparelho>> {
+    let mut v = vec![];
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let lista: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let todos = lista.EnumAudioEndpoints(fluxo, DEVICE_STATE_ACTIVE)?;
+        for i in 0..todos.GetCount()? {
+            let a = todos.Item(i)?;
+            let id = a.GetId()?;
+            let texto = id.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(id.0 as *const c_void));
+            let nome = a.OpenPropertyStore(STGM_READ).and_then(|p| p.GetValue(&PKEY_Device_FriendlyName)).map(|n| n.to_string()).unwrap_or_default();
+            v.push(Aparelho { nome: if nome.is_empty() { "Aparelho sem nome".into() } else { nome }, id: texto });
+        }
+    }
+    v.sort_by_key(|a| (a.nome.to_lowercase(), a.id.clone()));
+    Ok(v)
+}
+
+/// Aparelhos e programas com som aberto agora. `j` já entra por conta própria.
+pub fn oferta_de_som(j: Option<&Janela>) -> Result<Oferta> {
+    let processos = processos();
+    let nossa = j.map(|j| j.pid).filter(|p| *p != 0);
+    let mut com = sessoes();
+    com.retain(|p| processos.contains_key(p) && nossa.is_none_or(|n| *p != n && !pais(*p, &processos).contains(&n)));
+    let mut programas: Vec<Programa> = sem_filhos(com, &processos).into_iter().map(|pid| Programa { pid, nome: nome_do_processo(pid).unwrap_or_else(|| processos[&pid].1.clone()) }).collect();
+    programas.sort_by_key(|p| (p.nome.to_lowercase(), p.pid));
+    Ok(Oferta { programas, saidas: aparelhos(eRender)?, microfones: aparelhos(eCapture)? })
+}
+
+/// Som atrasa quando o jogo ocupa o processador inteiro.
+pub fn pressa() {
+    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
 }
 
 /// O que capturar quando a transmissão é a tela inteira.
@@ -460,47 +551,90 @@ impl Som {
     }
 }
 
-pub fn montar_audio(j: &Janela, parar: Arc<AtomicBool>, refazer: impl Fn() + Send + 'static) -> Result<Option<gst::Bin>> {
-    let captura = |modo: &str, pid: u32| {
-        format!(
-            "wasapi2src loopback=true loopback-mode={modo}-process-tree loopback-target-pid={pid} low-latency=true ! \
-             queue max-size-time=100000000 leaky=downstream ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2"
-        )
-    };
-    let fonte = if j.tela().is_some() {
-        let som = Som::agora();
-        crate::anotar!("áudio: {som:?}");
-        let d = match &som {
-            Som::TudoMenos(pid) => captura("exclude", *pid),
-            Som::Soma(pids) => {
-                // O silêncio mantém o som correndo mesmo sem programa nenhum.
-                let mut d = "audiomixer name=soma ! audio/x-raw,rate=48000,channels=2 \
-                    audiotestsrc is-live=true wave=silence ! audio/x-raw,rate=48000,channels=2 ! soma. "
-                    .to_string();
-                for p in pids {
-                    d += &format!("{} ! soma. ", captura("include", *p));
-                }
-                d
-            }
-        };
-        std::thread::spawn(move || {
-            while !parar.load(Ordering::Relaxed) {
-                if !som.serve_para(&Som::agora()) {
-                    return refazer();
-                }
-                std::thread::sleep(std::time::Duration::from_millis(500));
-            }
-        });
-        d
-    } else {
-        captura("include", j.pid)
-    };
+const CRU: &str = "audio/x-raw,format=F32LE,rate=48000,channels=2,layout=interleaved";
+
+/// Leva o som de `fonte` à mesa enquanto `vale`.
+fn tocar(fonte: &str, canal: &Arc<Canal>, vale: impl Fn() -> bool) -> Result<()> {
+    use gst::prelude::*;
     // Na soma, a cadeia que segue o misturador precisa vir junto dele.
+    const FIM: &str = "appsink name=mesa sync=false async=false";
     let d = match fonte.split_once(" audiotestsrc ") {
-        Some((mistura, ramos)) => format!("{} ! {OPUS} audiotestsrc {ramos}", mistura.trim_end()),
-        None => format!("{fonte} ! {OPUS}"),
+        Some((mistura, ramos)) => format!("{} ! audioconvert ! {CRU} ! {FIM} audiotestsrc {ramos}", mistura.trim_end()),
+        None => format!("{fonte} ! audioconvert ! {CRU} ! {FIM}"),
     };
-    Ok(Some(gst::parse::bin_from_description(&d, true)?))
+    let p = gst::parse::launch(&d)?.downcast::<gst::Pipeline>().map_err(|_| anyhow::anyhow!("pipeline"))?;
+    let c = canal.clone();
+    p.by_name("mesa").unwrap().downcast::<gst_app::AppSink>().unwrap().set_callbacks(
+        gst_app::AppSinkCallbacks::builder()
+            .new_sample(move |s| {
+                let s = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                if let Some(m) = s.buffer().and_then(|b| b.map_readable().ok()) {
+                    c.empurrar(&m);
+                    c.problema(None);
+                }
+                Ok(gst::FlowSuccess::Ok)
+            })
+            .build(),
+    );
+    let mut r = p.set_state(gst::State::Playing).map(|_| ()).map_err(|_| anyhow::anyhow!("não abriu"));
+    while !canal.parou() && vale() {
+        let espera = gst::ClockTime::from_mseconds(200);
+        if let Some(gst::MessageView::Error(e)) = p.bus().unwrap().timed_pop_filtered(espera, &[gst::MessageType::Error]).as_ref().map(|m| m.view()) {
+            r = Err(anyhow::anyhow!("{}", e.error()));
+        }
+        if r.is_err() {
+            break;
+        }
+    }
+    let _ = p.set_state(gst::State::Null);
+    r
+}
+
+/// Leva o som de uma fonte à mesa até ela dispensar o canal.
+pub fn captar(f: &Fonte, j: &Janela, canal: Arc<Canal>) -> Result<()> {
+    const AJUSTE: &str = "low-latency=true ! queue max-size-time=100000000 leaky=downstream ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2";
+    let processo = |modo: &str, pid: u32| format!("wasapi2src loopback=true loopback-mode={modo}-process-tree loopback-target-pid={pid} {AJUSTE}");
+    let aparelho = |extra: &str, id: &str| {
+        let id = if id.is_empty() { String::new() } else { format!("device=\"{id}\"") };
+        format!("wasapi2src {extra} {id} {AJUSTE}")
+    };
+    while !canal.parou() {
+        let r = match f {
+            Fonte::Escolhida if j.tela().is_some() => {
+                let som = Som::agora();
+                crate::anotar!("áudio: {som:?}");
+                let d = match &som {
+                    Som::TudoMenos(pid) => processo("exclude", *pid),
+                    Som::Soma(pids) => {
+                        // O silêncio mantém o som correndo mesmo sem programa nenhum.
+                        let mut d = "audiomixer name=soma ! audio/x-raw,rate=48000,channels=2 \
+                            audiotestsrc is-live=true wave=silence ! audio/x-raw,rate=48000,channels=2 ! soma. "
+                            .to_string();
+                        for p in pids {
+                            d += &format!("{} ! soma. ", processo("include", *p));
+                        }
+                        d
+                    }
+                };
+                tocar(&d, &canal, || som.serve_para(&Som::agora()))
+            }
+            Fonte::Escolhida => tocar(&processo("include", j.pid), &canal, || true),
+            Fonte::Programa(pid) => tocar(&processo("include", *pid), &canal, || true),
+            Fonte::Aparelho(id) => tocar(&aparelho("loopback=true", id), &canal, || true),
+            Fonte::Microfone(id) => tocar(&aparelho("", id), &canal, || true),
+        };
+        if let Err(e) = r {
+            canal.problema(Some(format!("{e:#}")));
+            // Um aparelho desligado pode voltar.
+            for _ in 0..20 {
+                if canal.parou() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// O programa não tem console no Windows; sem isto um erro ao abrir seria mudo.
@@ -512,6 +646,72 @@ pub fn mostrar_erro(texto: &str) {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    /// O trecho de verdade, em Direct3D: o verde da câmera só no canto escolhido,
+    /// e sem estragar a imagem que a `PONTE` guarda.
+    #[test]
+    fn camera_aparece_no_canto_na_gpu() {
+        use gst::prelude::*;
+        gst::init().unwrap();
+        let mesa = Arc::new(Mesa::default());
+        crate::canto::testes::verde(&mesa.canto, 640, 360);
+        let bin = gst::parse::bin_from_description(
+            &format!(
+                "videotestsrc is-live=true num-buffers=1 pattern=red ! video/x-raw,format=RGBA,width=640,height=360,framerate=30/1 ! d3d11upload ! {PONTE} ! \
+                 {CAMERA_POR_CIMA} d3d11convert ! video/x-raw(memory:D3D11Memory),format=RGBA ! d3d11download ! video/x-raw,format=RGBA"
+            ),
+            true,
+        )
+        .unwrap();
+        desenhar_camera(&bin, &mesa);
+        let p = gst::Pipeline::new();
+        let saida = gst_app::AppSink::builder().sync(false).max_buffers(1).drop(true).build();
+        p.add_many([bin.upcast_ref::<gst::Element>(), saida.upcast_ref()]).unwrap();
+        bin.link(&saida).unwrap();
+        let parar = Arc::new(AtomicBool::new(false));
+        let (b, pr) = (bin.clone(), parar.clone());
+        let fio = std::thread::spawn(move || crate::plataforma::repetir(&b, 33, || !pr.load(Ordering::Relaxed)));
+        p.set_state(gst::State::Playing).unwrap();
+        let ponto = |x: usize, y: usize| {
+            let s = (0..4).map(|_| saida.try_pull_sample(gst::ClockTime::from_seconds(10)).expect("sem imagem")).last().unwrap();
+            let passo = gst_video::VideoInfo::from_caps(s.caps().unwrap()).unwrap().stride()[0] as usize;
+            let m = s.buffer().unwrap().map_readable().unwrap();
+            let i = y * passo + x * 4;
+            [m[i], m[i + 1], m[i + 2]]
+        };
+        let verde = |c: [u8; 3]| c[1] > 180 && c[0] < 80 && c[2] < 80;
+        let vermelho = |c: [u8; 3]| c[0] > 180 && c[1] < 80;
+        assert!(verde(ponto(570, 310)), "{:?}", ponto(570, 310));
+        assert!(vermelho(ponto(570, 40)) && vermelho(ponto(60, 310)));
+        // Só um quadro foi capturado: se o desenho o tivesse mudado, sobraria rastro.
+        mesa.canto.mudar_lugar(crate::canto::Lugar { lado: crate::canto::Lado::CimaEsquerda, ..Default::default() });
+        assert!(verde(ponto(60, 40)) && vermelho(ponto(570, 310)));
+        parar.store(true, Ordering::Relaxed);
+        fio.join().unwrap();
+        p.set_state(gst::State::Null).unwrap();
+    }
+
+    #[test]
+    fn lista_o_que_pode_ir_no_som() {
+        // O computador do teste pode não ter aparelho nenhum, mas a consulta vale.
+        let o = oferta_de_som(None).unwrap();
+        println!("{o:?}");
+        assert!(o.saidas.iter().chain(&o.microfones).all(|a| !a.id.is_empty()));
+    }
+
+    #[test]
+    fn microfone_ausente_vira_aviso_e_nao_derruba_nada() {
+        gst::init().unwrap();
+        let mesa = Mesa::default();
+        let id = "{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}";
+        mesa.mudar(|e| (e.mic_ligado, e.microfone) = (true, id.into()));
+        mesa.no_ar(&Janela { id: "camera:x".into(), ..Default::default() });
+        let t = std::time::Instant::now();
+        while mesa.ler(&Fonte::Microfone(id.into())).unwrap().problema.is_none() {
+            assert!(t.elapsed().as_secs() < 10);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
 
     #[test]
     fn le_o_nome_gravado_no_executavel() {

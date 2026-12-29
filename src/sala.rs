@@ -15,6 +15,7 @@ use crate::{
     assistir::{Espelho, Imagem, Recepcao},
     config::{Broker, Config},
     latencia::Medidor,
+    mesa::{Fonte, Mesa},
     espectador::{Espectador, Medicao},
     plataforma::{self, Janela, Qualidade},
     sinal::{copia_na_sala, Direcao, Sinal},
@@ -48,6 +49,8 @@ pub enum Evento {
     Refazer(u64),
     Transmitir(Janela, Qualidade),
     Parar,
+    /// Congela a imagem e cala o som, sem desconectar ninguém.
+    Pausar(bool),
     NovoLink(Config),
     Nome(String),
     /// Entra na sala de um link; `None` volta para a própria.
@@ -77,6 +80,8 @@ pub struct Transmissao {
     pub id: String,
     pub quem: String,
     pub app: String,
+    /// Quem transmite pausou.
+    pub pausada: bool,
     pub vendo: bool,
     pub ligada: bool,
     pub imagem: Option<Arc<Imagem>>,
@@ -95,6 +100,8 @@ pub struct Painel {
     pub minha: Option<Transmissao>,
     pub no_ar: Option<Janela>,
     pub com_audio: bool,
+    /// Imagem parada e sem som, por escolha nossa.
+    pub pausada: bool,
     pub pessoas: Vec<Pessoa>,
     pub kbps: u32,
     pub fps: f32,
@@ -122,6 +129,7 @@ struct Outro {
     nome: String,
     copia: String,
     no_ar: Option<String>,
+    pausada: bool,
     chegou: Instant,
     visto: Instant,
     stun: String,
@@ -196,7 +204,7 @@ struct Captura {
 }
 
 impl Captura {
-    fn nova(j: &Janela, q: Qualidade, n: u64, relogio: &gst::Clock, base: gst::ClockTime, plateia: &Plateia, reflexo: &Reflexo, tx: &Sender<Evento>) -> Result<(Self, bool)> {
+    fn nova(j: &Janela, q: Qualidade, n: u64, relogio: &gst::Clock, base: gst::ClockTime, plateia: &Plateia, reflexo: &Reflexo, mesa: &Arc<Mesa>, tx: &Sender<Evento>) -> Result<Self> {
         let pipeline = gst::Pipeline::new();
         pipeline.use_clock(Some(relogio));
         pipeline.set_start_time(gst::ClockTime::NONE);
@@ -208,15 +216,18 @@ impl Captura {
         let t = tx.clone();
         let teste = j.id == plataforma::TESTE;
         let vb = if teste {
-            plataforma::video_de_teste(q)?
+            plataforma::video_de_teste(q, mesa)?
         } else if j.e_camera() {
             plataforma::montar_camera(j, q)?
         } else {
-            plataforma::montar_video(j, q, parar.clone(), move |m| {
+            plataforma::montar_video(j, q, mesa, parar.clone(), move |m| {
                 let _ = t.send(Evento::Fim(n, m));
             })?
         };
         let encoder = vb.by_name("enc");
+        if let Some(p) = encoder.as_ref().and_then(|e| e.static_pad("sink")) {
+            congelar_na_pausa(&p, mesa);
+        }
         let parse = gst::ElementFactory::make("h264parse").build()?;
         let (dm, rl) = (demora.clone(), relogio.clone());
         let (pl, rf, qd, t) = (plateia.clone(), reflexo.clone(), quadros.clone(), tx.clone());
@@ -251,41 +262,28 @@ impl Captura {
         pipeline.add_many([vb.upcast_ref(), &parse, saida.upcast_ref::<gst::Element>()])?;
         gst::Element::link_many([vb.upcast_ref(), &parse, saida.upcast_ref::<gst::Element>()])?;
 
-        // Sem áudio ainda dá para transmitir; o painel mostra a falta.
-        let audio = if crate::aba::vale_para(j) || (teste && crate::aba::LIGADO.load(Ordering::Relaxed)) {
-            crate::aba::montar_audio(j, parar.clone())
-        } else if teste { plataforma::audio_de_teste(parar.clone()) } else if j.e_camera() { Ok(None) } else {
-            let t = tx.clone();
-            plataforma::montar_audio(j, parar.clone(), move || {
-                let _ = t.send(Evento::Refazer(n));
-            })
-        };
-        let audio = audio.unwrap_or_else(|e| {
-            anotar!("áudio indisponível: {e:#}");
-            None
-        });
-        let com_audio = audio.is_some();
-        if let Some(ab) = audio {
-            let pl = plateia.clone();
-            let sink = gst_app::AppSink::builder()
-                .sync(false)
-                .async_(false)
-                .callbacks(
-                    gst_app::AppSinkCallbacks::builder()
-                        .new_sample(move |s| {
-                            let s = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+        // O som vem sempre da mesa, que decide o que entra nele.
+        let ab = gst::parse::bin_from_description(&format!("{} ! {}", plataforma::SOM, plataforma::OPUS), true)?;
+        let pl = plateia.clone();
+        let sink = gst_app::AppSink::builder()
+            .sync(false)
+            .async_(false)
+            .callbacks(
+                gst_app::AppSinkCallbacks::builder()
+                    .new_sample(move |s| {
+                        let s = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
                         let Some(s) = em_tempo_corrido(s) else { return Ok(gst::FlowSuccess::Ok) };
-                            for e in pl.read().unwrap().iter() {
-                                e.enviar_audio(&s);
-                            }
-                            Ok(gst::FlowSuccess::Ok)
-                        })
-                        .build(),
-                )
-                .build();
-            pipeline.add_many([ab.upcast_ref(), sink.upcast_ref::<gst::Element>()])?;
-            ab.link(&sink)?;
-        }
+                        for e in pl.read().unwrap().iter() {
+                            e.enviar_audio(&s);
+                        }
+                        Ok(gst::FlowSuccess::Ok)
+                    })
+                    .build(),
+            )
+            .build();
+        pipeline.add_many([ab.upcast_ref(), sink.upcast_ref::<gst::Element>()])?;
+        ab.link(&sink)?;
+        mesa.misturar(ab.by_name("som").unwrap().downcast().unwrap(), parar.clone())?;
 
         let t = tx.clone();
         let camera = j.e_camera();
@@ -299,7 +297,7 @@ impl Captura {
         });
         let c = Self { pipeline, encoder, saida, parar, quadros, demora, q, kbps: q.kbps };
         c.pipeline.set_state(gst::State::Playing).map_err(|_| anyhow!(if camera { CAMERA_OCUPADA } else { "não foi possível iniciar a captura" }))?;
-        Ok((c, com_audio))
+        Ok(c)
     }
 
     fn pedir_chave(&self) {
@@ -319,6 +317,42 @@ impl Captura {
             e.set_property("vbv-buffer-size", kbps * 5 / 2 / self.q.fps);
         }
     }
+}
+
+/// Na pausa, todo quadro vira o primeiro dela. O codificador continua correndo,
+/// então quem entra nesse meio-tempo também recebe a imagem parada.
+fn congelar_na_pausa(entrada: &gst::Pad, mesa: &Arc<Mesa>) {
+    let (mesa, preso) = (mesa.clone(), Mutex::new(None::<(gst::Buffer, Option<gst::Caps>)>));
+    // Captura remontada no meio da pausa: até o primeiro quadro seria novidade.
+    let fechada = AtomicBool::new(mesa.pausada());
+    entrada.add_probe(gst::PadProbeType::BUFFER, move |pad, i| {
+        let mut preso = preso.lock().unwrap();
+        if !mesa.pausada() {
+            *preso = None;
+            fechada.store(false, Ordering::Relaxed);
+            return gst::PadProbeReturn::Ok;
+        }
+        if fechada.load(Ordering::Relaxed) {
+            return gst::PadProbeReturn::Drop;
+        }
+        let Some(b) = i.buffer_mut() else { return gst::PadProbeReturn::Ok };
+        let caps = pad.current_caps();
+        match &*preso {
+            None => *preso = Some((b.clone(), caps)),
+            Some((p, c)) if *c == caps => {
+                let mut n = p.copy();
+                let r = n.make_mut();
+                r.set_pts(b.pts());
+                r.set_dts(b.dts());
+                r.set_duration(b.duration());
+                *b = n;
+            }
+            // A janela mudou de tamanho: a imagem guardada não serve mais, e a
+            // nova não pode aparecer. Quem assiste fica com a última.
+            Some(_) => return gst::PadProbeReturn::Drop,
+        }
+        gst::PadProbeReturn::Ok
+    });
 }
 
 impl Drop for Captura {
@@ -363,6 +397,7 @@ impl Regulador {
 pub struct Sala {
     pub tx: Sender<Evento>,
     pub painel: Arc<Mutex<Painel>>,
+    pub mesa: Arc<Mesa>,
     fio: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -375,9 +410,13 @@ impl Sala {
         crate::aba::LIGADO.store(cfg.som_da_aba, Ordering::Relaxed);
         crate::endereco::vigiar(&cfg.stun);
         let sinal = ligar_sinal(&cfg.segredo, &cfg.brokers, 0, &tx)?;
-        let (t, p) = (tx.clone(), painel.clone());
-        let fio = std::thread::Builder::new().name("sala".into()).spawn(move || Motor::novo(cfg, sinal, t, p, avisar).rodar(rx))?;
-        Ok(Self { tx, painel, fio: Some(fio) })
+        let mesa = Arc::new(Mesa::default());
+        mesa.canto.mudar_lugar(cfg.canto);
+        mesa.mudar(|e| e.microfone = cfg.microfone.clone());
+        mesa.mudar_volume(&Fonte::Microfone(cfg.microfone.clone()), cfg.microfone_volume as f32 / 100.0);
+        let (t, p, m) = (tx.clone(), painel.clone(), mesa.clone());
+        let fio = std::thread::Builder::new().name("sala".into()).spawn(move || Motor::novo(cfg, sinal, t, p, m, avisar).rodar(rx))?;
+        Ok(Self { tx, painel, mesa, fio: Some(fio) })
     }
 }
 
@@ -418,6 +457,7 @@ struct Motor {
     sinal: Sinal,
     tx: Sender<Evento>,
     painel: Arc<Mutex<Painel>>,
+    mesa: Arc<Mesa>,
     presentes: HashMap<String, Presente>,
     plateia: Plateia,
     reflexo: Reflexo,
@@ -444,7 +484,7 @@ struct Motor {
 }
 
 impl Motor {
-    fn novo(cfg: Config, sinal: Sinal, tx: Sender<Evento>, painel: Arc<Mutex<Painel>>, avisar: Arc<dyn Fn() + Send + Sync>) -> Self {
+    fn novo(cfg: Config, sinal: Sinal, tx: Sender<Evento>, painel: Arc<Mutex<Painel>>, mesa: Arc<Mesa>, avisar: Arc<dyn Fn() + Send + Sync>) -> Self {
         let relogio = gst::SystemClock::obtain();
         let base = relogio.time();
         let copia = copia_na_sala(&cfg.copia, &cfg.segredo);
@@ -464,6 +504,7 @@ impl Motor {
             sinal,
             tx,
             painel,
+            mesa,
             presentes: HashMap::new(),
             plateia: Default::default(),
             reflexo: Default::default(),
@@ -618,6 +659,16 @@ impl Motor {
             }
             Evento::Transmitir(j, q) => self.transmitir(j, q),
             Evento::Parar => self.parar(),
+            Evento::Pausar(sim) => {
+                if self.captura.is_some() && self.mesa.pausada() != sim {
+                    anotar!("{}", if sim { "transmissão pausada" } else { "transmissão retomada" });
+                    self.mesa.pausar(sim);
+                    self.painel.lock().unwrap().pausada = sim;
+                    self.quer_chave = true;
+                    self.anunciar("");
+                    (self.avisar)();
+                }
+            }
             Evento::NovoLink(cfg) => {
                 self.cfg = cfg;
                 if let Err(e) = self.trocar_de_sala(None) {
@@ -630,12 +681,22 @@ impl Motor {
 
     fn transmitir(&mut self, j: Janela, q: Qualidade) {
         let estava = self.captura.take().is_some();
+        // Quem troca o que transmite quer que o novo apareça.
+        if self.painel.lock().unwrap().no_ar.as_ref().is_some_and(|a| a.id != j.id) {
+            self.mesa.pausar(false);
+            self.painel.lock().unwrap().pausada = false;
+        }
+        if j.e_camera() {
+            self.mesa.canto.desligar();
+        }
         self.geracao += 1;
         self.regulador = Regulador::novo(q.kbps);
-        let r = Captura::nova(&j, q, self.geracao, &self.relogio, self.base, &self.plateia, &self.reflexo, &self.tx);
+        let r = Captura::nova(&j, q, self.geracao, &self.relogio, self.base, &self.plateia, &self.reflexo, &self.mesa, &self.tx);
         let mut p = self.painel.lock().unwrap();
         match r {
-            Ok((c, com_audio)) => {
+            Ok(c) => {
+                self.mesa.no_ar(&j);
+                let com_audio = self.mesa.tem_som();
                 let encoder = c.encoder.as_ref().and_then(|e| e.factory()).map(|f| f.name().to_string());
                 anotar!("transmitindo {} ({}), {}p {} fps {} kbps, {}, som {com_audio}", j.nome(), if j.tela().is_some() { j.app.as_str() } else { "janela" }, q.altura_max, q.fps, q.kbps, encoder.unwrap_or_default());
                 self.captura = Some(c);
@@ -645,7 +706,9 @@ impl Motor {
             }
             Err(e) => {
                 anotar!("não foi possível transmitir: {e:#}");
+                self.mesa.fora_do_ar();
                 p.no_ar = None;
+                p.pausada = false;
                 p.aviso = Some(format!("{e:#}"));
             }
         }
@@ -670,7 +733,11 @@ impl Motor {
         if self.captura.take().is_some() {
             (self.tocar)(Aviso::Encerrei);
         }
-        self.painel.lock().unwrap().no_ar = None;
+        self.mesa.fora_do_ar();
+        {
+            let mut p = self.painel.lock().unwrap();
+            (p.no_ar, p.pausada) = (None, false);
+        }
         self.refletir();
         self.anunciar("");
     }
@@ -700,10 +767,13 @@ impl Motor {
 
     /// Só o nome do app vai para a sala; o título da janela pode ser íntimo.
     fn anunciar(&self, para: &str) {
-        let app = self.painel.lock().unwrap().no_ar.as_ref().map(|j| j.nome().to_string());
+        let (app, pausa) = {
+            let p = self.painel.lock().unwrap();
+            (p.no_ar.as_ref().map(|j| j.nome().to_string()), p.pausada)
+        };
         self.falar(
             para,
-            json!({"t": "sala", "v": 3, "c": self.copia, "quem": self.nome(), "no_ar": app, "gente": self.presentes.len(), "stun": crate::endereco::stun(&self.cfg.stun), "turn": self.cfg.turn}),
+            json!({"t": "sala", "v": 3, "c": self.copia, "quem": self.nome(), "no_ar": app, "pausa": pausa, "gente": self.presentes.len(), "stun": crate::endereco::stun(&self.cfg.stun), "turn": self.cfg.turn}),
         );
     }
 
@@ -891,6 +961,7 @@ impl Motor {
                     nome: String::new(),
                     copia: copia.clone(),
                     no_ar: None,
+                    pausada: false,
                     chegou: agora,
                     visto: agora,
                     stun: String::new(),
@@ -916,6 +987,7 @@ impl Motor {
                     anotar!("{} {} transmitir", curto(&id), if no_ar { "começou a" } else { "parou de" });
                 }
                 o.nome = Some(limpo(&v["quem"], 24)).filter(|n| !n.is_empty()).unwrap_or_else(|| SEM_NOME.into());
+                o.pausada = v["pausa"].as_bool().unwrap_or(false);
                 o.no_ar = v["no_ar"].as_str().map(|_| limpo(&v["no_ar"], 60));
                 o.stun = limpo(&v["stun"], 200);
                 o.turn = limpo(&v["turn"], 300);
@@ -1030,6 +1102,7 @@ impl Motor {
                     id: id.clone(),
                     quem: o.nome.clone(),
                     app: o.no_ar.clone()?,
+                    pausada: o.pausada,
                     vendo: o.escolha == Some(true),
                     ligada: o.ligada,
                     imagem: o.recepcao.as_ref().map(|r| r.imagem.clone()),
@@ -1144,6 +1217,9 @@ impl Motor {
     }
 
     fn cada_segundo(&mut self, dt: f32) {
+        if self.captura.is_some() {
+            self.painel.lock().unwrap().com_audio = self.mesa.tem_som();
+        }
         if self.na_sala.is_none() && self.sinal.conectados() > 0 {
             self.na_sala = Some(Instant::now());
         }
@@ -1228,12 +1304,41 @@ impl Motor {
 mod testes {
     use super::*;
 
+    /// Bolinha que anda: na pausa os quadros saem todos iguais, e param de sair se
+    /// a captura for remontada, para nada novo aparecer.
+    #[test]
+    fn pausa_congela_a_imagem() {
+        gst::init().unwrap();
+        let mesa = Arc::new(Mesa::default());
+        let montar = || {
+            let p = gst::parse::launch("videotestsrc is-live=true pattern=ball ! video/x-raw,format=GRAY8,width=64,height=64,framerate=60/1 ! identity name=i ! appsink name=s sync=false").unwrap().downcast::<gst::Pipeline>().unwrap();
+            congelar_na_pausa(&p.by_name("i").unwrap().static_pad("sink").unwrap(), &mesa);
+            p.set_state(gst::State::Playing).unwrap();
+            let s = p.by_name("s").unwrap().downcast::<gst_app::AppSink>().unwrap();
+            (p, s)
+        };
+        let quadro = |s: &gst_app::AppSink| s.try_pull_sample(gst::ClockTime::from_mseconds(700)).map(|a| (a.buffer().unwrap().pts().unwrap(), a.buffer().unwrap().map_readable().unwrap().to_vec()));
+        let (p, s) = montar();
+        assert!(quadro(&s).unwrap().1 != quadro(&s).unwrap().1);
+        mesa.pausar(true);
+        while s.try_pull_sample(gst::ClockTime::ZERO).is_some() {}
+        quadro(&s);
+        let (a, b) = (quadro(&s).unwrap(), quadro(&s).unwrap());
+        assert!(a.1 == b.1 && a.0 < b.0, "mesma imagem, com o tempo correndo");
+        let _ = p.set_state(gst::State::Null);
+        let (p, s) = montar();
+        assert!(quadro(&s).is_none());
+        mesa.pausar(false);
+        assert!(quadro(&s).unwrap().1 != quadro(&s).unwrap().1);
+        let _ = p.set_state(gst::State::Null);
+    }
+
     fn motor() -> (Motor, Receiver<Evento>) {
         gst::init().unwrap();
         let (tx, rx) = channel();
         let cfg = Config { stun: String::new(), brokers: vec![], ..Default::default() };
         let sinal = ligar_sinal(&crate::config::novo_segredo(), &[], 0, &tx).unwrap();
-        (Motor::novo(cfg, sinal, tx, Default::default(), Arc::new(|| {})), rx)
+        (Motor::novo(cfg, sinal, tx, Default::default(), Default::default(), Arc::new(|| {})), rx)
     }
 
     /// Alguém transmitindo que chegou há tempo bastante para o app decidir.

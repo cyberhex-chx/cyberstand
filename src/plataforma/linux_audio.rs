@@ -1,20 +1,19 @@
-//! Áudio isolado do app (ou do computador inteiro, menos o Discord): um nó de captura nosso no PipeWire, ligado às saídas
-//! de som dos processos da janela. As ligações são extras, então o jogador
-//! continua ouvindo normalmente. Sons criados no meio da partida entram sozinhos.
+//! Som no Linux: um nó de captura nosso no PipeWire para cada fonte. O de um app
+//! (ou do computador inteiro, menos o Discord) é ligado às saídas de som dos
+//! processos dele; as ligações são extras, então o jogador continua ouvindo
+//! normalmente, e sons criados no meio da partida entram sozinhos. O de um
+//! aparelho é ligado pelo próprio sistema.
 
-use super::{e_discord, Janela, OPUS, SOM};
+use super::{e_discord, Janela};
+use crate::mesa::{Aparelho, Canal, Fonte, Oferta, Programa};
 use anyhow::Result;
-use gst::prelude::*;
 use pipewire as pw;
 use pw::{properties::properties, spa, types::ObjectType};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     rc::Rc,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    sync::Arc,
     time::Duration,
 };
 
@@ -25,13 +24,18 @@ struct Porta {
 }
 
 /// Quais programas entram no som da transmissão.
-#[derive(Clone, Copy)]
+#[derive(Clone, PartialEq)]
 enum Filtro {
     /// Só os descendentes deste processo.
     App(u32),
     /// O computador inteiro, exceto o Discord e as transmissões que assistimos
     /// aqui, que voltariam como eco para a sala.
     MenosDiscord,
+    /// Um programa escolhido na lista, sem o que ele tiver aberto.
+    Programa(u32),
+    /// Tudo que sai pelo aparelho; vazio é o padrão.
+    Saida(String),
+    Microfone(String),
 }
 
 #[derive(Default)]
@@ -40,6 +44,7 @@ struct Saida {
     pid: Option<u32>,
     /// Nomes que o programa deu a si mesmo no PipeWire.
     nomes: String,
+    apelido: String,
     /// Filtros e loopbacks repetem o som de outros programas; na captura do
     /// computador inteiro ele sairia dobrado, e com o Discord dentro.
     derivada: bool,
@@ -63,6 +68,8 @@ struct Grafo {
     saidas: HashMap<u32, Saida>,
     portas: HashMap<u32, Porta>,
     ligacoes: HashMap<(u32, u32), pw::link::Link>,
+    /// Aparelhos, e se tocam (ou gravam) som.
+    aparelhos: HashMap<u32, (bool, bool, Aparelho)>,
     /// Proxies e listeners precisam viver enquanto o objeto existir.
     vivos: HashMap<u32, Box<dyn std::any::Any>>,
 }
@@ -113,31 +120,101 @@ fn lados(canal: &str) -> (bool, bool) {
     }
 }
 
-/// Bin que produz Opus só com o som do app dono da janela.
-pub fn montar_audio(j: &Janela, parar: Arc<AtomicBool>, _refazer: impl Fn() + Send + 'static) -> Result<Option<gst::Bin>> {
-    let filtro = match j.pid {
-        _ if j.tela().is_some() => Filtro::MenosDiscord,
-        0 => return Ok(None),
-        pid => Filtro::App(raiz_do_app(pid)),
-    };
-    let bin = gst::parse::bin_from_description(&format!("{SOM} ! {OPUS}"), true)?;
-    let fonte = bin.by_name("som").unwrap().downcast::<gst_app::AppSrc>().unwrap();
-    std::thread::Builder::new().name("audio".into()).spawn(move || {
-        if let Err(e) = rodar(filtro, fonte, parar) {
-            crate::anotar!("áudio: {e:#}");
-        }
-    })?;
-    Ok(Some(bin))
+/// O processo que representa um programa: o `reaper` nos jogos da Steam; nos
+/// demais, o primeiro da família com o mesmo executável.
+fn raiz_do_programa(pid: u32) -> u32 {
+    let r = raiz_do_app(pid);
+    if r != pid || pai_e_nome(pid).is_some_and(|(_, n)| n == "reaper") {
+        return r;
+    }
+    let exe = |p: u32| std::fs::read_link(format!("/proc/{p}/exe")).ok();
+    let (mut atual, nosso) = (pid, exe(pid));
+    while let Some((pai, _)) = pai_e_nome(atual).filter(|(pai, _)| *pai > 1 && nosso.is_some() && exe(*pai) == nosso) {
+        atual = pai;
+    }
+    atual
 }
 
-fn ligar(core: &pw::core::CoreRc, g: &mut Grafo, meu: u32, filtro: Filtro, cache: &mut HashMap<u32, bool>) {
+fn nome_do_programa(raiz: u32, no_pipewire: &str) -> String {
+    if processo_e_discord(raiz) {
+        return "Discord".into();
+    }
+    let linha = std::fs::read(format!("/proc/{raiz}/cmdline")).unwrap_or_default();
+    let linha = String::from_utf8_lossy(&linha);
+    if let Some(n) = linha.split('\0').find_map(|a| a.strip_prefix("AppId=")) {
+        return super::nomes::do_app_id(&format!("steam_app_{n}"));
+    }
+    let exe = std::fs::read_link(format!("/proc/{raiz}/exe")).unwrap_or_default();
+    let arquivo = exe.file_name().unwrap_or_default().to_string_lossy();
+    let arquivo = arquivo.trim_end_matches(" (deleted)").trim_end_matches("-bin");
+    // Estes só hospedam o programa de verdade.
+    let hospeda = ["python", "electron", "wine", "java", "node", "bwrap", "perl"].iter().any(|h| arquivo.starts_with(h));
+    let nome = if (hospeda && !no_pipewire.trim().is_empty()) || arquivo.is_empty() { no_pipewire } else { arquivo };
+    let mut letras = nome.trim().chars();
+    letras.next().map(|c| c.to_uppercase().chain(letras).collect()).unwrap_or_else(|| "Programa sem nome".into())
+}
+
+/// Leva o som de uma fonte à mesa até ela dispensar o canal.
+pub fn captar(f: &Fonte, j: &Janela, canal: Arc<Canal>) -> Result<()> {
+    let filtro = match f {
+        Fonte::Escolhida if j.tela().is_some() => Filtro::MenosDiscord,
+        Fonte::Escolhida => Filtro::App(raiz_do_app(j.pid)),
+        Fonte::Programa(pid) => Filtro::Programa(*pid),
+        Fonte::Aparelho(id) => Filtro::Saida(id.clone()),
+        Fonte::Microfone(id) => Filtro::Microfone(id.clone()),
+    };
+    rodar(filtro, canal)
+}
+
+/// Aparelhos e programas com som aberto agora. `j` já entra por conta própria.
+pub fn oferta_de_som(j: Option<&Janela>) -> Result<Oferta> {
+    pw::init();
+    let laco = pw::main_loop::MainLoopRc::new(None)?;
+    let contexto = pw::context::ContextRc::new(&laco, None)?;
+    let core = contexto.connect_rc(None)?;
+    let registro = core.get_registry_rc()?;
+    let grafo = Rc::new(RefCell::new(Grafo::default()));
+    let _ouvinte = observar(&registro, &grafo);
+    // A primeira volta traz a lista; a segunda, os detalhes de cada item.
+    for _ in 0..2 {
+        let pedido = core.sync(0)?;
+        let l = laco.clone();
+        let _fim = core.add_listener_local().done(move |id, n| if id == pw::core::PW_ID_CORE && n == pedido { l.quit() }).register();
+        let l = laco.clone();
+        let limite = laco.loop_().add_timer(move |_| l.quit());
+        let _ = limite.update_timer(Some(Duration::from_secs(2)), None);
+        laco.run();
+    }
+    let g = grafo.borrow();
+    let nossa = j.filter(|j| j.pid != 0).map(|j| raiz_do_app(j.pid));
+    let mut programas: Vec<Programa> = vec![];
+    for s in g.saidas.values().filter(|s| s.conhecida && !s.derivada) {
+        let Some(pid) = s.pid.or_else(|| s.cliente.and_then(|c| g.pid_do_cliente.get(&c).copied())) else { continue };
+        let raiz = raiz_do_programa(pid);
+        if pid != std::process::id() && nossa.is_none_or(|n| !descende_de(pid, n)) && !programas.iter().any(|p| p.pid == raiz) {
+            programas.push(Programa { pid: raiz, nome: nome_do_programa(raiz, &s.apelido) });
+        }
+    }
+    programas.sort_by_key(|p| (p.nome.to_lowercase(), p.pid));
+    let aparelhos = |toca: bool| {
+        let mut v: Vec<Aparelho> = g.aparelhos.values().filter(|a| if toca { a.0 } else { a.1 }).map(|a| a.2.clone()).collect();
+        v.sort_by_key(|a| (a.nome.to_lowercase(), a.id.clone()));
+        v
+    };
+    Ok(Oferta { programas, saidas: aparelhos(true), microfones: aparelhos(false) })
+}
+
+fn ligar(core: &pw::core::CoreRc, g: &mut Grafo, meu: u32, filtro: &Filtro, cache: &mut HashMap<u32, bool>) {
     let mut desejadas = HashSet::new();
     for (no, saida) in &g.saidas {
         let pid = saida.pid.or_else(|| saida.cliente.and_then(|c| g.pid_do_cliente.get(&c).copied()));
         // Sem PID ainda não dá para saber de quem é o som; a próxima volta decide.
         let Some(pid) = pid else { continue };
         let entra = match filtro {
-            Filtro::App(raiz) => *cache.entry(pid).or_insert_with(|| descende_de(pid, raiz)),
+            Filtro::App(raiz) => *cache.entry(pid).or_insert_with(|| descende_de(pid, *raiz)),
+            Filtro::Programa(raiz) => saida.conhecida && !saida.derivada && *cache.entry(pid).or_insert_with(|| raiz_do_programa(pid) == *raiz),
+            // Estes o sistema liga.
+            Filtro::Saida(_) | Filtro::Microfone(_) => false,
             Filtro::MenosDiscord => {
                 saida.conhecida && !saida.derivada && !e_discord(&saida.nomes) && pid != std::process::id() && !*cache.entry(pid).or_insert_with(|| processo_e_discord(pid))
             }
@@ -173,67 +250,10 @@ fn ligar(core: &pw::core::CoreRc, g: &mut Grafo, meu: u32, filtro: Filtro, cache
     }
 }
 
-fn rodar(filtro: Filtro, fonte: gst_app::AppSrc, parar: Arc<AtomicBool>) -> Result<()> {
-    pw::init();
-    let laco = pw::main_loop::MainLoopRc::new(None)?;
-    let contexto = pw::context::ContextRc::new(&laco, None)?;
-    let core = contexto.connect_rc(None)?;
-    let registro = core.get_registry_rc()?;
-    let grafo = Rc::new(RefCell::new(Grafo::default()));
-
-    let fluxo = pw::stream::StreamRc::new(
-        core.clone(),
-        "cyberstand",
-        properties! {
-            *pw::keys::MEDIA_TYPE => "Audio",
-            *pw::keys::MEDIA_CATEGORY => "Capture",
-            *pw::keys::NODE_NAME => "cyberstand",
-            *pw::keys::NODE_LATENCY => "480/48000",
-            *pw::keys::NODE_AUTOCONNECT => "false",
-        },
-    )?;
-    let _ouvinte_fluxo = fluxo
-        .add_local_listener_with_user_data(fonte)
-        .process(|f, fonte| {
-            let Some(mut b) = f.dequeue_buffer() else { return };
-            let Some(d) = b.datas_mut().first_mut() else { return };
-            let (ini, tam) = (d.chunk().offset() as usize, d.chunk().size() as usize);
-            if let Some(bytes) = d.data().and_then(|x| x.get(ini..ini + tam)) {
-                if !bytes.is_empty() {
-                    let _ = fonte.push_buffer(gst::Buffer::from_slice(bytes.to_vec()));
-                }
-            }
-        })
-        .register()?;
-
-    let mut info = spa::param::audio::AudioInfoRaw::new();
-    info.set_format(spa::param::audio::AudioFormat::F32LE);
-    info.set_rate(48000);
-    info.set_channels(2);
-    let mut pos = [0; spa::param::audio::MAX_CHANNELS];
-    pos[0] = spa::sys::SPA_AUDIO_CHANNEL_FL;
-    pos[1] = spa::sys::SPA_AUDIO_CHANNEL_FR;
-    info.set_position(pos);
-    let pod = spa::pod::serialize::PodSerializer::serialize(
-        std::io::Cursor::new(Vec::new()),
-        &spa::pod::Value::Object(spa::pod::Object {
-            type_: spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
-            id: spa::param::ParamType::EnumFormat.as_raw(),
-            properties: info.into(),
-        }),
-    )
-    .map_err(|e| anyhow::anyhow!("formato de áudio: {e:?}"))?
-    .0
-    .into_inner();
-    fluxo.connect(
-        spa::utils::Direction::Input,
-        None,
-        pw::stream::StreamFlags::MAP_BUFFERS | pw::stream::StreamFlags::RT_PROCESS,
-        &mut [spa::pod::Pod::from_bytes(&pod).unwrap()],
-    )?;
-
+/// Mantém o grafo em dia com o que existe no PipeWire.
+fn observar(registro: &pw::registry::RegistryRc, grafo: &Rc<RefCell<Grafo>>) -> pw::registry::Listener {
     let (g1, g2, reg) = (grafo.clone(), grafo.clone(), registro.downgrade());
-    let _ouvinte_registro = registro
+    registro
         .add_listener_local()
         .global(move |o| {
             let Some(p) = o.props else { return };
@@ -267,11 +287,20 @@ fn rodar(filtro: Filtro, fonte: gst_app::AppSrc, parar: Arc<AtomicBool>) -> Resu
                             let Some(s) = g.saidas.get_mut(&id) else { return };
                             s.pid = p.get("application.process.id").and_then(|v| v.parse().ok()).or(s.pid);
                             s.nomes = nomes(p);
+                            s.apelido = p.get("application.name").unwrap_or_default().into();
                             s.conhecida = true;
                             s.derivada = p.get("node.link-group").is_some() || s.nomes.to_lowercase().contains("easyeffects");
                         })
                         .register();
                     g1.borrow_mut().vivos.insert(o.id, Box::new((l, n)));
+                }
+                ObjectType::Node => {
+                    let classe = p.get("media.class").unwrap_or_default();
+                    let (toca, grava) = (classe == "Audio/Sink" || classe == "Audio/Duplex", classe.starts_with("Audio/Source") || classe == "Audio/Duplex");
+                    if let Some(id) = p.get("node.name").filter(|_| toca || grava) {
+                        let nome = p.get("node.description").or_else(|| p.get("node.nick")).unwrap_or(id).to_string();
+                        g1.borrow_mut().aparelhos.insert(o.id, (toca, grava, Aparelho { id: id.into(), nome }));
+                    }
                 }
                 ObjectType::Port => {
                     let Some(no) = p.get("node.id").and_then(|v| v.parse().ok()) else { return };
@@ -296,22 +325,96 @@ fn rodar(filtro: Filtro, fonte: gst_app::AppSrc, parar: Arc<AtomicBool>) -> Resu
                 g.pid_do_cliente.remove(&id);
                 g.saidas.remove(&id);
                 g.portas.remove(&id);
+                g.aparelhos.remove(&id);
                 g.vivos.remove(&id)
             };
             drop(removido);
         })
-        .register();
+        .register()
+}
+
+fn rodar(filtro: Filtro, canal: Arc<Canal>) -> Result<()> {
+    pw::init();
+    let laco = pw::main_loop::MainLoopRc::new(None)?;
+    let contexto = pw::context::ContextRc::new(&laco, None)?;
+    let core = contexto.connect_rc(None)?;
+    let registro = core.get_registry_rc()?;
+    let grafo = Rc::new(RefCell::new(Grafo::default()));
+
+    let aparelho = match &filtro {
+        Filtro::Saida(id) | Filtro::Microfone(id) => Some(id.as_str()),
+        _ => None,
+    };
+    let mut propriedades = properties! {
+        *pw::keys::MEDIA_TYPE => "Audio",
+        *pw::keys::MEDIA_CATEGORY => "Capture",
+        *pw::keys::NODE_NAME => "cyberstand",
+        *pw::keys::NODE_LATENCY => "480/48000",
+        *pw::keys::NODE_AUTOCONNECT => if aparelho.is_some() { "true" } else { "false" },
+    };
+    if matches!(filtro, Filtro::Saida(_)) {
+        propriedades.insert("stream.capture.sink", "true");
+    }
+    if let Some(id) = aparelho.filter(|id| !id.is_empty()) {
+        propriedades.insert("target.object", id);
+        // Desligado o aparelho, esperar por ele: outro microfone que a pessoa
+        // não escolheu não pode entrar no lugar.
+        propriedades.insert("node.dont-fallback", "true");
+        propriedades.insert("node.linger", "true");
+    }
+    let fluxo = pw::stream::StreamRc::new(core.clone(), "cyberstand", propriedades)?;
+    let _ouvinte_fluxo = fluxo
+        .add_local_listener_with_user_data(canal.clone())
+        .process(|f, canal| {
+            let Some(mut b) = f.dequeue_buffer() else { return };
+            let Some(d) = b.datas_mut().first_mut() else { return };
+            let (ini, tam) = (d.chunk().offset() as usize, d.chunk().size() as usize);
+            if let Some(bytes) = d.data().and_then(|x| x.get(ini..ini + tam)) {
+                canal.empurrar(bytes);
+            }
+        })
+        .register()?;
+
+    let mut info = spa::param::audio::AudioInfoRaw::new();
+    info.set_format(spa::param::audio::AudioFormat::F32LE);
+    info.set_rate(48000);
+    info.set_channels(2);
+    let mut pos = [0; spa::param::audio::MAX_CHANNELS];
+    pos[0] = spa::sys::SPA_AUDIO_CHANNEL_FL;
+    pos[1] = spa::sys::SPA_AUDIO_CHANNEL_FR;
+    info.set_position(pos);
+    let pod = spa::pod::serialize::PodSerializer::serialize(
+        std::io::Cursor::new(Vec::new()),
+        &spa::pod::Value::Object(spa::pod::Object {
+            type_: spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
+            id: spa::param::ParamType::EnumFormat.as_raw(),
+            properties: info.into(),
+        }),
+    )
+    .map_err(|e| anyhow::anyhow!("formato de áudio: {e:?}"))?
+    .0
+    .into_inner();
+    fluxo.connect(
+        spa::utils::Direction::Input,
+        None,
+        pw::stream::StreamFlags::MAP_BUFFERS
+            | pw::stream::StreamFlags::RT_PROCESS
+            | if aparelho.is_some() { pw::stream::StreamFlags::AUTOCONNECT } else { pw::stream::StreamFlags::empty() },
+        &mut [spa::pod::Pod::from_bytes(&pod).unwrap()],
+    )?;
+
+    let _ouvinte_registro = observar(&registro, &grafo);
 
     let (l, f, g) = (laco.clone(), fluxo.clone(), grafo.clone());
     let relogio = laco.loop_().add_timer(move |_| {
-        if parar.load(Ordering::Relaxed) {
+        if canal.parou() {
             l.quit();
             return;
         }
         let meu = f.node_id();
         if meu != u32::MAX {
             // O cache dura uma volta: PIDs são reciclados pelo sistema.
-            ligar(&core, &mut g.borrow_mut(), meu, filtro, &mut HashMap::new());
+            ligar(&core, &mut g.borrow_mut(), meu, &filtro, &mut HashMap::new());
         }
     });
     let _ = relogio.update_timer(Some(Duration::from_millis(50)), Some(Duration::from_millis(250)));

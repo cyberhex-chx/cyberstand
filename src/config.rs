@@ -49,6 +49,10 @@ pub struct Config {
     pub sons_volume: u32,
     /// Navegadores vão só com o som da aba escolhida.
     pub som_da_aba: bool,
+    /// Microfone preferido; vazio é o padrão do sistema. Só abre quando a pessoa liga.
+    pub microfone: String,
+    pub microfone_volume: u32,
+    pub canto: crate::canto::Lugar,
     /// Mostrar a atividade no Discord. Desligado até a pessoa pedir.
     pub discord: bool,
     /// Com o link da sala num botão, visível para quem vê o perfil dela.
@@ -137,6 +141,9 @@ impl Default for Config {
             sons: true,
             sons_volume: 100,
             som_da_aba: false,
+            microfone: String::new(),
+            microfone_volume: 100,
+            canto: Default::default(),
             discord: false,
             discord_entrar: true,
             recentes: vec![],

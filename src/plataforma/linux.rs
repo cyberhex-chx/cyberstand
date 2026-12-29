@@ -2,6 +2,7 @@
 //! janela direto para um DMABuf nosso, que vai ao encoder sem passar pela CPU.
 
 use super::{elemento, tamanho_de_saida, Janela, Miniatura, Qualidade, TELA};
+use crate::mesa::Mesa;
 use anyhow::{anyhow, bail, Context, Result};
 use gst::prelude::*;
 use gst_allocators::prelude::*;
@@ -61,7 +62,10 @@ use wayland_protocols_hyprland::toplevel_mapping::v1::client::{
     },
 };
 
-pub use super::linux_audio::montar_audio;
+pub use super::linux_audio::{captar, oferta_de_som};
+
+/// O PipeWire já trata as threads de som; a mesa não precisa de prioridade.
+pub fn pressa() {}
 
 /// Quadros em voo: um sendo capturado, um retido para repetição e o resto
 /// dentro do encoder.
@@ -640,21 +644,22 @@ fn encoder(q: Qualidade, gl: bool) -> Result<String> {
 }
 
 /// Bin que produz H.264 da janela. `parar` encerra a thread de captura.
-pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar: impl FnOnce(String) + Send + 'static) -> Result<gst::Bin> {
+pub fn montar_video(j: &Janela, q: Qualidade, mesa: &Arc<Mesa>, parar: Arc<AtomicBool>, ao_fechar: impl FnOnce(String) + Send + 'static) -> Result<gst::Bin> {
     let bin = gst::parse::bin_from_description(
         &format!(
             "appsrc name=fonte is-live=true format=time do-timestamp=true max-buffers=2 leaky-type=downstream ! \
              glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=RGBA ! glcolorscale ! \
-             capsfilter name=tamanho ! glcolorconvert ! {}",
+             capsfilter name=tamanho ! {CAMERA_POR_CIMA} ! glcolorconvert ! {}",
             encoder(q, true)?
         ),
         true,
     )?;
     let fonte = bin.by_name("fonte").unwrap().downcast::<gst_app::AppSrc>().unwrap();
     let tamanho = bin.by_name("tamanho").unwrap();
-    let id = j.id.clone();
+    desenhar_camera(&bin, mesa);
+    let (id, mesa) = (j.id.clone(), mesa.clone());
     std::thread::Builder::new().name("captura".into()).spawn(move || {
-        let motivo = match capturar(&id, q, &fonte, &tamanho, &parar) {
+        let motivo = match capturar(&id, q, &fonte, &tamanho, &mesa, &parar) {
             Ok(()) if id.starts_with(TELA) => "o monitor foi desligado".to_string(),
             Ok(()) => "a janela foi fechada".to_string(),
             Err(e) => format!("captura interrompida: {e:#}"),
@@ -666,7 +671,23 @@ pub fn montar_video(j: &Janela, q: Qualidade, parar: Arc<AtomicBool>, ao_fechar:
     Ok(bin)
 }
 
-fn capturar(id: &str, q: Qualidade, fonte: &gst_app::AppSrc, tamanho: &gst::Element, parar: &AtomicBool) -> Result<()> {
+/// Desenha a câmera sobre a imagem, ainda na GPU. Sem câmera, os quadros passam
+/// intactos.
+const CAMERA_POR_CIMA: &str = "overlaycomposition name=camera ! gloverlaycompositor ! video/x-raw(memory:GLMemory),format=RGBA";
+
+fn desenhar_camera(bin: &gst::Bin, mesa: &Arc<Mesa>) {
+    let mesa = mesa.clone();
+    bin.by_name("camera").unwrap().connect("draw", false, move |v| {
+        let camada = || {
+            let caps = v[1].get::<gst::Sample>().ok()?.caps_owned()?;
+            let s = caps.structure(0)?;
+            mesa.canto.camada(s.get::<i32>("width").ok()? as u32, s.get::<i32>("height").ok()? as u32)
+        };
+        Some(camada().to_value())
+    });
+}
+
+fn capturar(id: &str, q: Qualidade, fonte: &gst_app::AppSrc, tamanho: &gst::Element, mesa: &Mesa, parar: &AtomicBool) -> Result<()> {
     let mut s = Sessao::abrir()?;
     let qh = s.fila.handle();
     let origem = s.origem(id)?;
@@ -732,7 +753,9 @@ fn capturar(id: &str, q: Qualidade, fonte: &gst_app::AppSrc, tamanho: &gst::Elem
         f.capture();
         s.e.situacao = Situacao::Aguardando;
         loop {
-            let chegou = s.esperar(Instant::now() + REPETIR_APOS, |e| e.situacao != Situacao::Aguardando || e.encerrada)?;
+            // Com a câmera no canto, ela não pode andar aos trancos.
+            let espera = if mesa.canto.ligado() { REPETIR_APOS / 3 } else { REPETIR_APOS };
+            let chegou = s.esperar(Instant::now() + espera, |e| e.situacao != Situacao::Aguardando || e.encerrada)?;
             if chegou || parar.load(Ordering::Relaxed) {
                 break;
             }
@@ -762,4 +785,44 @@ fn capturar(id: &str, q: Qualidade, fonte: &gst_app::AppSrc, tamanho: &gst::Elem
         s.e.situacao = Situacao::Ocioso;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    /// O trecho de verdade, na GPU: sem câmera a imagem passa intacta; com ela, o
+    /// verde aparece só no canto escolhido.
+    #[test]
+    fn camera_aparece_no_canto_na_gpu() {
+        gst::init().unwrap();
+        let mesa = Arc::new(Mesa::default());
+        crate::canto::testes::verde(&mesa.canto, 640, 360);
+        let p = gst::parse::launch(
+            &format!("gltestsrc is-live=true pattern=red ! video/x-raw(memory:GLMemory),format=RGBA,width=640,height=360,framerate=30/1 ! {CAMERA_POR_CIMA} ! \
+             gldownload ! appsink name=saida sync=false"),
+        )
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        desenhar_camera(p.upcast_ref(), &mesa);
+        let saida = p.by_name("saida").unwrap().downcast::<gst_app::AppSink>().unwrap();
+        p.set_state(gst::State::Playing).unwrap();
+        let ponto = |x: usize, y: usize| {
+            let s = (0..4).map(|_| saida.try_pull_sample(gst::ClockTime::from_seconds(10)).expect("sem imagem; há OpenGL aqui?")).last().unwrap();
+            let m = s.buffer().unwrap().map_readable().unwrap();
+            let i = (y * 640 + x) * 4;
+            [m[i], m[i + 1], m[i + 2]]
+        };
+        let verde = |c: [u8; 3]| c[1] > 200 && c[0] < 60 && c[2] < 60;
+        let vermelho = |c: [u8; 3]| c[0] > 200 && c[1] < 60;
+        // Embaixo à direita, onde ela começa.
+        assert!(verde(ponto(570, 310)), "{:?}", [(570, 310), (60, 40), (320, 180), (514, 300)].map(|(x, y)| ponto(x, y)));
+        assert!(vermelho(ponto(570, 40)) && vermelho(ponto(60, 310)) && vermelho(ponto(638, 358)));
+        mesa.canto.mudar_lugar(crate::canto::Lugar { lado: crate::canto::Lado::CimaEsquerda, ..Default::default() });
+        assert!(verde(ponto(60, 40)) && vermelho(ponto(570, 310)));
+        mesa.canto.desligar();
+        assert!(vermelho(ponto(60, 40)));
+        p.set_state(gst::State::Null).unwrap();
+    }
 }

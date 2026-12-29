@@ -1,7 +1,8 @@
-//! Câmeras: listar e transmitir uma delas, igual nos dois sistemas. Só a imagem;
-//! o microfone nunca é aberto.
+//! Câmeras: listar e transmitir uma delas, sozinha ou no canto da imagem, igual
+//! nos dois sistemas. Só a imagem: o som dela nunca é aberto por aqui.
 
 use super::{codificar_da_memoria, tamanho_de_saida, Janela, Qualidade};
+use crate::canto::Quadro;
 use anyhow::{anyhow, bail, Result};
 use gst::prelude::*;
 
@@ -124,6 +125,67 @@ fn montar(camera: gst::Element, f: &Formato, q: Qualidade) -> Result<gst::Bin> {
         bail!("a câmera recusou o formato que ela mesma anunciou");
     }
     Ok(bin)
+}
+
+/// BGRA na memória comum, que os dois sistemas sabem desenhar por cima do resto.
+pub fn formato_do_canto(tamanho: Option<(u32, u32)>) -> gst::Caps {
+    let c = gst::Caps::builder("video/x-raw").field("format", "BGRA").field("pixel-aspect-ratio", gst::Fraction::new(1, 1));
+    match tamanho {
+        Some((l, a)) => c.field("width", l as i32).field("height", a as i32).build(),
+        None => c.build(),
+    }
+}
+
+/// Abre a câmera para o canto da imagem. O elemento `tamanho` regula o que sai.
+pub fn camera_do_canto(j: &Janela, chegou: impl Fn(Quadro) + Send + 'static, falhou: impl Fn(String) + Send + Sync + 'static) -> Result<gst::Pipeline> {
+    let (camera, f) = if j.id == CAMERA_DE_TESTE {
+        (gst::parse::bin_from_description("videotestsrc is-live=true pattern=green ! video/x-raw,format=I420,width=640,height=480,framerate=30/1 ! jpegenc", true)?.upcast(), SIMULADA)
+    } else {
+        let d = dispositivos().into_iter().find(|d| id(d) == j.id).ok_or_else(|| anyhow!("a câmera não está mais ligada"))?;
+        let f = melhor(&formatos(&d.caps().unwrap_or_else(gst::Caps::new_empty)), Qualidade { altura_max: 720, fps: 30, kbps: 0 }).ok_or_else(|| anyhow!("a câmera não oferece um formato conhecido"))?;
+        (d.create_element(Some("camera"))?, f)
+    };
+    let p = gst::parse::launch(&format!(
+        "capsfilter name=formato caps=\"{},width={},height={},framerate={}/{}\" ! queue max-size-buffers=1 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
+         {} videoconvert ! videoscale ! capsfilter name=tamanho ! appsink name=saida sync=false max-buffers=1 drop=true",
+        if f.jpeg { "image/jpeg" } else { "video/x-raw" },
+        f.largura,
+        f.altura,
+        f.fps.numer(),
+        f.fps.denom(),
+        if f.jpeg { "jpegdec !" } else { "" },
+    ))?
+    .downcast::<gst::Pipeline>()
+    .map_err(|_| anyhow!("pipeline"))?;
+    p.by_name("tamanho").unwrap().set_property("caps", formato_do_canto(None));
+    p.by_name("saida").unwrap().downcast::<gst_app::AppSink>().unwrap().set_callbacks(
+        gst_app::AppSinkCallbacks::builder()
+            .new_sample(move |s| {
+                let s = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                let (Some(b), Some(i)) = (s.buffer(), s.caps().and_then(|c| gst_video::VideoInfo::from_caps(c).ok())) else { return Ok(gst::FlowSuccess::Ok) };
+                let Ok(m) = b.map_readable() else { return Ok(gst::FlowSuccess::Ok) };
+                let (l, passo) = (i.width() as usize * 4, i.stride()[0] as usize);
+                let pixels = m.chunks(passo).take(i.height() as usize).flat_map(|x| &x[..l]).copied().collect();
+                if let Ok(q) = Quadro::novo(pixels, i.width(), i.height()) {
+                    chegou(q);
+                }
+                Ok(gst::FlowSuccess::Ok)
+            })
+            .build(),
+    );
+    p.add(&camera)?;
+    camera.link(&p.by_name("formato").unwrap())?;
+    p.bus().unwrap().set_sync_handler(move |_, m| {
+        if let gst::MessageView::Error(e) = m.view() {
+            falhou(format!("{} ({:?})", e.error(), e.debug()));
+        }
+        gst::BusSyncReply::Drop
+    });
+    if p.set_state(gst::State::Playing).is_err() {
+        let _ = p.set_state(gst::State::Null);
+        bail!("não abriu");
+    }
+    Ok(p)
 }
 
 const SIMULADA: Formato = Formato { jpeg: true, largura: 640, altura: 480, fps: gst::Fraction::new_raw(30, 1) };

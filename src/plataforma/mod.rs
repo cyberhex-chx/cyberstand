@@ -1,7 +1,7 @@
 //! O que muda entre sistemas: listar janelas, capturar uma delas na GPU e
 //! capturar só o áudio do processo dono dela.
 //!
-//! Cada sistema exporta `listar`, `montar_video` e `montar_audio`.
+//! Cada sistema exporta `listar`, `montar_video`, `captar` e `oferta_de_som`.
 
 use std::{
     sync::{
@@ -152,21 +152,21 @@ pub const PONTE: &str = "appsink name=capturado sync=false async=false max-buffe
 /// Windows só entrega quadros quando a janela muda; sem isto, quem entra com o
 /// jogo parado nunca recebe um quadro-chave. Bloqueia até `continua` negar.
 #[cfg(any(windows, test))]
-pub fn repetir(bin: &gst::Bin, mut continua: impl FnMut() -> bool) {
+pub fn repetir(bin: &gst::Bin, espera_ms: u64, mut continua: impl FnMut() -> bool) {
     use gst::prelude::*;
     let capturado = bin.by_name("capturado").unwrap().downcast::<gst_app::AppSink>().unwrap();
     let repetidor = bin.by_name("repetidor").unwrap().downcast::<gst_app::AppSrc>().unwrap();
     let mut ultimo: Option<gst::Buffer> = None;
     while continua() {
         let antes = Instant::now();
-        if let Some(a) = capturado.try_pull_sample(gst::ClockTime::from_mseconds(100)) {
+        if let Some(a) = capturado.try_pull_sample(gst::ClockTime::from_mseconds(espera_ms)) {
             if repetidor.caps() != a.caps_owned() {
                 repetidor.set_caps(a.caps_owned().as_ref());
             }
             ultimo = a.buffer_owned();
         } else {
             // Antes de o pipeline iniciar, a espera acima retorna na hora.
-            std::thread::sleep(Duration::from_millis(100).saturating_sub(antes.elapsed()));
+            std::thread::sleep(Duration::from_millis(espera_ms).saturating_sub(antes.elapsed()));
         }
         if let Some(b) = &ultimo {
             // Cópia rasa sem carimbo: o repetidor data com a hora do envio.
@@ -232,7 +232,7 @@ pub fn openh264(q: Qualidade) -> anyhow::Result<String> {
     Ok(format!("videoconvert ! video/x-raw,format=I420 ! {e}"))
 }
 
-pub fn video_de_teste(q: Qualidade) -> anyhow::Result<gst::Bin> {
+pub fn video_de_teste(q: Qualidade, mesa: &Arc<crate::mesa::Mesa>) -> anyhow::Result<gst::Bin> {
     use gst::prelude::*;
     let tem = |n: &str| gst::ElementFactory::find(n).is_some();
     let enc = if tem("nvh264enc") {
@@ -247,10 +247,14 @@ pub fn video_de_teste(q: Qualidade) -> anyhow::Result<gst::Bin> {
         &format!("videotestsrc is-live=true pattern=ball ! video/x-raw,format=NV12,width={l},height={a},framerate={}/1 ! identity name=relogio ! {enc}", q.fps),
         true,
     )?;
-    let info = gst_video::VideoInfo::builder(gst_video::VideoFormat::Nv12, l, a).build()?;
+    let (info, mesa) = (gst_video::VideoInfo::builder(gst_video::VideoFormat::Nv12, l, a).build()?, mesa.clone());
     bin.by_name("relogio").unwrap().static_pad("src").unwrap().add_probe(gst::PadProbeType::BUFFER, move |_, i| {
         if let Some(b) = i.buffer_mut() {
-            crate::latencia::escrever_relogio(b.make_mut(), &info);
+            let b = b.make_mut();
+            if let (Some(c), Ok(mut f)) = (mesa.canto.camada(l, a), gst_video::VideoFrameRef::from_buffer_ref_writable(b, &info)) {
+                let _ = c.blend(&mut f);
+            }
+            crate::latencia::escrever_relogio(b, &info);
         }
         gst::PadProbeReturn::Ok
     });
@@ -262,38 +266,9 @@ pub fn video_de_teste(q: Qualidade) -> anyhow::Result<gst::Bin> {
 /// milissegundos, o navegador estica e corta o som para compensar.
 pub const OPUS: &str = "audioconvert ! opusenc perfect-timestamp=true bitrate=160000 audio-type=restricted-lowdelay frame-size=10";
 
-/// Entrada de som cru empurrado pelo app em blocos, como o PipeWire entrega.
-pub const SOM: &str = "appsrc name=som is-live=true format=time do-timestamp=true max-time=100000000 leaky-type=downstream \
+/// Entrada de som cru, em blocos já datados pela mesa.
+pub const SOM: &str = "appsrc name=som is-live=true format=time max-time=100000000 leaky-type=downstream \
     caps=audio/x-raw,format=F32LE,rate=48000,channels=2,layout=interleaved";
-
-/// Tom de 440 Hz em blocos de 256 amostras com atraso irregular, como numa
-/// placa de som real. Um relógio perfeito esconderia defeitos de cadência.
-pub fn audio_de_teste(parar: Arc<AtomicBool>) -> anyhow::Result<Option<gst::Bin>> {
-    use gst::prelude::*;
-    const BLOCO: u64 = 256;
-    let bin = gst::parse::bin_from_description(&format!("{SOM} ! {OPUS}"), true)?;
-    let fonte = bin.by_name("som").unwrap().downcast::<gst_app::AppSrc>().unwrap();
-    std::thread::spawn(move || {
-        let inicio = Instant::now();
-        for n in 0u64.. {
-            let atraso = Duration::from_micros(rand::random::<u64>() % 4000);
-            let hora = inicio + Duration::from_nanos(n * BLOCO * 1_000_000_000 / 48_000) + atraso;
-            std::thread::sleep(hora.saturating_duration_since(Instant::now()));
-            if parar.load(Ordering::Relaxed) {
-                break;
-            }
-            let mut b = Vec::with_capacity(BLOCO as usize * 8);
-            for i in 0..BLOCO {
-                let t = ((n * BLOCO + i) % 48_000) as f32 / 48_000.0;
-                let v = (t * 440.0 * std::f32::consts::TAU).sin() * 0.05;
-                b.extend(v.to_le_bytes());
-                b.extend(v.to_le_bytes());
-            }
-            let _ = fonte.push_buffer(gst::Buffer::from_slice(b));
-        }
-    });
-    Ok(Some(bin))
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Qualidade {
@@ -363,7 +338,7 @@ mod testes {
         let janela = bin.by_name("janela").unwrap().downcast::<gst_app::AppSrc>().unwrap();
         let parar = Arc::new(AtomicBool::new(false));
         let (b, pr) = (bin.clone(), parar.clone());
-        let fio = std::thread::spawn(move || repetir(&b, || !pr.load(Ordering::Relaxed)));
+        let fio = std::thread::spawn(move || repetir(&b, 100, || !pr.load(Ordering::Relaxed)));
         p.set_state(gst::State::Playing).unwrap();
         janela.push_buffer(gst::Buffer::with_size(16).unwrap()).unwrap();
         let quadros = (0..5).filter(|_| saida.try_pull_sample(gst::ClockTime::from_mseconds(800)).is_some()).count();
@@ -371,28 +346,6 @@ mod testes {
         fio.join().unwrap();
         p.set_state(gst::State::Null).unwrap();
         assert_eq!(quadros, 5);
-    }
-
-    /// Carimbos irregulares fazem o navegador esticar e cortar o som.
-    #[test]
-    fn audio_sai_em_cadencia_regular() {
-        use gst::prelude::*;
-        gst::init().unwrap();
-        let parar = Arc::new(AtomicBool::new(false));
-        let p = gst::Pipeline::new();
-        let bin = audio_de_teste(parar.clone()).unwrap().unwrap();
-        let saida = gst_app::AppSink::builder().sync(false).build();
-        p.add_many([bin.upcast_ref::<gst::Element>(), saida.upcast_ref()]).unwrap();
-        bin.link(&saida).unwrap();
-        p.set_state(gst::State::Playing).unwrap();
-        let pts: Vec<_> = (0..150).map(|_| saida.pull_sample().unwrap().buffer().unwrap().pts().unwrap().nseconds() as i64).collect();
-        parar.store(true, Ordering::Relaxed);
-        p.set_state(gst::State::Null).unwrap();
-        // O primeiro intervalo é mais curto: o Opus desconta a própria partida.
-        let pts = &pts[1..];
-        let irregulares = pts.windows(2).filter(|w| (w[1] - w[0] - 10_000_000).abs() > 1_000).count();
-        let onde: Vec<_> = pts.windows(2).enumerate().filter(|(_, w)| (w[1] - w[0] - 10_000_000).abs() > 1_000).map(|(i, w)| (i, w[1] - w[0])).collect();
-        assert_eq!(irregulares, 0, "de {}: {onde:?}", pts.len());
     }
 
     #[test]
