@@ -74,4 +74,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # Rascunho: só aparece para todos depois de assinado fora do GitHub, por
         # linux/assinar-release.sh.
-        run: gh release create "$GITHUB_REF_NAME" pacotes/* --draft --title "cyberstand. $GITHUB_REF_NAME" --notes-file marca/NOTAS.md
+        # O GitHub guardou exatamente os arquivos testados: quem assina confia nisso.
+        run: |
+          gh release create "$GITHUB_REF_NAME" pacotes/* --draft --title "cyberstand. $GITHUB_REF_NAME" --notes-file marca/NOTAS.md
+          gh release download "$GITHUB_REF_NAME" -D guardados
+          diff -r pacotes guardados

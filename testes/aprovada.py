@@ -40,7 +40,10 @@ def api(caminho):
 
 def procurar(commit, repo):
     base = f"repos/{repo}/actions"
-    for r in api(f"{base}/workflows/testar.yml/runs?head_sha={commit}&per_page=50")["workflow_runs"]:
+    rodadas = api(f"{base}/workflows/testar.yml/runs?head_sha={commit}&per_page=50")["workflow_runs"]
+    # A mais antiga: o release e, depois, quem assina precisam chegar à mesma, e a
+    # rodada de main do mesmo commit pode acabar entre um e outro.
+    for r in sorted(rodadas, key=lambda r: r["id"]):
         trabalhos = api(f"{base}/runs/{r['id']}/jobs?filter=latest&per_page=100")["jobs"]
         arquivos = api(f"{base}/runs/{r['id']}/artifacts?per_page=100")["artifacts"]
         motivo = motivo_para_recusar(commit, repo, r, trabalhos, arquivos)

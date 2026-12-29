@@ -14,13 +14,22 @@ if [ -z "$rodada" ]; then
 fi
 [ -n "$rodada" ] || { echo "nenhuma rodada aprovada para $commit" >&2; exit 1; }
 d=$(mktemp -d); trap 'rm -r "$d"' EXIT
-mkdir "$d/release" "$d/testado"
-gh release download "$tag" -R $repo -D "$d/release" & gh run download "$rodada" -R $repo -p 'final-*' -D "$d/testado" & wait
+# Baixa só o que foi testado. Do rascunho basta o hash que o GitHub calculou de cada
+# arquivo; release.yml já os comparou byte a byte. Assina-se o hash feito aqui: se o
+# rascunho tivesse outro arquivo, o app o recusaria.
+gh run download "$rodada" -R $repo -p 'final-*' -p 'testado-*' -D "$d/testado"
+gh release view "$tag" -R $repo --json assets -q '.assets[] | "\(.name) \(.digest)"' > "$d/rascunho"
 publica=$(sed -n 's/^const CHAVE: &str = "\(.*\)";/\1/p' src/atualizar.rs)
 [ "$(openssl pkey -in "$chave" -pubout -outform DER | tail -c 32 | base64)" = "$publica" ] || { echo "a chave não é a que o app espera" >&2; exit 1; }
-for f in cyberstand-windows-x64.exe cyberstand-linux-x86_64.AppImage cyberstand-android.apk; do
-  cmp "$d/release/$f" "$d"/testado/*/"$f"
-  h=$(sha256sum "$d/release/$f" | cut -d' ' -f1)
+arquivos="cyberstand-android.apk cyberstand-linux-x86_64.AppImage cyberstand-windows-x64.exe"
+# Nada além deles, a não ser assinaturas de uma tentativa interrompida.
+[ "$(cut -d' ' -f1 "$d/rascunho" | grep -v '\.assinatura$' | sort | xargs)" = "$arquivos" ] || { echo "o rascunho tem arquivos demais ou de menos:" >&2; cat "$d/rascunho" >&2; exit 1; }
+usados=("$d"/testado/testado-*/testado.sha256)
+[ ${#usados[@]} = 3 ] || { echo "faltam os hashes do que os testes usaram" >&2; exit 1; }
+for t in "${usados[@]}"; do (cd "$d/testado/final-linux-$commit" && sha256sum -c --strict --quiet "$t") || { echo "o AppImage não é o que os testes usaram" >&2; exit 1; }; done
+for f in $arquivos; do
+  h=$(sha256sum "$d"/testado/final-*/"$f" | cut -d' ' -f1)
+  grep -qxF "$f sha256:$h" "$d/rascunho" || { echo "$f do rascunho não é o testado" >&2; exit 1; }
   printf 'cyberstand 1\n%s\n%s\n%s\n' "$f" "${tag#v}" "$h" > "$d/texto"
   openssl pkeyutl -sign -rawin -inkey "$chave" -in "$d/texto" -out "$d/crua"
   base64 -w0 "$d/crua" > "$d/$f.assinatura"
