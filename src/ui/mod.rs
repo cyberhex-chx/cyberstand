@@ -637,7 +637,7 @@ impl App {
     }
 
     fn tem_faixas(&self, p: &Painel) -> bool {
-        p.aviso.is_some() || p.sala.as_ref().is_some_and(|o| o.senha_errada) || self.cfg.pagina.trim() == "local" || matches!(*self.atualizacao.lock().unwrap(), Estado::Pronta(_) | Estado::Manual(_))
+        p.aviso.is_some() || p.esperando.is_some() || p.sala.as_ref().is_some_and(|o| o.senha_errada) || self.cfg.pagina.trim() == "local" || matches!(*self.atualizacao.lock().unwrap(), Estado::Pronta(_) | Estado::Manual(_))
     }
 
     /// Avisos e versão nova, no alto de qualquer página.
@@ -658,6 +658,22 @@ impl App {
                 if let Some(r) = &self.registro_salvo {
                     paragrafo(ui, r);
                 }
+            });
+        }
+        if let Some(j) = &p.esperando {
+            faixa(ui, ROXO_VIVO, |ui| {
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if secundario(ui, None, "Cancelar").clicked() {
+                            let _ = self.tx.send(Evento::Desistir);
+                        }
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.add(egui::Label::new(forte(format!("Agora volte para {}", j.nome()), 15.5)).truncate());
+                            paragrafo(ui, "A janela está minimizada. A transmissão começa sozinha quando você voltar para ela.");
+                        });
+                    });
+                });
             });
         }
         self.senha_que_nao_serve(ui, p);

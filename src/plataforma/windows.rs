@@ -327,6 +327,11 @@ fn encoders(q: Qualidade) -> Result<Vec<String>> {
     Ok(lista)
 }
 
+/// Jogos em tela cheia se minimizam assim que se clica em outra janela.
+pub fn minimizada(j: &Janela) -> bool {
+    j.tela().is_none() && j.id.parse::<usize>().is_ok_and(|h| unsafe { IsIconic(HWND(h as *mut c_void)) }.as_bool())
+}
+
 pub fn montar_video(j: &Janela, q: Qualidade, mesa: &Arc<Mesa>, parar: Arc<AtomicBool>, ao_fechar: impl FnOnce(String) + Send + 'static) -> Result<gst::Bin> {
     let id: usize = j.tela().unwrap_or(&j.id).parse()?;
     let tela = j.tela().is_some();
@@ -347,7 +352,7 @@ pub fn montar_video(j: &Janela, q: Qualidade, mesa: &Arc<Mesa>, parar: Arc<Atomi
         let mut r = RECT::default();
         unsafe {
             if IsIconic(h).as_bool() {
-                bail!("a janela está minimizada; restaure e tente de novo");
+                bail!("a janela se minimizou; volte para ela e tente de novo");
             }
             DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut RECT as *mut c_void, size_of::<RECT>() as u32)?;
         }

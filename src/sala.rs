@@ -51,6 +51,8 @@ pub enum Evento {
     /// A captura precisa ser montada de novo com as mesmas escolhas.
     Refazer,
     Transmitir(Janela, Qualidade),
+    /// Não esperar mais a janela minimizada voltar.
+    Desistir,
     Parar,
     Atalho(Acao),
     /// Salva os últimos segundos, no arquivo dado ou na pasta de vídeos.
@@ -127,6 +129,8 @@ pub struct Painel {
     /// A nossa própria, enquanto quisermos vê-la.
     pub minha: Option<Transmissao>,
     pub no_ar: Option<Janela>,
+    /// Minimizada: vai ao ar quando a pessoa voltar para ela.
+    pub esperando: Option<Janela>,
     pub com_audio: bool,
     /// Imagem parada e sem som, por escolha nossa.
     pub pausada: bool,
@@ -504,7 +508,21 @@ struct Ouvidos {
     trocou: bool,
 }
 
+/// Uma janela minimizada que se pediu para transmitir.
+struct Espera {
+    janela: Janela,
+    q: Qualidade,
+    desde: Instant,
+    /// Já reapareceu na última olhada; um jogo leva um instante até o tamanho certo.
+    voltou: bool,
+}
+
+/// Depois disto, começar sozinho seria uma surpresa.
+const ESPERA_MAX: Duration = Duration::from_secs(300);
+
 struct Motor {
+    espera: Option<Espera>,
+    minimizada: fn(&Janela) -> bool,
     /// Segundos em que o último anúncio ainda se repete; veja `anunciar_mudanca`.
     ecos: u8,
     ouvidos: Ouvidos,
@@ -586,6 +604,8 @@ impl Motor {
             ultimo_resumo: Instant::now(),
             ultima_rede: Instant::now(),
             tocar: crate::avisos::tocar,
+            espera: None,
+            minimizada: plataforma::minimizada,
             na_plateia: HashMap::new(),
             ao_vivo: HashSet::new(),
             na_sala: None,
@@ -725,7 +745,14 @@ impl Motor {
                 }
             }
             Evento::Transmitir(j, q) => self.transmitir(j, q),
-            Evento::Parar => self.parar(),
+            Evento::Parar => {
+                self.desistir();
+                self.parar();
+            }
+            Evento::Desistir => {
+                self.desistir();
+                (self.avisar)();
+            }
             Evento::Atalho(a) => self.atalho(a),
             Evento::Clipe(onde) => self.salvar_clipe(onde),
             Evento::ClipeDe(id) => self.clipe_de(&id, None),
@@ -746,6 +773,7 @@ impl Motor {
                 self.anunciar_mudanca();
             }
             Evento::SairDaSala => {
+                self.desistir();
                 self.parar();
                 self.mudar_de_sala(Sinal::mudo(), None);
             }
@@ -816,7 +844,41 @@ impl Motor {
         });
     }
 
+    /// Um jogo em tela cheia se minimiza quando se vem ao app clicar em
+    /// "Transmitir". O que já estiver no ar continua até ele voltar.
+    fn esperar(&mut self, janela: Janela, q: Qualidade) {
+        anotar!("esperando {} voltar: a janela está minimizada", janela.nome());
+        let mut p = self.painel.lock().unwrap();
+        (p.esperando, p.aviso) = (Some(janela.clone()), None);
+        self.espera = Some(Espera { janela, q, desde: Instant::now(), voltou: false });
+    }
+
+    fn desistir(&mut self) {
+        self.espera = None;
+        self.painel.lock().unwrap().esperando = None;
+    }
+
+    fn olhar_a_espera(&mut self) {
+        let Some(e) = &mut self.espera else { return };
+        let antes = std::mem::replace(&mut e.voltou, !(self.minimizada)(&e.janela));
+        if antes && e.voltou {
+            let (j, q) = (e.janela.clone(), e.q);
+            self.transmitir(j, q);
+        } else if e.desde.elapsed() > ESPERA_MAX {
+            let nome = e.janela.nome().to_string();
+            self.desistir();
+            self.painel.lock().unwrap().aviso = Some(format!("{nome} ficou minimizado por muito tempo; quando for jogar, transmita de novo"));
+        } else {
+            return;
+        }
+        (self.avisar)();
+    }
+
     fn transmitir(&mut self, j: Janela, q: Qualidade) {
+        if (self.minimizada)(&j) {
+            return self.esperar(j, q);
+        }
+        self.desistir();
         let estava = self.captura.take().is_some();
         // Quem troca o que transmite quer que o novo apareça.
         if self.painel.lock().unwrap().no_ar.as_ref().is_some_and(|a| a.id != j.id) {
@@ -843,7 +905,7 @@ impl Motor {
                 p.aviso = None;
             }
             Err(e) => {
-                anotar!("não foi possível transmitir: {e:#}");
+                anotar!("não foi possível transmitir {}: {e:#}", j.nome());
                 self.mesa.fora_do_ar();
                 p.no_ar = None;
                 p.pausada = false;
@@ -1407,6 +1469,7 @@ impl Motor {
     }
 
     fn cada_segundo(&mut self, dt: f32) {
+        self.olhar_a_espera();
         self.conferir_senha();
         if self.ecos > 0 {
             self.ecos -= 1;
@@ -1569,6 +1632,51 @@ mod testes {
         m.outros.get_mut("a").unwrap().visto -= Duration::from_secs(3);
         sala(&mut m, "b", false);
         assert_eq!(sala(&mut m, "b", true), None);
+    }
+
+    #[test]
+    fn jogo_minimizado_vai_ao_ar_quando_a_pessoa_volta() {
+        thread_local!(static MINIMIZADO: std::cell::Cell<bool> = const { std::cell::Cell::new(true) });
+        let (mut m, _rx) = motor();
+        m.tocar = |_| ();
+        m.minimizada = |j| j.app == "Jogo" && MINIMIZADO.get();
+        let q = Qualidade { altura_max: 360, fps: 30, kbps: 1000 };
+        let janela = |app: &str| Janela { id: plataforma::TESTE.into(), app: app.into(), ..Default::default() };
+        let ve = |m: &Motor| {
+            let p = m.painel.lock().unwrap();
+            assert!(p.aviso.is_none() && p.esperando.is_some() == m.espera.is_some());
+            (p.no_ar.as_ref().map(|j| j.app.clone()), p.esperando.is_some())
+        };
+        // O que já estava no ar continua até o jogo voltar.
+        m.tratar(Evento::Transmitir(janela("Outro"), q));
+        m.tratar(Evento::Transmitir(janela("Jogo"), q));
+        m.cada_segundo(1.0);
+        m.cada_segundo(1.0);
+        assert_eq!(ve(&m), (Some("Outro".into()), true));
+        MINIMIZADO.set(false);
+        m.cada_segundo(1.0);
+        assert_eq!(ve(&m), (Some("Outro".into()), true), "espera o jogo se firmar");
+        m.cada_segundo(1.0);
+        assert_eq!(ve(&m), (Some("Jogo".into()), false));
+        // Mudar a qualidade com ele minimizado também não derruba nada.
+        MINIMIZADO.set(true);
+        m.tratar(Evento::Transmitir(janela("Jogo"), q));
+        assert_eq!(ve(&m), (Some("Jogo".into()), true));
+        m.tratar(Evento::Desistir);
+        assert_eq!(ve(&m), (Some("Jogo".into()), false));
+        m.tratar(Evento::Transmitir(janela("Jogo"), q));
+        m.tratar(Evento::Parar);
+        MINIMIZADO.set(false);
+        m.cada_segundo(1.0);
+        m.cada_segundo(1.0);
+        assert_eq!(ve(&m), (None, false), "quem parou não volta ao ar sozinho");
+        // Não fica armado para sempre.
+        MINIMIZADO.set(true);
+        m.tratar(Evento::Transmitir(janela("Jogo"), q));
+        m.espera.as_mut().unwrap().desde -= ESPERA_MAX;
+        m.cada_segundo(1.0);
+        let p = m.painel.lock().unwrap();
+        assert!(m.espera.is_none() && p.esperando.is_none() && p.no_ar.is_none() && p.aviso.is_some());
     }
 
     #[test]

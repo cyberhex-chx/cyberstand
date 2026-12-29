@@ -327,6 +327,11 @@ fn pids_do_hyprland() -> Result<HashMap<u64, u32>> {
         .collect())
 }
 
+/// O Hyprland não minimiza: uma janela em outra área continua dando imagem.
+pub fn minimizada(_: &Janela) -> bool {
+    false
+}
+
 pub fn listar() -> Result<Vec<Janela>> {
     let mut s = Sessao::abrir()?;
     if let Ok(mapa) = s.global::<GerenteMapa>(1) {

@@ -217,6 +217,16 @@ fn nome_se_muda_na_lateral_e_a_sala_so_ouve_no_fim() {
 }
 
 #[test]
+fn espera_pelo_jogo_minimizado_se_cancela() {
+    let jogo = Janela { id: "1".into(), app: "VALORANT".into(), ..Default::default() };
+    let (a, rx) = app(Painel { esperando: Some(jogo), sinal_ok: true, ..Default::default() });
+    let mut h = janela([1120.0, 720.0], a);
+    h.get_by_label("Agora volte para VALORANT");
+    clicar(&mut h, "Cancelar");
+    assert!(rx.try_iter().any(|e| matches!(e, Evento::Desistir)));
+}
+
+#[test]
 fn quem_transmite_liga_e_desliga_a_propria_imagem() {
     let no_ar = Painel { no_ar: Some(Janela { id: "1".into(), app: "Jogo".into(), ..Default::default() }), sinal_ok: true, ..Default::default() };
     let (mut a, rx) = app(no_ar.clone());
@@ -651,6 +661,7 @@ fn imagens() {
         ("pede-senha", ao_vivo.clone(), Sala, false, g),
         ("senha-errada", Painel { pessoas: vec![], sala: na_do_amigo().map(|o| crate::sala::Onde { senha_errada: true, ..o }), ..parado.clone() }, Sala, false, g),
         ("ajustes", parado.clone(), Ajustes, false, [1120.0, 1900.0]),
+        ("esperando", Painel { esperando: Some(Janela { id: "1".into(), app: "VALORANT".into(), ..Default::default() }), ..parado.clone() }, Sala, false, g),
         ("faixas", Painel { aviso: Some("falha na captura: a janela foi fechada".into()), ..parado.clone() }, Sala, false, g),
         ("som", ao_vivo.clone(), Sala, false, g),
         ("som-aparelho", ao_vivo.clone(), Sala, false, g),
