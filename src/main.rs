@@ -2,10 +2,12 @@
 
 mod aba;
 mod assistir;
+mod atalhos;
 mod atualizar;
 mod avisos;
 mod bandeja;
 mod canto;
+mod clipe;
 mod config;
 mod convite;
 mod discord;
@@ -39,11 +41,14 @@ fn servir_pagina(convites: Option<(String, Sender<String>)>) -> Result<u16> {
     let porta = s.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
     std::thread::spawn(move || {
         for mut r in s.incoming_requests() {
-            if r.url() == "/entrar" {
+            if matches!(r.url(), "/entrar" | "/atalho") {
+                let atalho = r.url() == "/atalho";
                 let certo = convites.as_ref().is_some_and(|(c, _)| r.headers().iter().any(|h| h.field.equiv("X-Cyberstand") && h.value.as_str() == c));
                 let mut link = String::new();
                 let lido = certo && r.as_reader().take(4096).read_to_string(&mut link).is_ok();
-                if let (true, Some((_, tx))) = (lido, &convites) {
+                // Direto à sala: com a janela escondida a interface pode estar parada.
+                let lido = lido && (!atalho || atalhos::Acao::da_palavra(&link).is_some_and(atalhos::agir));
+                if let (true, false, Some((_, tx))) = (lido, atalho, &convites) {
                     let _ = tx.send(link);
                 }
                 let _ = r.respond(tiny_http::Response::empty(if lido { 204 } else { 403 }));
@@ -160,6 +165,7 @@ fn obedecer(linha: &str, sala: &Sala, j: &plataforma::Janela) -> Result<()> {
                 sala.tx.send(Evento::Refazer)?;
             }
         }
+        "clipe" => sala.tx.send(Evento::Clipe(Some(qual.into())))?,
         "sem-camera" => m.canto.desligar(),
         _ => return Err(anyhow!("não conheço \"{ordem}\"")),
     }
@@ -224,6 +230,7 @@ fn executar() -> Result<()> {
             let sala = Sala::abrir(cfg, std::sync::Arc::new(|| {}))?;
             sala.tx.send(Evento::Transmitir(j.clone(), q))?;
             let (ordens, linhas) = channel();
+            let mut clipe = None;
             std::thread::spawn(move || std::io::stdin().lines().map_while(Result::ok).try_for_each(|l| ordens.send(l)));
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(1));
@@ -234,6 +241,10 @@ fn executar() -> Result<()> {
                     }
                 }
                 let p = sala.painel.lock().unwrap().clone();
+                if let Some(c) = p.clipe.as_ref().filter(|c| clipe != Some(c.quando)) {
+                    clipe = Some(c.quando);
+                    println!("clipe: {:?}", c.salvo);
+                }
                 println!("{:.0} fps, {} kbps, sinal {}, áudio {}, {:?}", p.fps, p.kbps, p.sinal_ok, p.com_audio, p.pessoas);
                 if let Some(a) = p.aviso {
                     return Err(anyhow!(a));
@@ -275,6 +286,10 @@ fn executar() -> Result<()> {
                 }
                 println!("na sala: {:?}", p.pessoas.iter().map(|p| (&p.nome, p.assistindo)).collect::<Vec<_>>());
             }
+        }
+        Some("--atalho") => {
+            let a = args.get(1).and_then(|a| atalhos::Acao::da_palavra(a)).ok_or_else(|| anyhow!("uso: --atalho <transmitir | pausar | microfone | clipe>"))?;
+            if convite::pedir(a) { Ok(()) } else { Err(anyhow!("o cyberstand não está aberto")) }
         }
         Some("--atualizar") => atualizar::agora(),
         Some("--versao") => {

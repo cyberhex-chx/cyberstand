@@ -40,7 +40,7 @@ fn diario() -> std::sync::MutexGuard<'static, Diario> {
     DIARIO.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn hora(formato: &str) -> String {
+pub fn hora(formato: &str) -> String {
     gst::glib::DateTime::now_local().and_then(|d| d.format(formato)).map(|s| s.to_string()).unwrap_or_default()
 }
 
@@ -275,12 +275,18 @@ pub fn salvar() -> Result<PathBuf> {
     let pasta = dirs::download_dir().or_else(dirs::home_dir).context("não achei a pasta Downloads")?;
     let p = pasta.join(format!("cyberstand-registro-{}.txt", hora("%Y-%m-%d-%H%M%S")));
     std::fs::write(&p, relatorio())?;
-    let _ = if cfg!(windows) {
-        std::process::Command::new("explorer").arg("/select,").arg(&p).spawn()
-    } else {
-        std::process::Command::new("xdg-open").arg(&pasta).spawn()
-    };
+    mostrar(&p);
     Ok(p)
+}
+
+/// Abre a pasta do arquivo, com ele marcado onde dá.
+pub fn mostrar(p: &Path) {
+    let _ = if cfg!(windows) && p.is_file() {
+        std::process::Command::new("explorer").arg("/select,").arg(p).spawn()
+    } else {
+        let pasta = if p.is_dir() { p } else { p.parent().unwrap_or(p) };
+        std::process::Command::new(if cfg!(windows) { "explorer" } else { "xdg-open" }).arg(pasta).spawn()
+    };
 }
 
 #[cfg(test)]

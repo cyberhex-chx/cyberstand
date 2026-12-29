@@ -53,6 +53,11 @@ pub struct Config {
     pub microfone: String,
     pub microfone_volume: u32,
     pub canto: crate::canto::Lugar,
+    /// Guardar na memória os últimos segundos da transmissão, para salvar um clipe.
+    pub clipes: bool,
+    /// Atalhos com o jogo na frente. Desligados até a pessoa pedir.
+    pub atalhos: bool,
+    pub teclas: crate::atalhos::Teclas,
     /// Mostrar a atividade no Discord. Desligado até a pessoa pedir.
     pub discord: bool,
     /// Com o link da sala num botão, visível para quem vê o perfil dela.
@@ -144,6 +149,9 @@ impl Default for Config {
             microfone: String::new(),
             microfone_volume: 100,
             canto: Default::default(),
+            clipes: true,
+            atalhos: false,
+            teclas: crate::atalhos::padrao(),
             discord: false,
             discord_entrar: true,
             recentes: vec![],

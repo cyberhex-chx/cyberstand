@@ -100,6 +100,88 @@ impl App {
         }
     }
 
+    fn secao_dos_atalhos(&mut self, ui: &mut Ui) {
+        use crate::atalhos::{self, Tecla, TODAS};
+        // Esperando a tecla: a combinação entra, Esc desiste.
+        if let Some(a) = self.gravando_tecla {
+            let nova = ui.input_mut(|i| {
+                let achada = i.events.iter().find_map(|e| match e {
+                    egui::Event::Key { key, pressed: true, modifiers: m, .. } => Some((*key, *m)),
+                    _ => None,
+                });
+                if achada.is_some() {
+                    i.events.retain(|e| !matches!(e, egui::Event::Key { .. }));
+                }
+                achada
+            });
+            if let Some((k, m)) = nova {
+                let t = Tecla { ctrl: m.ctrl, alt: m.alt, shift: m.shift, tecla: k.name().into() };
+                let livre = !self.cfg.teclas.iter().any(|(b, x)| *b != a && *x == t);
+                if k == egui::Key::Escape || (t.serve() && livre) {
+                    self.gravando_tecla = None;
+                    if k != egui::Key::Escape {
+                        self.cfg.teclas.insert(a, t);
+                        self.salvar();
+                    }
+                    self.reservar_atalhos();
+                }
+            }
+        }
+        secao(ui, "Atalhos com o jogo na frente", |ui| {
+            if cfg!(windows) {
+                linha(ui, "Usar atalhos", "Funcionam com qualquer programa na frente. Enquanto o app está aberto, só ele recebe essas teclas.", |ui| {
+                    if chave(ui, &mut self.cfg.atalhos, "Usar atalhos").changed() {
+                        self.gravando_tecla = None;
+                        self.salvar();
+                        self.reservar_atalhos();
+                    }
+                });
+                if !self.cfg.atalhos {
+                    return;
+                }
+            }
+            #[cfg(windows)]
+            let ocupadas = atalhos::ocupadas();
+            #[cfg(not(windows))]
+            let ocupadas: Vec<atalhos::Acao> = vec![];
+            for a in TODAS {
+                let Some(t) = self.cfg.teclas.get(&a).cloned() else { continue };
+                let gravando = self.gravando_tecla == Some(a);
+                let explica = match () {
+                    _ if gravando => "Aperte as teclas: uma de função, ou outra junto com Ctrl ou Alt. Esc desiste.",
+                    _ if ocupadas.contains(&a) => "Outro programa já usa estas teclas. Escolha outras.",
+                    _ => "",
+                };
+                linha(ui, a.nome(), explica, |ui| {
+                    let r = secundario(ui, None, &if gravando { "Esperando…".into() } else { t.texto() });
+                    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}: {}", a.nome(), t.texto())));
+                    if r.on_hover_text("Trocar as teclas").clicked() {
+                        self.gravando_tecla = (!gravando).then_some(a);
+                        // Soltas enquanto se escolhe, para poderem ser apertadas aqui.
+                        self.reservar_atalhos();
+                    }
+                });
+            }
+            #[cfg(not(windows))]
+            {
+                let pasta = dirs::config_dir().unwrap_or_default().join("hypr");
+                let lua = pasta.join("hyprland.lua").exists();
+                let app = atualizar::appimage().or_else(|| std::env::current_exe().ok()).unwrap_or_default();
+                let linhas: Vec<String> = self.cfg.teclas.iter().map(|(a, t)| atalhos::para_o_hyprland(*a, t, &app.to_string_lossy(), lua)).collect();
+                linha(ui, "Pôr no Hyprland", "No Linux é o sistema que cuida das teclas: cole estas linhas no fim da configuração do Hyprland. Ao trocar uma tecla aqui, cole de novo.", |ui| {
+                    if secundario(ui, None, "Copiar as linhas").clicked() {
+                        ui.ctx().copy_text(linhas.join("\n") + "\n");
+                    }
+                });
+            }
+        });
+    }
+
+    fn reservar_atalhos(&self) {
+        #[cfg(windows)]
+        crate::atalhos::reservar(if self.cfg.atalhos && self.gravando_tecla.is_none() { self.cfg.teclas.clone() } else { Default::default() });
+    }
+
     pub(super) fn pagina_ajustes(&mut self, ui: &mut Ui, p: &Painel) {
         self.titulo(ui, "Ajustes", "");
         secao(ui, "Transmissão", |ui| {
@@ -118,6 +200,23 @@ impl App {
                 }
             });
         });
+        secao(ui, "Clipes", |ui| {
+            linha(ui, "Guardar os últimos 30 segundos", "Enquanto você transmite, para salvar em vídeo o que acabou de acontecer. Fica só na memória, e vai para o disco quando você pede.", |ui| {
+                if chave(ui, &mut self.cfg.clipes, "Guardar os últimos 30 segundos").changed() {
+                    crate::clipe::LIGADO.store(self.cfg.clipes, Ordering::Relaxed);
+                    self.salvar();
+                }
+            });
+            linha(ui, "Pasta dos clipes", "Em Vídeos, cyberstand.", |ui| {
+                if secundario(ui, None, "Abrir a pasta").clicked() {
+                    match crate::clipe::pasta() {
+                        Ok(p) => crate::registro::mostrar(&p),
+                        Err(e) => self.painel.lock().unwrap().aviso = Some(format!("{e:#}")),
+                    }
+                }
+            });
+        });
+        self.secao_dos_atalhos(ui);
         secao(ui, "Assistir", |ui| {
             linha(ui, "Mostrar a latência", "Quanto a imagem demora da tela do amigo até a sua, no canto de cada vídeo.", |ui| {
                 if chave(ui, &mut self.cfg.latencia, "Mostrar a latência").changed() {
@@ -197,6 +296,10 @@ impl App {
             });
         });
         secao(ui, "Atualizações", |ui| {
+            if atualizar::pela_loja() {
+                linha(ui, &format!("Versão {}", atualizar::VERSAO), "Instalada pela Microsoft Store, que cuida das atualizações.", |_| {});
+                return;
+            }
             linha(ui, "Atualizar sozinho", "Baixa a versão nova e instala quando você fechar o app.", |ui| {
                 if chave(ui, &mut self.cfg.atualizar, "Atualizar sozinho").changed() {
                     self.atualiza_sozinho.store(self.cfg.atualizar, Ordering::Relaxed);

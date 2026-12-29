@@ -15,6 +15,7 @@ struct Icone {
     texto: MenuItem,
     pausar: MenuItem,
     microfone: MenuItem,
+    clipe: MenuItem,
     parar: MenuItem,
 }
 
@@ -24,17 +25,19 @@ impl Icone {
         let parar = MenuItem::with_id("parar", "Parar de transmitir", e.no_ar.is_some(), None);
         let pausar = MenuItem::with_id("pausar", e.pausar(), e.no_ar.is_some(), None);
         let microfone = MenuItem::with_id("microfone", e.mic(), e.microfone.is_some(), None);
+        let clipe = MenuItem::with_id("clipe", "Salvar os últimos 30 segundos", e.no_ar.is_some(), None);
         let menu = Menu::with_items(&[
             &texto,
             &PredefinedMenuItem::separator(),
             &MenuItem::with_id("abrir", "Abrir", true, None),
             &pausar,
             &microfone,
+            &clipe,
             &parar,
             &MenuItem::with_id("sair", "Sair", true, None),
         ])?;
         let bandeja = TrayIconBuilder::new().with_menu(Box::new(menu)).with_menu_on_left_click(false).with_icon(desenho(e)?).with_tooltip(dica(e)).build()?;
-        Ok(Self { bandeja, texto, pausar, microfone, parar })
+        Ok(Self { bandeja, texto, pausar, microfone, clipe, parar })
     }
 
     fn mudar(&self, e: &Estado) -> Result<()> {
@@ -44,6 +47,7 @@ impl Icone {
         self.pausar.set_enabled(e.no_ar.is_some());
         self.microfone.set_text(e.mic());
         self.microfone.set_enabled(e.microfone.is_some());
+        self.clipe.set_enabled(e.no_ar.is_some());
         self.parar.set_enabled(e.no_ar.is_some());
         self.bandeja.set_icon(Some(desenho(e)?))?;
         self.bandeja.set_tooltip(Some(dica(e)))?;
@@ -95,6 +99,7 @@ pub fn rodar(ler: &Ler, agir: Agir, parar: &AtomicBool) -> Result<()> {
                 "abrir" => agir(Pedido::Abrir),
                 "pausar" => agir(Pedido::Pausar),
                 "microfone" => agir(Pedido::Microfone),
+                "clipe" => agir(Pedido::Clipe),
                 "parar" => agir(Pedido::Parar),
                 "sair" => agir(Pedido::Sair),
                 _ => {}

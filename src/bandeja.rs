@@ -23,6 +23,7 @@ mod sistema;
 enum Pedido {
     Abrir,
     Pausar,
+    Clipe,
     Microfone,
     Parar,
     Sair,
@@ -115,6 +116,9 @@ impl Bandeja {
             (Pedido::Pausar, _) => {
                 let pausada = p.lock().unwrap().pausada;
                 let _ = tx.lock().unwrap().send(Evento::Pausar(!pausada));
+            }
+            (Pedido::Clipe, _) => {
+                let _ = tx.lock().unwrap().send(Evento::Clipe(None));
             }
             (Pedido::Microfone, _) => m.mudar(|e| e.mic_mudo = !e.mic_mudo),
             (Pedido::Abrir, Some(c)) => {

@@ -60,6 +60,8 @@ struct App {
     codigo_copiado: Option<Instant>,
     mago: Option<egui::TextureHandle>,
     trocar_link: bool,
+    /// Ação cujo atalho está esperando a pessoa apertar as teclas.
+    gravando_tecla: Option<crate::atalhos::Acao>,
     /// Links abertos no navegador ou no Discord.
     convites: Receiver<String>,
     /// Convite que chegou durante a nossa transmissão, à espera de resposta.
@@ -131,6 +133,11 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
     let no_discord = Arc::new(Mutex::new(escolha_do_discord(&cfg, porta)));
     crate::avisos::LIGADOS.store(cfg.sons, Ordering::Relaxed);
     crate::avisos::VOLUME.store(cfg.sons_volume, Ordering::Relaxed);
+    crate::atalhos::entregar_a(sala.tx.clone());
+    #[cfg(windows)]
+    if cfg.atalhos {
+        crate::atalhos::reservar(cfg.teclas.clone());
+    }
     let bandeja = crate::bandeja::Bandeja::abrir(sala.painel.clone(), tela.clone(), sala.tx.clone(), sala.mesa.clone());
     discord::iniciar(no_discord.clone(), sala.painel.clone());
     let app = App {
@@ -244,6 +251,7 @@ impl App {
             codigo_copiado: None,
             mago: None,
             trocar_link: false,
+            gravando_tecla: None,
             convites: std::sync::mpsc::channel().1,
             convite: None,
             convidado: String::new(),
@@ -511,12 +519,14 @@ impl App {
     fn barra(&mut self, ui: &mut Ui, area: Rect, p: &Painel) {
         ui.painter().rect_filled(area, 0, LATERAL);
         let estreita = area.width() < 620.0;
+        // Sobra mais para dizer o que está no ar.
+        let apertada = area.width() < 1000.0;
         ui.scope_builder(egui::UiBuilder::new().max_rect(area.shrink2(vec2(16.0, 12.0))).id_salt("barra").layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
             if let Some(atual) = &p.no_ar {
                 if secundario(ui, Some(Icone::Parar), "Parar").clicked() {
                     let _ = self.tx.send(Evento::Parar);
                 }
-                let trocar = if estreita { so_icone(ui, Icone::Trocar, "Trocar", false) } else { secundario(ui, Some(Icone::Trocar), "Trocar") };
+                let trocar = if apertada { so_icone(ui, Icone::Trocar, "Trocar", false) } else { secundario(ui, Some(Icone::Trocar), "Trocar") };
                 if trocar.clicked() {
                     self.abrir_seletor(p);
                 }
@@ -528,6 +538,10 @@ impl App {
                 }
                 self.botoes_da_mesa(ui, p);
                 self.convidar(ui, p, estreita);
+                // Na janela estreita ele fica na bandeja e no atalho.
+                if !estreita && self.cfg.clipes && so_icone(ui, Icone::Clipe, "Salvar os últimos 30 segundos", false).clicked() {
+                    let _ = self.tx.send(Evento::Clipe(None));
+                }
                 let vejo = p.minha.is_some();
                 // Na janela estreita não cabe tudo; esta também está nos ajustes.
                 if !estreita && so_icone(ui, Icone::Olho, if vejo { "Esconder a minha transmissão" } else { "Ver a minha transmissão" }, vejo).clicked() {
@@ -543,8 +557,10 @@ impl App {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         ui.add(egui::Label::new(forte(format!("{}: {}", if p.pausada { "Pausada" } else { "No ar" }, atual.nome()), 15.5)).truncate());
-                        let som = self.resumo_do_som(p, atual);
-                        ui.add(egui::Label::new(fraco(format!("{:.0} fps, {:.1} Mbps por pessoa, {som}", p.fps, p.kbps as f32 / 1000.0))).truncate());
+                        if !self.noticia_do_clipe(ui, p) {
+                            let som = self.resumo_do_som(p, atual);
+                            ui.add(egui::Label::new(fraco(format!("{:.0} fps, {:.1} Mbps por pessoa, {som}", p.fps, p.kbps as f32 / 1000.0))).truncate());
+                        }
                     });
                 });
             } else {
@@ -556,7 +572,11 @@ impl App {
                     self.abrir_painel(mesa::Aberto::Som, p);
                 }
                 if !estreita {
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(fraco("Você não está transmitindo")).truncate()));
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        if !self.noticia_do_clipe(ui, p) {
+                            ui.add(egui::Label::new(fraco("Você não está transmitindo")).truncate());
+                        }
+                    });
                 }
             }
         });

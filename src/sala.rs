@@ -9,7 +9,9 @@
 //! os dois. Uma transmissão que ninguém escolheu não gasta a rede de ninguém.
 
 use crate::{
+    atalhos::Acao,
     avisos::Aviso,
+    clipe::{self, Gravador},
     anotar,
     registro::{curto, rota},
     assistir::{Espelho, Imagem, Recepcao},
@@ -26,6 +28,7 @@ use gst_webrtc::WebRTCPeerConnectionState as Pc;
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{channel, Receiver, RecvTimeoutError, Sender},
@@ -49,6 +52,9 @@ pub enum Evento {
     Refazer,
     Transmitir(Janela, Qualidade),
     Parar,
+    Atalho(Acao),
+    /// Salva os últimos segundos, no arquivo dado ou na pasta de vídeos.
+    Clipe(Option<PathBuf>),
     /// Congela a imagem e cala o som, sem desconectar ninguém.
     Pausar(bool),
     NovoLink(Config),
@@ -91,6 +97,13 @@ pub struct Transmissao {
     pub problema: Option<String>,
 }
 
+/// O que aconteceu com o último pedido de clipe.
+#[derive(Clone, Debug)]
+pub struct Clipe {
+    pub quando: Instant,
+    pub salvo: Result<PathBuf, String>,
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct Painel {
     /// Segredo da sala de um amigo em que estamos; vazio na própria sala.
@@ -102,6 +115,7 @@ pub struct Painel {
     pub com_audio: bool,
     /// Imagem parada e sem som, por escolha nossa.
     pub pausada: bool,
+    pub clipe: Option<Clipe>,
     pub pessoas: Vec<Pessoa>,
     pub kbps: u32,
     pub fps: f32,
@@ -197,6 +211,7 @@ struct Captura {
     saida: gst_app::AppSink,
     parar: Arc<AtomicBool>,
     quadros: Arc<AtomicU64>,
+    gravador: Arc<Gravador>,
     /// Da captura ao envio, em microssegundos.
     demora: Arc<AtomicU64>,
     q: Qualidade,
@@ -212,6 +227,7 @@ impl Captura {
         let parar = Arc::new(AtomicBool::new(false));
         let quadros = Arc::new(AtomicU64::new(0));
         let demora = Arc::new(AtomicU64::new(0));
+        let gravador = Arc::new(Gravador::default());
 
         let t = tx.clone();
         let teste = j.id == plataforma::TESTE;
@@ -229,7 +245,7 @@ impl Captura {
             congelar_na_pausa(&p, mesa);
         }
         let parse = gst::ElementFactory::make("h264parse").build()?;
-        let (dm, rl) = (demora.clone(), relogio.clone());
+        let (dm, rl, gv) = (demora.clone(), relogio.clone(), gravador.clone());
         let (pl, rf, qd, t) = (plateia.clone(), reflexo.clone(), quadros.clone(), tx.clone());
         let saida = gst_app::AppSink::builder()
             .sync(false)
@@ -244,7 +260,7 @@ impl Captura {
                             let antes = dm.load(Ordering::Relaxed);
                             dm.store(if antes == 0 { d.useconds() } else { (antes * 15 + d.useconds()) / 16 }, Ordering::Relaxed);
                         }
-                        let mut falta = false;
+                        let mut falta = gv.video(&s);
                         for e in pl.read().unwrap().iter() {
                             falta |= !e.enviar_video(&s);
                         }
@@ -264,7 +280,7 @@ impl Captura {
 
         // O som vem sempre da mesa, que decide o que entra nele.
         let ab = gst::parse::bin_from_description(&format!("{} ! {}", plataforma::SOM, plataforma::OPUS), true)?;
-        let pl = plateia.clone();
+        let (pl, gv) = (plateia.clone(), gravador.clone());
         let sink = gst_app::AppSink::builder()
             .sync(false)
             .async_(false)
@@ -273,6 +289,7 @@ impl Captura {
                     .new_sample(move |s| {
                         let s = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
                         let Some(s) = em_tempo_corrido(s) else { return Ok(gst::FlowSuccess::Ok) };
+                        gv.audio(&s);
                         for e in pl.read().unwrap().iter() {
                             e.enviar_audio(&s);
                         }
@@ -295,7 +312,7 @@ impl Captura {
             }
             gst::BusSyncReply::Drop
         });
-        let c = Self { pipeline, encoder, saida, parar, quadros, demora, q, kbps: q.kbps };
+        let c = Self { pipeline, encoder, saida, parar, quadros, gravador, demora, q, kbps: q.kbps };
         c.pipeline.set_state(gst::State::Playing).map_err(|_| anyhow!(if camera { CAMERA_OCUPADA } else { "não foi possível iniciar a captura" }))?;
         Ok(c)
     }
@@ -408,6 +425,7 @@ impl Sala {
         let painel = Arc::new(Mutex::new(Painel::default()));
         plataforma::CURSOR.store(cfg.cursor, Ordering::Relaxed);
         crate::aba::LIGADO.store(cfg.som_da_aba, Ordering::Relaxed);
+        clipe::LIGADO.store(cfg.clipes, Ordering::Relaxed);
         crate::endereco::vigiar(&cfg.stun);
         let sinal = ligar_sinal(&cfg.segredo, &cfg.brokers, 0, &tx)?;
         let mesa = Arc::new(Mesa::default());
@@ -458,6 +476,8 @@ struct Motor {
     tx: Sender<Evento>,
     painel: Arc<Mutex<Painel>>,
     mesa: Arc<Mesa>,
+    /// O último que foi ao ar, para o atalho de transmitir.
+    ultima: Option<(Janela, Qualidade)>,
     presentes: HashMap<String, Presente>,
     plateia: Plateia,
     reflexo: Reflexo,
@@ -505,6 +525,7 @@ impl Motor {
             tx,
             painel,
             mesa,
+            ultima: None,
             presentes: HashMap::new(),
             plateia: Default::default(),
             reflexo: Default::default(),
@@ -659,6 +680,8 @@ impl Motor {
             }
             Evento::Transmitir(j, q) => self.transmitir(j, q),
             Evento::Parar => self.parar(),
+            Evento::Atalho(a) => self.atalho(a),
+            Evento::Clipe(onde) => self.salvar_clipe(onde),
             Evento::Pausar(sim) => {
                 if self.captura.is_some() && self.mesa.pausada() != sim {
                     anotar!("{}", if sim { "transmissão pausada" } else { "transmissão retomada" });
@@ -679,6 +702,48 @@ impl Motor {
         }
     }
 
+    fn atalho(&mut self, a: Acao) {
+        match a {
+            Acao::Pausar => self.tratar(Evento::Pausar(!self.mesa.pausada())),
+            // Nunca liga o microfone: isso só se faz vendo o painel.
+            Acao::Microfone => self.mesa.mudar(|e| e.mic_mudo = e.mic_ligado && !e.mic_mudo),
+            Acao::Clipe => self.salvar_clipe(None),
+            Acao::Transmitir if self.captura.is_some() => self.parar(),
+            Acao::Transmitir => match self.ultima.clone() {
+                Some((j, q)) => self.transmitir(j, q),
+                None => self.painel.lock().unwrap().aviso = Some("Para usar o atalho, transmita uma primeira vez escolhendo a janela ou a tela.".into()),
+            },
+        }
+        (self.avisar)();
+    }
+
+    fn salvar_clipe(&mut self, onde: Option<PathBuf>) {
+        let (painel, avisar, tocar) = (self.painel.clone(), self.avisar.clone(), self.tocar);
+        let app = painel.lock().unwrap().no_ar.as_ref().map(|j| j.nome().to_string()).unwrap_or_default();
+        let gravador = self.captura.as_ref().map(|c| c.gravador.clone());
+        std::thread::spawn(move || {
+            let salvar = || {
+                let g = gravador.ok_or_else(|| anyhow!("comece a transmitir para ter o que salvar"))?;
+                if !clipe::LIGADO.load(Ordering::Relaxed) {
+                    return Err(anyhow!("ligue em Ajustes \"Guardar os últimos 30 segundos\""));
+                }
+                let p = onde.map_or_else(|| clipe::novo_arquivo(&app), Ok)?;
+                let dura = g.salvar(&p)?;
+                anotar!("clipe de {:.0} s salvo", dura.seconds_f32());
+                Ok(p)
+            };
+            let salvo = salvar().map_err(|e| {
+                anotar!("clipe: {e:#}");
+                format!("{e:#}")
+            });
+            if salvo.is_ok() {
+                tocar(Aviso::Clipe);
+            }
+            painel.lock().unwrap().clipe = Some(Clipe { quando: Instant::now(), salvo });
+            avisar();
+        });
+    }
+
     fn transmitir(&mut self, j: Janela, q: Qualidade) {
         let estava = self.captura.take().is_some();
         // Quem troca o que transmite quer que o novo apareça.
@@ -696,6 +761,7 @@ impl Motor {
         match r {
             Ok(c) => {
                 self.mesa.no_ar(&j);
+                self.ultima = Some((j.clone(), q));
                 let com_audio = self.mesa.tem_som();
                 let encoder = c.encoder.as_ref().and_then(|e| e.factory()).map(|f| f.name().to_string());
                 anotar!("transmitindo {} ({}), {}p {} fps {} kbps, {}, som {com_audio}", j.nome(), if j.tela().is_some() { j.app.as_str() } else { "janela" }, q.altura_max, q.fps, q.kbps, encoder.unwrap_or_default());

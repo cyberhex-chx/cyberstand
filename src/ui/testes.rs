@@ -193,6 +193,47 @@ fn canto_da_camera_se_escolhe_na_miniatura() {
     assert!(!h.state().mesa.canto.ligado());
 }
 
+#[test]
+fn clipe_se_salva_pela_barra_e_diz_onde_foi_parar() {
+    let (a, rx) = app(transmitindo());
+    let mut h = janela([1120.0, 720.0], a);
+    clicar(&mut h, "Salvar os últimos 30 segundos");
+    assert!(matches!(rx.try_recv(), Ok(Evento::Clipe(None))));
+    let por = |h: &mut Harness<'static, App>, salvo| {
+        h.state().painel.lock().unwrap().clipe = Some(crate::sala::Clipe { quando: Instant::now(), salvo });
+        h.run_steps(4);
+    };
+    por(&mut h, Ok("/x/clipe.mp4".into()));
+    h.get_by_label("Clipe salvo. Abrir a pasta");
+    por(&mut h, Err("disco cheio".into()));
+    h.get_by_label("Clipe não salvo: disco cheio");
+    h.state_mut().cfg.clipes = false;
+    h.run_steps(4);
+    assert!(h.query_by_role_and_label(Button, "Salvar os últimos 30 segundos").is_none());
+}
+
+#[test]
+fn atalho_se_troca_apertando_as_teclas() {
+    use crate::atalhos::Acao;
+    let (mut a, _rx) = app(Painel::default());
+    (a.pagina, a.cfg.atalhos) = (Pagina::Ajustes, true);
+    let mut h = janela([1120.0, 1900.0], a);
+    let apertar = |h: &mut Harness<'static, App>, m, k| {
+        h.key_press_modifiers(m, k);
+        h.run_steps(4);
+    };
+    let atual = |h: &Harness<'static, App>| h.state().cfg.teclas[&Acao::Pausar].texto();
+    clicar(&mut h, "Pausar ou retomar: Ctrl+Shift+F10");
+    apertar(&mut h, egui::Modifiers::NONE, egui::Key::K);
+    apertar(&mut h, egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::F9);
+    assert!(h.state().gravando_tecla.is_some() && atual(&h) == "Ctrl+Shift+F10", "letra sozinha e tecla de outra ação não servem");
+    apertar(&mut h, egui::Modifiers::ALT, egui::Key::P);
+    assert!(h.state().gravando_tecla.is_none() && atual(&h) == "Alt+P");
+    clicar(&mut h, "Pausar ou retomar: Alt+P");
+    apertar(&mut h, egui::Modifiers::NONE, egui::Key::Escape);
+    assert!(h.state().gravando_tecla.is_none() && atual(&h) == "Alt+P");
+}
+
 fn camera() -> Janela {
     Janela { id: "camera:/dev/video0".into(), titulo: "Webcam HD".into(), app: "Câmera".into(), pid: 0 }
 }
@@ -378,7 +419,7 @@ fn discord_so_liga_com_um_clique_e_avisa() {
     let (mut a, _rx) = app(Painel::default());
     assert!(!a.cfg.discord && !escolha_do_discord(&a.cfg, 1).mostrar);
     a.pagina = Pagina::Ajustes;
-    let mut h = janela([1120.0, 1400.0], a);
+    let mut h = janela([1120.0, 2200.0], a);
     h.get_by_role_and_label(CheckBox, "Mostrar minha atividade no Discord").click();
     h.run_steps(4);
     let e = h.state().no_discord.lock().unwrap().clone();
@@ -450,7 +491,7 @@ fn imagens() {
         ("telas", ao_vivo.clone(), Sala, true, g),
         ("cameras", parado.clone(), Sala, true, g),
         ("entrar", visita, Entrar, false, g),
-        ("ajustes", parado.clone(), Ajustes, false, [1120.0, 1240.0]),
+        ("ajustes", parado.clone(), Ajustes, false, [1120.0, 1900.0]),
         ("faixas", Painel { aviso: Some("falha na captura: a janela foi fechada".into()), ..parado.clone() }, Sala, false, g),
         ("som", ao_vivo.clone(), Sala, false, g),
         ("som-aparelho", ao_vivo.clone(), Sala, false, g),

@@ -34,11 +34,20 @@ pub fn anotar(porta: u16, codigo: &str) -> Result<()> {
 
 /// Entrega o link à cópia aberta. Falso se não há nenhuma.
 pub fn repassar(link: &str) -> bool {
+    falar("entrar", link)
+}
+
+/// Pede uma ação à cópia aberta.
+pub fn pedir(a: crate::atalhos::Acao) -> bool {
+    falar("atalho", a.palavra())
+}
+
+fn falar(rota: &str, texto: &str) -> bool {
     let tentar = || -> Result<()> {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(arquivo())?)?;
         let (porta, codigo) = (v["porta"].as_u64().context("porta")?, v["codigo"].as_str().context("código")?);
         let c: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(3))).build().into();
-        c.post(format!("http://127.0.0.1:{porta}/entrar")).header("X-Cyberstand", codigo).send(link)?;
+        c.post(format!("http://127.0.0.1:{porta}/{rota}")).header("X-Cyberstand", codigo).send(texto)?;
         Ok(())
     };
     tentar().is_ok()

@@ -34,12 +34,18 @@ pub enum Estado {
 enum Instalacao {
     AppImage(PathBuf),
     Windows,
+    /// A Microsoft Store instala e atualiza; não baixamos nada.
+    Loja,
     /// Compilado à mão ou extraído de um zip.
     Outra,
 }
 
 impl Instalacao {
     fn atual() -> Self {
+        #[cfg(windows)]
+        if empacotado() {
+            return Self::Loja;
+        }
         if cfg!(windows) {
             let pasta = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf()));
             return if pasta.is_some_and(|p| p.join("unins000.exe").exists()) { Self::Windows } else { Self::Outra };
@@ -53,11 +59,24 @@ impl Instalacao {
     }
 }
 
+/// Dentro de um MSIX o Windows dá ao programa o nome do pacote.
+#[cfg(windows)]
+fn empacotado() -> bool {
+    use windows::Win32::{Foundation::APPMODEL_ERROR_NO_PACKAGE, Storage::Packaging::Appx::GetCurrentPackageFullName};
+    let mut n = 0;
+    unsafe { GetCurrentPackageFullName(&mut n, None) != APPMODEL_ERROR_NO_PACKAGE }
+}
+
+pub fn pela_loja() -> bool {
+    Instalacao::atual() == Instalacao::Loja
+}
+
 /// Como esta cópia foi instalada, para o registro.
 pub fn instalacao() -> &'static str {
     match Instalacao::atual() {
         Instalacao::AppImage(_) => "AppImage",
         Instalacao::Windows => "instalador do Windows",
+        Instalacao::Loja => "Microsoft Store",
         Instalacao::Outra => "cópia avulsa",
     }
 }
@@ -255,7 +274,7 @@ impl Atualizador {
                 }
                 c.spawn()?;
             }
-            Instalacao::Outra => {}
+            Instalacao::Loja | Instalacao::Outra => {}
         }
         Ok(())
     }
@@ -266,6 +285,10 @@ impl Atualizador {
 }
 
 fn verificar(mudar: &impl Fn(Estado), ocupado: &impl Fn() -> bool, pronto: &Mutex<Option<PathBuf>>, pedido: bool) -> Result<()> {
+    if pela_loja() {
+        mudar(Estado::EmDia);
+        return Ok(());
+    }
     if pedido {
         mudar(Estado::Procurando);
     }
@@ -277,7 +300,7 @@ fn verificar(mudar: &impl Fn(Estado), ocupado: &impl Fn() -> bool, pronto: &Mute
         return Ok(());
     };
     let destino = match Instalacao::atual() {
-        Instalacao::Outra => {
+        Instalacao::Loja | Instalacao::Outra => {
             mudar(Estado::Manual(p.versao));
             return Ok(());
         }

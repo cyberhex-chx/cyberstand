@@ -158,6 +158,22 @@ impl App {
         }
     }
 
+    /// Logo depois de salvar um clipe, onde ele foi parar ou por que não deu.
+    pub(super) fn noticia_do_clipe(&self, ui: &mut Ui, p: &Painel) -> bool {
+        let Some(c) = p.clipe.as_ref().filter(|c| c.quando.elapsed().as_secs() < 8) else { return false };
+        match &c.salvo {
+            Ok(arquivo) => {
+                if ui.add(egui::Link::new("Clipe salvo. Abrir a pasta")).clicked() {
+                    crate::registro::mostrar(arquivo);
+                }
+            }
+            Err(e) => {
+                ui.add(egui::Label::new(format!("Clipe não salvo: {e}")).truncate()).on_hover_text(e);
+            }
+        }
+        true
+    }
+
     /// O som que a sala está ouvindo, em poucas palavras.
     pub(super) fn resumo_do_som(&self, p: &Painel, j: &Janela) -> String {
         let e = self.mesa.escolhas();

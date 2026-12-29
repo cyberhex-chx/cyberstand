@@ -17,14 +17,17 @@ pub enum Aviso {
     Saiu,
     /// Outra pessoa da sala começou a transmitir.
     AoVivo,
+    /// Os últimos segundos foram salvos.
+    Clipe,
 }
 
-pub const TODOS: [(Aviso, &str); 5] = [
+pub const TODOS: [(Aviso, &str); 6] = [
     (Aviso::Comecei, "Comecei"),
     (Aviso::Encerrei, "Encerrei"),
     (Aviso::Entrou, "Entrou"),
     (Aviso::Saiu, "Saiu"),
     (Aviso::AoVivo, "Outra pessoa ao vivo"),
+    (Aviso::Clipe, "Clipe salvo"),
 ];
 
 /// Só a janela do app avisa; sem interface ele fica calado.
@@ -79,6 +82,7 @@ fn notas(a: Aviso) -> &'static [(f32, f32, f32)] {
         Aviso::Encerrei => &[(440.0, 0.0, 0.5), (293.66, 0.14, 0.65)],
         Aviso::Entrou => &[(349.23, 0.0, 0.32), (440.0, 0.1, 0.42)],
         Aviso::Saiu => &[(440.0, 0.0, 0.32), (349.23, 0.1, 0.42)],
+        Aviso::Clipe => &[(392.0, 0.0, 0.4)],
         Aviso::AoVivo => &[(329.63, 0.0, 0.45), (493.88, 0.16, 0.7)],
     }
 }

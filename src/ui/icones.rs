@@ -31,6 +31,7 @@ pub enum Icone {
     MicMudo,
     Pausar,
     Retomar,
+    Clipe,
 }
 
 pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
@@ -162,6 +163,11 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
         }
         Icone::Retomar => {
             p.add(Shape::convex_polygon(vec![em(7.5, 5.0), em(19.0, 12.0), em(7.5, 19.0)], cor, Stroke::NONE));
+        }
+        Icone::Clipe => {
+            linha(&[(4.0, 14.5), (4.0, 19.5), (20.0, 19.5), (20.0, 14.5)]);
+            linha(&[(12.0, 4.0), (12.0, 15.0)]);
+            linha(&[(7.5, 10.5), (12.0, 15.0), (16.5, 10.5)]);
         }
         Icone::Relogio => {
             arco((12.0, 12.0), 8.5, 0.0, 360.0);
