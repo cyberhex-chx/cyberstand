@@ -224,7 +224,9 @@ jobs:
         run: |
           sha256sum cyberstand-linux-x86_64.AppImage | tee testado.sha256
           chmod +x cyberstand-linux-x86_64.AppImage
-          [ ! -e /usr/lib/x86_64-linux-gnu/gstreamer-1.0 ]   # o AppImage precisa bastar sozinho
+          # O AppImage precisa bastar sozinho. Esta pasta, se existir, veio com a máquina.
+          gst=/usr/lib/x86_64-linux-gnu/gstreamer-1.0
+          if [ -e $gst ]; then ls $gst; sudo mv $gst /tmp/gst-fora; fi
           # Extraído, para os testes poderem derrubar o programa em si.
           ./cyberstand-linux-x86_64.AppImage --appimage-extract > /dev/null
       - name: Transmitir do AppImage e assistir no Chrome
