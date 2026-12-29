@@ -17,7 +17,7 @@ jobs:
     outputs:
       rodada: ${{ steps.aprovada.outputs.rodada }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # Tag diferente da versão faria o app se atualizar em círculos.
       - if: startsWith(github.ref, 'refs/tags/')
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
@@ -43,8 +43,8 @@ jobs:
       contents: write
       actions: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: final-*
           merge-multiple: true
@@ -58,4 +58,6 @@ jobs:
       - if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" pacotes/* --title "cyberstand. $GITHUB_REF_NAME" --notes-file marca/NOTAS.md
+        # Rascunho: só aparece para todos depois de assinado fora do GitHub, por
+        # linux/assinar-release.sh.
+        run: gh release create "$GITHUB_REF_NAME" pacotes/* --draft --title "cyberstand. $GITHUB_REF_NAME" --notes-file marca/NOTAS.md

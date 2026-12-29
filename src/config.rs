@@ -181,6 +181,21 @@ pub fn caminho() -> PathBuf {
     })
 }
 
+/// Grava o que é só da pessoa, como o código da sala: outros usuários do
+/// computador não leem. No Windows, a pasta do perfil já garante isso.
+pub fn guardar(p: &Path, conteudo: &[u8]) -> Result<()> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(p)?;
+    // Um arquivo que já existia mantém a permissão antiga.
+    #[cfg(unix)]
+    f.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    std::io::Write::write_all(&mut f, conteudo)?;
+    Ok(())
+}
+
 impl Config {
     pub fn carregar() -> Result<Self> {
         if std::env::var_os("CYBERSTAND_CONFIG").is_none() {
@@ -203,8 +218,7 @@ impl Config {
         if let Some(d) = p.parent() {
             std::fs::create_dir_all(d)?;
         }
-        std::fs::write(p, serde_json::to_string_pretty(self)?)?;
-        Ok(())
+        guardar(p, serde_json::to_string_pretty(self)?.as_bytes())
     }
 
     /// Lê o código ou o link que um amigo mandou: o segredo da sala e os brokers dela.
@@ -313,5 +327,18 @@ mod testes {
         let t = std::fs::read_to_string(pasta.join("cyberstand/config.json")).unwrap();
         assert!(t.contains("https://exemplo.com/"));
         std::fs::remove_dir_all(&pasta).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ajustes_so_a_propria_pessoa_le() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = std::env::temp_dir().join(format!("cyberstand-ajustes-{:016x}", rand::random::<u64>()));
+        std::fs::write(&p, "de antes, aberto a todos").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        Config::default().salvar_em(&p).unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        serde_json::from_str::<Config>(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        std::fs::remove_file(&p).unwrap();
     }
 }

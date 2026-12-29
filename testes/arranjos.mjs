@@ -53,5 +53,8 @@ const mexido = await lugares(); conferir(mexido); assert.notDeepEqual(mexido, r,
 await js(`fechar(fontes.get('b'));desenhar()`); conferir(await lugares());
 await abrir(); for (const [i, q] of [['x', 'Ana'], ['y', 'Bia'], ['z', 'Caio']]) await por(i, q);
 assert.deepEqual(await lugares(), mexido, 'o arranjo fica guardado');
+// Mensagem antiga publicada de novo por um estranho; igual ao teste em src/sinal.rs.
+assert.deepEqual(await js(`[{d:'a1',h:1000000},{d:'a1',h:990000},{d:'a1',h:900000},{d:'a2',h:1100000},{d:'a1',h:1000000},{d:'a2'},{d:'b',c:'bia',h:5},{d:'c',c:'caio'},{t:'tchau',d:'a2',h:1}].map(m=>repetida({t:'oi',c:'ana',...m}))`),
+  [false, false, true, false, true, true, false, false, false]);
 console.log('arranjos da página: OK');
 process.exit(0);

@@ -208,6 +208,9 @@ pub fn iniciar(c: &Config) {
 
 fn abrir_em(pasta: &Path) -> Result<()> {
     std::fs::create_dir_all(pasta)?;
+    // Traz os nomes de quem esteve na sala.
+    #[cfg(unix)]
+    std::fs::set_permissions(pasta, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
     let atual = pasta.join("atual.txt");
     let _ = std::fs::rename(&atual, pasta.join("anterior.txt"));
     let f = File::create(&atual).context("criando o registro")?;

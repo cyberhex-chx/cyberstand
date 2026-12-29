@@ -171,9 +171,10 @@ impl Outro {
     }
 }
 
-/// Texto vindo de outra pessoa, pronto para mostrar.
+/// Texto vindo de outra pessoa, pronto para mostrar. Sem os caracteres
+/// invisíveis que invertem a escrita e fariam um nome passar por outro.
 fn limpo(v: &Value, max: usize) -> String {
-    v.as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(max).collect::<String>().trim().to_string()
+    v.as_str().unwrap_or("").chars().filter(|c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).take(max).collect::<String>().trim().to_string()
 }
 
 /// Encoders deslocam os carimbos (o NVENC soma 1000 h) e compensam no segmento,

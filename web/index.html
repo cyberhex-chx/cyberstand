@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
+<!-- Só o script desta página roda. O teste `pagina_so_roda_o_proprio_script` diz o hash novo quando ele muda. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-gSlJAgDvTRytvwl3PoUuRXWgArPyZPm/nH+qn29GnmY='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
 <title>cyberstand.</title>
 <meta name="theme-color" content="#702090">
 <meta name="description" content="Entre na sala e assista ao vivo pelo navegador, sem instalar nada.">
@@ -221,9 +223,20 @@ async function preparar() {
   linhas = (brokers.length ? brokers : PADRAO).map(u => new Mqtt(u, ...canais, b => ler(b, tratar), () => oi()));
   $('transmitir').hidden = !noAndroid;
 }
+/* A hora de quem envia; veja Horas em src/sinal.rs. Não anda para trás. */
+const inicio = Date.now() - performance.now(), hora = () => Math.round(inicio + performance.now()), horas = new Map();
+function repetida(m) {
+  if (m.t === 'tchau' || m.t === 'fechou') return false;
+  const agora = performance.now(), h = m.h || 0;
+  for (const [q, v] of horas) if (agora - v.visto > 120000) horas.delete(q);
+  const quem = [(m.d || m.de) && 'id ' + (m.d || m.de), m.c && (m.t === 'oi' || m.t === 'sala') && 'cópia ' + m.c].filter(Boolean);
+  if (quem.some(q => horas.has(q) && h + 30000 < horas.get(q).h)) return true;
+  if (h) for (const q of quem) horas.set(q, {h: Math.max(h, horas.get(q)?.h || 0), visto: agora});
+  return false;
+}
 async function cifrar(m, de = 'd') {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const c = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, chave, enc.encode(JSON.stringify({...m, i: aleatorio(), [de]: eu}))));
+  const c = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, chave, enc.encode(JSON.stringify({...m, i: aleatorio(), h: hora(), [de]: eu}))));
   const u = new Uint8Array(12 + c.length); u.set(iv); u.set(c, 12); return u;
 }
 async function enviar(m) { const u = await cifrar(m); linhas.forEach(l => l.publicar(u)); }
@@ -244,7 +257,7 @@ function ler(b, tratar) {
   ordem = ordem.then(async () => {
     let m;
     try { m = JSON.parse(dec.decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: b.slice(0, 12)}, chave, b.slice(12)))); } catch { return; }
-    if (vistos.includes(m.i) || (m.p && m.p !== eu)) return;
+    if (vistos.includes(m.i) || (m.p && m.p !== eu) || repetida(m)) return;
     vistos.push(m.i); if (vistos.length > 500) vistos.shift();
     await tratar(m);
   }).catch(e => console.error(e));

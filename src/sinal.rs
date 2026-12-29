@@ -13,12 +13,12 @@ use rumqttc::{Client, Event, MqttOptions, Outgoing, Packet, QoS, SubscribeFilter
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 struct Cofre(Aes256Gcm);
@@ -61,6 +61,49 @@ impl Cofre {
     }
 }
 
+/// Os brokers são públicos: qualquer um pode guardar mensagens nossas, que não
+/// consegue ler, e publicá-las de novo. Cada uma leva a hora de quem enviou, e uma
+/// mais velha que as já vistas da mesma pessoa não vale. Só se comparam horas do
+/// mesmo relógio, então ele pode estar errado.
+#[derive(Default)]
+struct Horas(HashMap<String, (u64, Instant)>);
+
+/// Dois brokers entregam em ordens um pouco diferentes.
+const FOLGA_MS: u64 = 30_000;
+/// Depois disto sem notícias, quem voltar com o relógio acertado é aceito.
+const ESQUECER: Duration = Duration::from_secs(120);
+
+impl Horas {
+    fn aceitar(&mut self, v: &Value, agora: Instant) -> bool {
+        // As despedidas a página cifra ao entrar, e só publica ao sair.
+        if matches!(v["t"].as_str(), Some("tchau" | "fechou")) {
+            return true;
+        }
+        self.0.retain(|_, (_, visto)| agora.saturating_duration_since(*visto) < ESQUECER);
+        let texto = |k: &str| v[k].as_str().filter(|x| !x.is_empty() && x.len() <= 64);
+        // O id muda a cada entrada na sala; a cópia do app, não.
+        let quem: Vec<String> = texto("d").or(texto("de")).map(|x| format!("id {x}")).into_iter().chain(texto("c").filter(|_| matches!(v["t"].as_str(), Some("oi" | "sala"))).map(|x| format!("cópia {x}"))).collect();
+        // Até a 1.2.1 não havia hora: vale, a não ser que essa pessoa já a mande.
+        let h = v["h"].as_u64().unwrap_or(0);
+        if quem.iter().any(|q| self.0.get(q).is_some_and(|(maior, _)| h + FOLGA_MS < *maior)) {
+            return false;
+        }
+        if h > 0 {
+            for q in quem {
+                let e = self.0.entry(q).or_insert((h, agora));
+                *e = (e.0.max(h), agora);
+            }
+        }
+        true
+    }
+}
+
+/// Milissegundos desde 1970, sem nunca andar para trás com o app aberto.
+fn hora() -> u64 {
+    static INICIO: std::sync::LazyLock<(u64, Instant)> = std::sync::LazyLock::new(|| (SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_millis() as u64), Instant::now()));
+    INICIO.0 + INICIO.1.elapsed().as_millis() as u64
+}
+
 pub struct Sinal {
     cofre: Arc<Cofre>,
     clientes: Vec<Client>,
@@ -84,7 +127,7 @@ impl Sinal {
         let cofre = Arc::new(Cofre::novo(&seg));
         let sala: String = hash("topico:", &seg)[..16].iter().map(|b| format!("{b:02x}")).collect();
         let (aos_que_transmitem, aos_que_assistem) = (format!("arq1/{sala}/h"), format!("arq1/{sala}/e"));
-        let vistos = Arc::new(Mutex::new(VecDeque::<String>::new()));
+        let vistos = Arc::new(Mutex::new((VecDeque::<String>::new(), Horas::default())));
         let ao_receber = Arc::new(ao_receber);
         let (conectados, fim) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
         let mut clientes = vec![];
@@ -132,12 +175,12 @@ impl Sinal {
                             let Some(v) = cofre.abrir(&p.payload) else { continue };
                             let id = v["i"].as_str().unwrap_or_default().to_string();
                             let mut h = vistos.lock().unwrap();
-                            if id.is_empty() || h.contains(&id) {
+                            if id.is_empty() || h.0.contains(&id) || !h.1.aceitar(&v, Instant::now()) {
                                 continue;
                             }
-                            h.push_back(id);
-                            if h.len() > 1024 {
-                                h.pop_front();
+                            h.0.push_back(id);
+                            if h.0.len() > 1024 {
+                                h.0.pop_front();
                             }
                             drop(h);
                             let direcao = if p.topic == entradas[0] { Direcao::AQuemTransmite } else { Direcao::AQuemAssiste };
@@ -174,6 +217,7 @@ impl Sinal {
 
     fn publicar(&self, topico: &str, mut v: Value) {
         v["i"] = json!(format!("{:016x}", rand::random::<u64>()));
+        v["h"] = json!(hora());
         let b = self.cofre.fechar(&v);
         for c in &self.clientes {
             let _ = c.try_publish(topico, QoS::AtMostOnce, false, b.clone());
@@ -200,6 +244,25 @@ mod testes {
         let s: String = semente("k7m2p-9xq4t").unwrap().iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(s, "98785867c27b86339f3c3ca37e9010e56f2aca0c297f164025cfe6309b4a3048");
         assert_eq!(semente("AAECAwQFBgcICQoLDA0ODw").unwrap(), (0..16).collect::<Vec<u8>>());
+    }
+
+    #[test]
+    fn mensagem_antiga_publicada_de_novo_nao_vale() {
+        let (mut h, t) = (Horas::default(), Instant::now());
+        let oi = |d: &str, h: u64| json!({"t": "oi", "d": d, "c": "ana", "h": h});
+        assert!(h.aceitar(&oi("a1", 1_000_000), t));
+        assert!(h.aceitar(&oi("a1", 990_000), t), "os brokers podem trocar a ordem");
+        assert!(!h.aceitar(&oi("a1", 900_000), t));
+        assert!(h.aceitar(&oi("a2", 1_100_000), t), "reabriu o app");
+        assert!(!h.aceitar(&oi("a1", 1_000_000), t), "a cópia já voltou com outro id");
+        assert!(!h.aceitar(&json!({"t": "oi", "d": "a2", "c": "ana"}), t), "quem manda a hora sempre manda");
+        assert!(!h.aceitar(&json!({"t": "ice", "d": "a2", "h": 1}), t));
+        // Relógio de cada um é assunto de cada um, e versões antigas não a mandam.
+        assert!(h.aceitar(&json!({"t": "sala", "de": "b", "c": "bia", "h": 5}), t));
+        assert!(h.aceitar(&json!({"t": "sala", "de": "c", "c": "caio"}), t));
+        assert!(h.aceitar(&json!({"t": "tchau", "d": "a2", "h": 1}), t));
+        assert!(h.aceitar(&oi("a3", 7), t + ESQUECER), "relógio acertado entre uma visita e outra");
+        assert!(hora() > 1_600_000_000_000 && hora() <= hora());
     }
 
     #[test]

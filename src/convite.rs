@@ -23,13 +23,7 @@ fn arquivo() -> PathBuf {
 /// Anota onde esta cópia escuta. O código impede que uma página da internet
 /// fale com o app pela porta local.
 pub fn anotar(porta: u16, codigo: &str) -> Result<()> {
-    let p = arquivo();
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    std::io::Write::write_all(&mut o.open(p)?, json!({"porta": porta, "codigo": codigo}).to_string().as_bytes())?;
-    Ok(())
+    crate::config::guardar(&arquivo(), json!({"porta": porta, "codigo": codigo}).to_string().as_bytes())
 }
 
 /// Entrega o link à cópia aberta. Falso se não há nenhuma.

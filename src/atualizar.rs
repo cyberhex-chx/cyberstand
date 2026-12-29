@@ -2,6 +2,7 @@
 //! quando o app fecha, para nunca interromper uma transmissão.
 
 use anyhow::{anyhow, bail, Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -13,6 +14,9 @@ use std::{
 
 const REPOSITORIO: &str = "cyberhex-chx/cyberstand";
 pub const VERSAO: &str = env!("CARGO_PKG_VERSION");
+/// Metade pública da chave que assina os releases. A outra não fica no GitHub:
+/// quem tomar a conta ou o repositório não consegue mandar um programa a ninguém.
+const CHAVE: &str = "Woy12MFeEGIetEpwmi4LHs/sdt1vFB38tMdEi1hnShI=";
 const INTERVALO: Duration = Duration::from_secs(6 * 3600);
 const TAMANHO_MAX: u64 = 400 << 20;
 
@@ -92,9 +96,12 @@ pub fn appimage() -> Option<PathBuf> {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Pacote {
+    nome: &'static str,
     versao: String,
     url: String,
     sha256: String,
+    /// Onde está a assinatura.
+    assinatura: String,
 }
 
 fn numeros(v: &str) -> Option<[u64; 3]> {
@@ -113,11 +120,24 @@ fn escolher(release: &Value, atual: &str, windows: bool) -> Result<Option<Pacote
     let nome = if windows { "cyberstand-windows-x64.exe" } else { "cyberstand-linux-x86_64.AppImage" };
     let a = release["assets"].as_array().into_iter().flatten().find(|a| a["name"] == nome).ok_or_else(|| anyhow!("o release {tag} não tem {nome}"))?;
     let sha256 = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|d| d.len() == 64).context("release sem o hash do arquivo")?;
-    let url = a["browser_download_url"].as_str().context("release sem o endereço do arquivo")?;
-    if origem_de_teste().is_none() && !url.starts_with(&format!("https://github.com/{REPOSITORIO}/releases/download/")) {
-        bail!("endereço de download inesperado: {url}");
-    }
-    Ok(Some(Pacote { versao: tag.trim_start_matches('v').into(), url: url.into(), sha256: sha256.to_lowercase() }))
+    let onde = |a: &Value| -> Result<String> {
+        let url = a["browser_download_url"].as_str().context("release sem o endereço do arquivo")?;
+        if origem_de_teste().is_none() && !url.starts_with(&format!("https://github.com/{REPOSITORIO}/releases/download/")) {
+            bail!("endereço de download inesperado: {url}");
+        }
+        Ok(url.into())
+    };
+    let s = release["assets"].as_array().into_iter().flatten().find(|a| a["name"] == format!("{nome}.assinatura")).with_context(|| format!("o release {tag} não está assinado"))?;
+    Ok(Some(Pacote { nome, versao: tag.trim_start_matches('v').into(), url: onde(a)?, sha256: sha256.to_lowercase(), assinatura: onde(s)? }))
+}
+
+/// A assinatura cobre também o nome e a versão: um arquivo antigo, com falhas já
+/// corrigidas, não passa por novo.
+fn conferir(p: &Pacote, assinatura: &str, chave: &str) -> Result<()> {
+    use aws_lc_rs::signature::{UnparsedPublicKey, ED25519};
+    let texto = format!("cyberstand 1\n{}\n{}\n{}\n", p.nome, p.versao, p.sha256);
+    let (chave, assinatura) = (STANDARD.decode(chave)?, STANDARD.decode(assinatura.trim())?);
+    UnparsedPublicKey::new(&ED25519, chave).verify(texto.as_bytes(), &assinatura).map_err(|_| anyhow!("a assinatura do release não confere"))
 }
 
 /// Os testes apontam para um servidor local.
@@ -142,7 +162,11 @@ fn cliente() -> ureq::Agent {
 fn procurar(c: &ureq::Agent) -> Result<Option<Pacote>> {
     let url = origem_de_teste().unwrap_or_else(|| format!("https://api.github.com/repos/{REPOSITORIO}/releases/latest"));
     let t = c.get(&url).header("Accept", "application/vnd.github+json").call()?.body_mut().read_to_string()?;
-    escolher(&serde_json::from_str(&t)?, VERSAO, cfg!(windows))
+    let Some(p) = escolher(&serde_json::from_str(&t)?, VERSAO, cfg!(windows))? else { return Ok(None) };
+    let assinatura = c.get(&p.assinatura).call()?.body_mut().with_config().limit(1024).read_to_string()?;
+    let de_teste = origem_de_teste().and_then(|_| std::env::var("CYBERSTAND_CHAVE").ok());
+    conferir(&p, &assinatura, de_teste.as_deref().unwrap_or(CHAVE))?;
+    Ok(Some(p))
 }
 
 fn hash(p: &Path) -> Result<String> {
@@ -341,7 +365,7 @@ mod testes {
     fn release(tag: &str) -> Value {
         let a = |n: &str| json!({"name": n, "digest": format!("sha256:{}", "a".repeat(64)),
             "browser_download_url": format!("https://github.com/{REPOSITORIO}/releases/download/{tag}/{n}")});
-        json!({"tag_name": tag, "draft": false, "prerelease": false, "assets": [a("cyberstand-linux-x86_64.AppImage"), a("cyberstand-windows-x64.exe")]})
+        json!({"tag_name": tag, "draft": false, "prerelease": false, "assets": [a("cyberstand-linux-x86_64.AppImage"), a("cyberstand-windows-x64.exe"), a("cyberstand-linux-x86_64.AppImage.assinatura"), a("cyberstand-windows-x64.exe.assinatura")]})
     }
 
     #[test]
@@ -366,6 +390,27 @@ mod testes {
         let mut r = release("v9.0.0");
         r["assets"][0]["browser_download_url"] = json!("https://exemplo.com/x");
         assert!(escolher(&r, "0.4.0", false).is_err());
+        let mut r = release("v9.0.0");
+        r["assets"][2]["browser_download_url"] = json!("https://exemplo.com/x");
+        assert!(escolher(&r, "0.4.0", false).is_err());
+        r["assets"].as_array_mut().unwrap().remove(2);
+        assert!(escolher(&r, "0.4.0", false).unwrap_err().to_string().contains("não está assinado"));
+    }
+
+    #[test]
+    fn so_a_nossa_chave_assina_e_so_para_aquela_versao() {
+        use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+        let (nossa, outra) = (Ed25519KeyPair::generate().unwrap(), Ed25519KeyPair::generate().unwrap());
+        let publica = STANDARD.encode(nossa.public_key().as_ref());
+        let p = escolher(&release("v9.0.0"), "0.4.0", false).unwrap().unwrap();
+        let texto = format!("cyberstand 1\ncyberstand-linux-x86_64.AppImage\n9.0.0\n{}\n", "a".repeat(64));
+        let certa = STANDARD.encode(nossa.sign(texto.as_bytes()).as_ref());
+        conferir(&p, &format!("{certa}\n"), &publica).unwrap();
+        assert!(conferir(&p, &STANDARD.encode(outra.sign(texto.as_bytes()).as_ref()), &publica).is_err());
+        assert!(conferir(&Pacote { versao: "9.0.1".into(), ..p.clone() }, &certa, &publica).is_err());
+        assert!(conferir(&Pacote { sha256: "b".repeat(64), ..p.clone() }, &certa, &publica).is_err());
+        assert!(conferir(&p, "", &publica).is_err());
+        assert_eq!(STANDARD.decode(CHAVE).unwrap().len(), 32);
     }
 
     fn servir(corpo: &'static [u8]) -> String {
@@ -385,7 +430,7 @@ mod testes {
         std::fs::create_dir_all(&pasta).unwrap();
         let destino = pasta.join("novo");
         let certo: String = Sha256::digest(b"programa").iter().map(|b| format!("{b:02x}")).collect();
-        let mut p = Pacote { versao: "9.0.0".into(), url: servir(b"programa"), sha256: "b".repeat(64) };
+        let mut p = Pacote { nome: "x", versao: "9.0.0".into(), url: servir(b"programa"), sha256: "b".repeat(64), assinatura: String::new() };
         assert!(baixar(&cliente(), &p, &destino).is_err());
         assert_eq!(std::fs::read_dir(&pasta).unwrap().count(), 0);
         p.sha256 = certo;

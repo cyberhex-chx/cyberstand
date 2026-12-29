@@ -8,10 +8,10 @@
 
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
-**Novidades**
-- **App para Android.** Entre na sala pelo celular, assista em tela cheia e transmita a câmera dele, da frente ou de trás, com microfone se quiser (começa desligado). Até 4 pessoas veem a câmera ao mesmo tempo.
-- **Clipe do que você assiste.** Cada transmissão aberta tem o botão para salvar os últimos 30 segundos, com imagem e som, inclusive em tela cheia. O vídeo vai para Vídeos, cyberstand.
-- O botão de clipe fica sempre à vista na barra de baixo. Transmitindo, ele salva a sua transmissão; só assistindo, salva a que você vê. O atalho e a bandeja fazem o mesmo.
+**Segurança**
+- **Atualizações assinadas.** A partir desta versão, o app só instala uma atualização assinada com uma chave que não fica no GitHub. Nem quem invadisse o repositório conseguiria mandar um programa para vocês.
+- Mensagens antigas da sala, copiadas por um estranho e enviadas de novo, não derrubam mais ninguém.
+- A página só executa o próprio código, e no Linux os ajustes e o registro só podem ser lidos por você.
 
 No Windows e no Linux, quem tem uma versão instalada recebe esta sozinho. O app do Android não se atualiza: baixe de novo quando sair outro.
 

@@ -94,6 +94,21 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
 Se as duas pontas estiverem atrás de NAT simétrico/CGNAT sem IPv6, o P2P pode não
 fechar. Preencha `turn` em `~/.config/cyberstand/config.json` para esses casos.
 
+## Segurança
+
+- **Quem tem o link é da sala.** Quem está nela pode ver o seu IP e se passar por
+  outra pessoa dela. Para tirar alguém, troque o link nos Ajustes.
+- **Brokers:** só veem bytes cifrados (AES-GCM, chave derivada do código da sala). Eles
+  sabem os IPs de quem se liga e quando. Mensagens repetidas por estranhos são
+  descartadas (`Horas` em `src/sinal.rs`).
+- **Atualização:** o app confere a assinatura Ed25519 de cada release
+  (`src/atualizar.rs`). A tag gera um rascunho, que só é publicado por
+  `linux/assinar-release.sh`, no computador de quem tem a chave. Sem essa chave
+  ninguém publica uma atualização, então guarde uma cópia dela.
+- **Página:** a CSP só deixa rodar o script dela, pelo hash. Mudou o script, um teste
+  diz o hash novo.
+- **CI:** ações presas por commit; GStreamer, ferramentas e pacotes Python, por hash.
+
 ## Marca
 
 `marca/mago.svg` é o logotipo da cyberhex; dele saem o ícone do Linux, o `.ico` e

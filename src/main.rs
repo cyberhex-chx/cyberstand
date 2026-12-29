@@ -311,3 +311,17 @@ fn executar() -> Result<()> {
         None => abrir_janela(None),
     }
 }
+
+#[cfg(test)]
+mod testes {
+    /// Com o hash errado, o navegador não roda nada e a página fica parada.
+    #[test]
+    fn pagina_so_roda_o_proprio_script() {
+        use base64::Engine;
+        let p = include_str!("../web/index.html").replace("\r\n", "\n");
+        let script = p.split_once("<script>").unwrap().1.split_once("</script>").unwrap().0;
+        let hash = base64::engine::general_purpose::STANDARD.encode(<sha2::Sha256 as sha2::Digest>::digest(script));
+        assert!(p.contains(&format!("script-src 'sha256-{hash}';")), "em web/index.html, use script-src 'sha256-{hash}'");
+        assert_eq!(p.matches("<script").count(), 1);
+    }
+}
