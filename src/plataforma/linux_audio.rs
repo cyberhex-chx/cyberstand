@@ -21,6 +21,8 @@ struct Porta {
     no: u32,
     canal: String,
     entrada: bool,
+    /// Repete o que uma saída está tocando.
+    monitor: bool,
 }
 
 /// Quais programas entram no som da transmissão.
@@ -206,6 +208,23 @@ pub fn oferta_de_som(j: Option<&Janela>) -> Result<Oferta> {
 
 fn ligar(core: &pw::core::CoreRc, g: &mut Grafo, meu: u32, filtro: &Filtro, cache: &mut HashMap<u32, bool>) {
     let mut desejadas = HashSet::new();
+    let mut querer = |no: u32, monitor: bool| {
+        for (ps, s) in g.portas.iter().filter(|(_, p)| p.no == no && !p.entrada && p.monitor == monitor) {
+            let (esq, dir) = lados(&s.canal);
+            for (pe, _) in g.portas.iter().filter(|(_, p)| p.no == meu && p.entrada && ((p.canal == "FL" && esq) || (p.canal == "FR" && dir))) {
+                desejadas.insert((no, *ps, *pe));
+            }
+        }
+    };
+    // O aparelho escolhido se liga aqui, e não pelo sistema: versões antigas do
+    // WirePlumber, se ele some, põem outro no lugar, até outro microfone.
+    for (no, (toca, grava, a)) in &g.aparelhos {
+        match filtro {
+            Filtro::Saida(id) if *toca && *id == a.id => querer(*no, true),
+            Filtro::Microfone(id) if *grava && *id == a.id => querer(*no, false),
+            _ => {}
+        }
+    }
     for (no, saida) in &g.saidas {
         let pid = saida.pid.or_else(|| saida.cliente.and_then(|c| g.pid_do_cliente.get(&c).copied()));
         // Sem PID ainda não dá para saber de quem é o som; a próxima volta decide.
@@ -213,20 +232,13 @@ fn ligar(core: &pw::core::CoreRc, g: &mut Grafo, meu: u32, filtro: &Filtro, cach
         let entra = match filtro {
             Filtro::App(raiz) => *cache.entry(pid).or_insert_with(|| descende_de(pid, *raiz)),
             Filtro::Programa(raiz) => saida.conhecida && !saida.derivada && *cache.entry(pid).or_insert_with(|| raiz_do_programa(pid) == *raiz),
-            // Estes o sistema liga.
             Filtro::Saida(_) | Filtro::Microfone(_) => false,
             Filtro::MenosDiscord => {
                 saida.conhecida && !saida.derivada && !e_discord(&saida.nomes) && pid != std::process::id() && !*cache.entry(pid).or_insert_with(|| processo_e_discord(pid))
             }
         };
-        if !entra {
-            continue;
-        }
-        for (ps, s) in g.portas.iter().filter(|(_, p)| p.no == *no && !p.entrada) {
-            let (esq, dir) = lados(&s.canal);
-            for (pe, _) in g.portas.iter().filter(|(_, p)| p.no == meu && p.entrada && ((p.canal == "FL" && esq) || (p.canal == "FR" && dir))) {
-                desejadas.insert((*no, *ps, *pe));
-            }
+        if entra {
+            querer(*no, false);
         }
     }
     let chaves: HashSet<_> = desejadas.iter().map(|(_, s, e)| (*s, *e)).collect();
@@ -304,15 +316,13 @@ fn observar(registro: &pw::registry::RegistryRc, grafo: &Rc<RefCell<Grafo>>) -> 
                 }
                 ObjectType::Port => {
                     let Some(no) = p.get("node.id").and_then(|v| v.parse().ok()) else { return };
-                    if p.get("port.monitor") == Some("true") {
-                        return;
-                    }
                     g1.borrow_mut().portas.insert(
                         o.id,
                         Porta {
                             no,
                             canal: p.get("audio.channel").unwrap_or("MONO").to_string(),
                             entrada: p.get("port.direction") == Some("in"),
+                            monitor: p.get("port.monitor") == Some("true"),
                         },
                     );
                 }
@@ -341,26 +351,17 @@ fn rodar(filtro: Filtro, canal: Arc<Canal>) -> Result<()> {
     let registro = core.get_registry_rc()?;
     let grafo = Rc::new(RefCell::new(Grafo::default()));
 
-    let aparelho = match &filtro {
-        Filtro::Saida(id) | Filtro::Microfone(id) => Some(id.as_str()),
-        _ => None,
-    };
+    // O aparelho padrão é o sistema que conhece, e que troca quando a pessoa troca.
+    let padrao = matches!(&filtro, Filtro::Saida(id) | Filtro::Microfone(id) if id.is_empty());
     let mut propriedades = properties! {
         *pw::keys::MEDIA_TYPE => "Audio",
         *pw::keys::MEDIA_CATEGORY => "Capture",
         *pw::keys::NODE_NAME => "cyberstand",
         *pw::keys::NODE_LATENCY => "480/48000",
-        *pw::keys::NODE_AUTOCONNECT => if aparelho.is_some() { "true" } else { "false" },
+        *pw::keys::NODE_AUTOCONNECT => if padrao { "true" } else { "false" },
     };
-    if matches!(filtro, Filtro::Saida(_)) {
+    if padrao && matches!(filtro, Filtro::Saida(_)) {
         propriedades.insert("stream.capture.sink", "true");
-    }
-    if let Some(id) = aparelho.filter(|id| !id.is_empty()) {
-        propriedades.insert("target.object", id);
-        // Desligado o aparelho, esperar por ele: outro microfone que a pessoa
-        // não escolheu não pode entrar no lugar.
-        propriedades.insert("node.dont-fallback", "true");
-        propriedades.insert("node.linger", "true");
     }
     let fluxo = pw::stream::StreamRc::new(core.clone(), "cyberstand", propriedades)?;
     let _ouvinte_fluxo = fluxo
@@ -399,7 +400,7 @@ fn rodar(filtro: Filtro, canal: Arc<Canal>) -> Result<()> {
         None,
         pw::stream::StreamFlags::MAP_BUFFERS
             | pw::stream::StreamFlags::RT_PROCESS
-            | if aparelho.is_some() { pw::stream::StreamFlags::AUTOCONNECT } else { pw::stream::StreamFlags::empty() },
+            | if padrao { pw::stream::StreamFlags::AUTOCONNECT } else { pw::stream::StreamFlags::empty() },
         &mut [spa::pod::Pod::from_bytes(&pod).unwrap()],
     )?;
 
@@ -567,6 +568,9 @@ mod testes {
         assert_eq!(ouve(), [true, true, false, true], "com o microfone");
         mesa.mudar(|e| (e.modo, e.saida, e.mic_ligado) = (Modo::Aparelho, "b".into(), false));
         assert_eq!(ouve(), [false, false, true, false], "um aparelho inteiro");
+        mesa.mudar(|e| (e.saida, e.mic_ligado, e.microfone) = (String::new(), true, String::new()));
+        let padrao = ouve();
+        assert!((padrao[0] || padrao[2]) && padrao[3], "a saída e o microfone padrão do sistema: {padrao:?}");
         mesa.mudar(|e| (e.saida, e.mic_ligado, e.microfone) = ("nao-existe".into(), true, "sumiu".into()));
         assert_eq!(ouve(), [false; 4], "aparelho que sumiu não pode virar outro");
         mesa.mudar(|e| *e = Default::default());
