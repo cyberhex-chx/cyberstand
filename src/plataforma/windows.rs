@@ -661,7 +661,7 @@ mod testes {
         let bin = gst::parse::bin_from_description(
             &format!(
                 "videotestsrc is-live=true num-buffers=1 pattern=red ! video/x-raw,format=RGBA,width=640,height=360,framerate=30/1 ! d3d11upload ! {PONTE} ! \
-                 {CAMERA_POR_CIMA} d3d11convert ! video/x-raw(memory:D3D11Memory),format=RGBA ! d3d11download ! video/x-raw,format=RGBA"
+                 {CAMERA_POR_CIMA} d3d11convert ! video/x-raw(memory:D3D11Memory),format=RGBA ! d3d11download ! capsfilter caps=video/x-raw,format=RGBA"
             ),
             true,
         )

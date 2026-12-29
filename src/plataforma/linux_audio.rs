@@ -498,8 +498,8 @@ mod testes {
             tom(&d.join(format!("{n}.wav")), hz);
             std::fs::copy("/usr/bin/pw-cat", d.join(n)).expect("falta o pw-cat (pipewire-bin)");
         }
-        let r = std::process::Command::new("dbus-run-session")
-            .args(["--", "sh", "-c", "pipewire & sleep 0.5; wireplumber & sleep 1.5; \"$0\" --ignored --exact plataforma::linux_audio::testes::dentro_do_servidor --nocapture; r=$?; kill $(jobs -p); exit $r"])
+        let r = std::process::Command::new("timeout")
+            .args(["60", "dbus-run-session", "--", "sh", "-c", "pipewire & a=$!; sleep 0.5; wireplumber & b=$!; sleep 1.5; \"$0\" --ignored --exact plataforma::linux_audio::testes::dentro_do_servidor --nocapture; r=$?; kill $a $b; exit $r"])
             .arg(std::env::current_exe().unwrap())
             .env("SOM_NO_TESTE", &d)
             .env("XDG_RUNTIME_DIR", d.join("run"))
