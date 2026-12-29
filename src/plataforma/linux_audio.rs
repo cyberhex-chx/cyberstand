@@ -2,7 +2,7 @@
 //! (ou do computador inteiro, menos o Discord) é ligado às saídas de som dos
 //! processos dele; as ligações são extras, então o jogador continua ouvindo
 //! normalmente, e sons criados no meio da partida entram sozinhos. O de um
-//! aparelho é ligado pelo próprio sistema.
+//! aparelho escolhido também; o do aparelho padrão, quem liga é o sistema.
 
 use super::{e_discord, Janela};
 use crate::mesa::{Aparelho, Canal, Fonte, Oferta, Programa};
@@ -10,10 +10,13 @@ use anyhow::Result;
 use pipewire as pw;
 use pw::{properties::properties, spa, types::ObjectType};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 
@@ -165,8 +168,35 @@ pub fn captar(f: &Fonte, j: &Janela, canal: Arc<Canal>) -> Result<()> {
         Fonte::Aparelho(id) => Filtro::Saida(id.clone()),
         Fonte::Microfone(id) => Filtro::Microfone(id.clone()),
     };
-    rodar(filtro, canal)
+    let mut falhas = 0;
+    while !canal.parou() {
+        match rodar(&filtro, canal.clone()) {
+            Ok(Fim::Dispensado) => break,
+            Ok(Fim::Travou { tocou }) => {
+                falhas = if tocou { 1 } else { falhas + 1 };
+                // Uma vez acontece e se resolve religando; insistindo, é do aparelho.
+                if falhas >= 3 {
+                    canal.problema(Some("o aparelho não está mandando som".into()));
+                }
+            }
+            Err(e) => {
+                canal.problema(Some(format!("{e:#}")));
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        }
+    }
+    Ok(())
 }
+
+/// Por que uma captura terminou.
+enum Fim {
+    Dispensado,
+    /// Ligada a um aparelho, mas sem receber nada. Acontece no PipeWire 1.0.
+    Travou { tocou: bool },
+}
+
+/// Quanto um aparelho ligado pode ficar sem mandar nem silêncio.
+const SEM_NADA: u32 = 6;
 
 /// Aparelhos e programas com som aberto agora. `j` já entra por conta própria.
 pub fn oferta_de_som(j: Option<&Janela>) -> Result<Oferta> {
@@ -343,7 +373,7 @@ fn observar(registro: &pw::registry::RegistryRc, grafo: &Rc<RefCell<Grafo>>) -> 
         .register()
 }
 
-fn rodar(filtro: Filtro, canal: Arc<Canal>) -> Result<()> {
+fn rodar(filtro: &Filtro, canal: Arc<Canal>) -> Result<Fim> {
     pw::init();
     let laco = pw::main_loop::MainLoopRc::new(None)?;
     let contexto = pw::context::ContextRc::new(&laco, None)?;
@@ -352,7 +382,7 @@ fn rodar(filtro: Filtro, canal: Arc<Canal>) -> Result<()> {
     let grafo = Rc::new(RefCell::new(Grafo::default()));
 
     // O aparelho padrão é o sistema que conhece, e que troca quando a pessoa troca.
-    let padrao = matches!(&filtro, Filtro::Saida(id) | Filtro::Microfone(id) if id.is_empty());
+    let padrao = matches!(filtro, Filtro::Saida(id) | Filtro::Microfone(id) if id.is_empty());
     let mut propriedades = properties! {
         *pw::keys::MEDIA_TYPE => "Audio",
         *pw::keys::MEDIA_CATEGORY => "Capture",
@@ -363,15 +393,17 @@ fn rodar(filtro: Filtro, canal: Arc<Canal>) -> Result<()> {
     if padrao && matches!(filtro, Filtro::Saida(_)) {
         propriedades.insert("stream.capture.sink", "true");
     }
+    let chegou = Arc::new(AtomicBool::new(false));
     let fluxo = pw::stream::StreamRc::new(core.clone(), "cyberstand", propriedades)?;
     let _ouvinte_fluxo = fluxo
-        .add_local_listener_with_user_data(canal.clone())
-        .process(|f, canal| {
+        .add_local_listener_with_user_data((canal.clone(), chegou.clone()))
+        .process(|f, (canal, chegou)| {
             let Some(mut b) = f.dequeue_buffer() else { return };
             let Some(d) = b.datas_mut().first_mut() else { return };
             let (ini, tam) = (d.chunk().offset() as usize, d.chunk().size() as usize);
             if let Some(bytes) = d.data().and_then(|x| x.get(ini..ini + tam)) {
                 canal.empurrar(bytes);
+                chegou.store(true, Ordering::Relaxed);
             }
         })
         .register()?;
@@ -406,7 +438,10 @@ fn rodar(filtro: Filtro, canal: Arc<Canal>) -> Result<()> {
 
     let _ouvinte_registro = observar(&registro, &grafo);
 
-    let (l, f, g) = (laco.clone(), fluxo.clone(), grafo.clone());
+    let (l, f, g, filtro) = (laco.clone(), fluxo.clone(), grafo.clone(), filtro.clone());
+    let e_aparelho = matches!(filtro, Filtro::Saida(_) | Filtro::Microfone(_));
+    let fim = Rc::new(RefCell::new(Fim::Dispensado));
+    let (motivo, parada, tocou) = (fim.clone(), Cell::new(0), Cell::new(false));
     let relogio = laco.loop_().add_timer(move |_| {
         if canal.parou() {
             l.quit();
@@ -417,12 +452,26 @@ fn rodar(filtro: Filtro, canal: Arc<Canal>) -> Result<()> {
             // O cache dura uma volta: PIDs são reciclados pelo sistema.
             ligar(&core, &mut g.borrow_mut(), meu, &filtro, &mut HashMap::new());
         }
+        if chegou.swap(false, Ordering::Relaxed) {
+            if !tocou.replace(true) {
+                canal.problema(None);
+            }
+            parada.set(0);
+        } else if e_aparelho && (padrao || !g.borrow().ligacoes.is_empty()) {
+            // Um programa calado não manda nada; um aparelho manda até silêncio.
+            parada.set(parada.get() + 1);
+            if parada.get() >= SEM_NADA {
+                *motivo.borrow_mut() = Fim::Travou { tocou: tocou.get() };
+                l.quit();
+            }
+        }
     });
     let _ = relogio.update_timer(Some(Duration::from_millis(50)), Some(Duration::from_millis(250)));
     laco.run();
     grafo.borrow_mut().ligacoes.clear();
     let _ = fluxo.disconnect();
-    Ok(())
+    let motivo = fim.replace(Fim::Dispensado);
+    Ok(motivo)
 }
 
 #[cfg(test)]
@@ -500,7 +549,7 @@ mod testes {
             std::fs::copy("/usr/bin/pw-cat", d.join(n)).expect("falta o pw-cat (pipewire-bin)");
         }
         let r = std::process::Command::new("timeout")
-            .args(["60", "dbus-run-session", "--", "sh", "-c", "pipewire & a=$!; sleep 0.5; wireplumber & b=$!; sleep 1.5; \"$0\" --ignored --exact plataforma::linux_audio::testes::dentro_do_servidor --nocapture; r=$?; kill $a $b; exit $r"])
+            .args(["110", "dbus-run-session", "--", "sh", "-c", "pipewire & a=$!; sleep 0.5; wireplumber & b=$!; sleep 1.5; \"$0\" --ignored --exact plataforma::linux_audio::testes::dentro_do_servidor --nocapture; r=$?; kill $a $b; exit $r"])
             .arg(std::env::current_exe().unwrap())
             .env("SOM_NO_TESTE", &d)
             .env("XDG_RUNTIME_DIR", d.join("run"))
@@ -559,30 +608,43 @@ mod testes {
                 });
                 2.0 * (s * s + c * c).sqrt() / som.len() as f32 > 0.01
             });
-            // Só aparece se o teste falhar.
             println!("{ouvidos:?}");
-            for c in ["pw-link -l", "pw-top -b -n 2"] {
+            // Só aparece se o teste falhar.
+            for c in ["pw-link -l", "pw-top -b -n 2"].iter().filter(|_| ouvidos == [false; 4]) {
                 let r = std::process::Command::new("timeout").arg("3").args(c.split(' ')).output();
                 println!("{c}: {}", r.map(|r| String::from_utf8_lossy(&r.stdout).into_owned()).unwrap_or_default());
             }
             ouvidos
         };
+        let certo = |quais: [bool; 4], oque: &str| {
+            let t = std::time::Instant::now();
+            while ouve() != quais {
+                assert!(t.elapsed() < Duration::from_secs(8), "{oque}: não chegou a {quais:?}");
+            }
+            assert_eq!(ouve(), quais, "{oque}: mudou depois");
+        };
         mesa.no_ar(&jogo);
-        assert_eq!(ouve(), [true, false, false, false], "só o jogo");
+        certo([true, false, false, false], "só o jogo");
         mesa.mudar(|e| (e.modo, e.programas) = (Modo::Programas, o.programas.iter().filter(|p| p.nome == "Musica").cloned().collect()));
-        assert_eq!(ouve(), [true, true, false, false], "jogo e música");
+        certo([true, true, false, false], "jogo e música");
         mesa.mudar(|e| (e.mic_ligado, e.microfone) = (true, "voz".into()));
-        assert_eq!(ouve(), [true, true, false, true], "com o microfone");
+        certo([true, true, false, true], "com o microfone");
         mesa.mudar(|e| (e.modo, e.saida, e.mic_ligado) = (Modo::Aparelho, "b".into(), false));
-        assert_eq!(ouve(), [false, false, true, false], "um aparelho inteiro");
+        certo([false, false, true, false], "um aparelho inteiro");
         mesa.mudar(|e| (e.saida, e.mic_ligado, e.microfone) = (String::new(), true, String::new()));
-        let padrao = ouve();
+        let t = std::time::Instant::now();
+        let padrao = loop {
+            let o = ouve();
+            if o[3] && (o[0] || o[2]) || t.elapsed() > Duration::from_secs(8) {
+                break o;
+            }
+        };
         assert!((padrao[0] || padrao[2]) && padrao[3], "a saída e o microfone padrão do sistema: {padrao:?}");
         mesa.mudar(|e| (e.saida, e.mic_ligado, e.microfone) = ("nao-existe".into(), true, "sumiu".into()));
-        assert_eq!(ouve(), [false; 4], "aparelho que sumiu não pode virar outro");
+        certo([false; 4], "aparelho que sumiu não pode virar outro");
         mesa.mudar(|e| *e = Default::default());
         mesa.no_ar(&Janela::de_tela("1", "Tela".into(), 1, 1));
-        assert_eq!(ouve(), [true, true, false, true], "a tela, menos o Discord");
+        certo([true, true, false, true], "a tela, menos o Discord");
         for mut p in programas {
             let _ = p.kill();
             let _ = p.wait();
