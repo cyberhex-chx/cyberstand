@@ -78,11 +78,12 @@ jobs:
       - name: Empacotar
         if: matrix.parte == 'pacote'
         run: |
-          pip install -q pefile
+          pip install -q pefile pillow
           python windows/empacotar.py target/release/cyberstand.exe "$GST" pacote/cyberstand
           versao=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Qp "-DVersao=$versao" windows/instalador.iss
-          ls -l *.exe
+          python windows/msix.py pacote/cyberstand $versao cyberstand-loja.msix
+          ls -l *.exe *.msix
       - uses: actions/upload-artifact@v4
         if: matrix.parte == 'pacote'
         with:
@@ -100,6 +101,16 @@ jobs:
           compression-level: 0
           retention-days: 30
 
+      # Para enviar à Microsoft Store à mão; não vai para o release.
+      - uses: actions/upload-artifact@v4
+        if: matrix.parte == 'pacote'
+        with:
+          name: loja-windows
+          path: cyberstand-loja.msix
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
   # Cada teste numa máquina própria: todos mexem na tela, no som ou nos
   # processos, e juntos um estragaria o outro.
   windows-uso:
@@ -107,7 +118,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        teste: [navegador, janela, tela, eco, instalador]
+        teste: [navegador, janela, tela, eco, instalador, loja]
     name: windows (${{ matrix.teste }})
     runs-on: windows-latest
     timeout-minutes: 10
@@ -117,7 +128,7 @@ jobs:
         with:
           node-version: 22
       - uses: actions/download-artifact@v4
-        if: matrix.teste != 'instalador'
+        if: matrix.teste != 'instalador' && matrix.teste != 'loja'
         with:
           name: pasta-windows
           path: pacote
@@ -125,6 +136,10 @@ jobs:
         if: matrix.teste == 'instalador'
         with:
           name: final-windows-${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        if: matrix.teste == 'loja'
+        with:
+          name: loja-windows
       - name: Testar
         run: . testes/windows/${{ matrix.teste }}.sh
 

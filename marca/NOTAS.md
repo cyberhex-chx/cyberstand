@@ -8,10 +8,8 @@
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
 **Novidades**
-- **O que vai no som.** Um botão na barra abre o painel: só o que você transmite (como sempre foi), outros programas marcados um a um, ou tudo que sai por um aparelho. Cada fonte tem volume e medidor, e tudo muda na hora, sem cortar a transmissão.
-- **Microfone.** Sempre começa desligado, e desliga sozinho quando você para de transmitir. Ligado, ganha um botão de mudo na barra e na bandeja. Quem estiver com você no Discord vai ouvir a sua voz duas vezes.
-- **Pausar.** Congela a imagem e corta o som sem derrubar ninguém.
-- **Câmera num canto,** por cima do jogo ou da tela, com o canto e o tamanho que você escolher.
+- **Salvar os últimos 30 segundos.** Aconteceu um lance? Um clique na barra ou na bandeja, ou um atalho, e ele vira um vídeo em Vídeos, cyberstand, com o mesmo som que a sala ouviu. Usa a imagem que já é codificada para os amigos, então não pesa no jogo. Dá para desligar em Ajustes.
+- **Atalhos com o jogo na frente** para transmitir, pausar, silenciar o microfone e salvar o clipe. No Windows, ligue em Ajustes, "Usar atalhos" (de fábrica, Ctrl+Shift+F9 a F12; dá para trocar). No Hyprland, os Ajustes dão as linhas prontas para colar na configuração.
 
 Quem tem uma versão instalada recebe esta sozinho.
 

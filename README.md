@@ -24,7 +24,13 @@ envia uma imagem gerada, sem capturar nada nem tocar som. `--assistir <código o
 ou título]` entra numa sala e, se pedido, transmite nela. `cyberstand <link>` abre
 a janela já na sala. `CYBERSTAND_SOM=fakesink` assiste sem tocar som.
 `--fontes` lista o que pode ir no som, e o `--transmitir` aceita ordens pela entrada
-(`microfone`, `mudo`, `programa <nome>`, `aparelho`, `pausar`, `camera`; veja `obedecer`).
+(`microfone`, `mudo`, `programa <nome>`, `aparelho`, `pausar`, `camera`, `clipe <arquivo>`;
+veja `obedecer`). `--atalho <transmitir | pausar | microfone | clipe>` manda a cópia aberta
+agir; é o que os atalhos do Hyprland chamam (`src/atalhos.rs`).
+
+O pacote da Microsoft Store sai de `windows/msix.py`, sem assinatura (a Store assina), como
+o arquivo `loja-windows` de cada rodada de testes. Antes de enviar, troque os três valores de
+`windows/loja.json` pelos que o Partner Center mostra em "Identidade do produto".
 
 Não é preciso abrir portas no roteador. A página do espectador (`web/index.html`)
 é publicada em https://cyberhex-chx.github.io/cyberstand/ a cada push. Para usar

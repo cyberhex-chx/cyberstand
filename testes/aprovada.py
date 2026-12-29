@@ -8,7 +8,7 @@ import json, os, subprocess, sys
 # Tudo que uma rodada precisa ter passado. Teste novo em testar.yml entra aqui.
 TRABALHOS = {
     "linux",
-    *(f"windows ({t})" for t in ("pacote", "unidade", "navegador", "janela", "tela", "eco", "instalador")),
+    *(f"windows ({t})" for t in ("pacote", "unidade", "navegador", "janela", "tela", "eco", "instalador", "loja")),
 }
 
 
