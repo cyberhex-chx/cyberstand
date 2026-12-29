@@ -5,6 +5,8 @@ set -e
 apk=$1 sala=${2#*#} pacote=io.github.cyberhex_chx.cyberstand
 . testes/toque.sh
 adb install -r "$apk"
+# Na primeira tela cheia o Android a cobre com uma explicação, a qualquer momento.
+adb shell settings put secure immersive_mode_confirmations confirmed
 # Sem link, pede um.
 adb shell am start -W -n $pacote/.Principal > /dev/null
 ate 40 "pede o link" achar 'Cole o link'
@@ -33,8 +35,6 @@ adb exec-out screencap -p > android.png
 deitado() { [ "$(adb shell dumpsys window displays | grep -oE 'cur=[0-9]+x[0-9]+' | head -1 | awk -F'[=x]' '{print ($2 > $3) ? "sim" : "nao"}')" = "$1" ]; }
 cheia() { deitado sim || { adb shell input tap 500 600; tocar 'Tela cheia'; sleep 1; deitado sim; }; }
 ate 40 "tela cheia" cheia
-# Na primeira vez o Android explica a tela cheia por cima dela.
-sleep 1; tocar 'Got it|Entendi' || true; sleep 1
 adb shell input keyevent BACK
 ate 20 "de volta" deitado nao
 ate 20 "imagem segue" imagem

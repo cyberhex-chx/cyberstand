@@ -18,7 +18,7 @@ ate 20 "o Android pede permissão" tocar 'While using the app|Durante o uso'
 ate 30 "câmera no ar" achar 'No ar|assistindo'
 echo '{"nome":"Bia","copia":"bia"}' > "$RUNNER_TEMP/b.json"
 CYBERSTAND_SOM=fakesink CYBERSTAND_CONFIG=$RUNNER_TEMP/b.json timeout 90 "$app" --assistir "http://localhost:8000/#$sala" > vendo.log 2>&1 &
-ate 40 "computador vendo a câmera" grep -E 'Celular.*[1-9][0-9]* fps, .*ligada true' vendo.log
+ate 40 "computador vendo a câmera" grep -E '^4242 .*[1-9][0-9]* fps, .*ligada true' vendo.log
 adb exec-out screencap -p > android-camera.png
 ate 20 "parar" tocar 'Parar'
 ate 20 "saiu do ar" achar 'Transmitir câmera'
