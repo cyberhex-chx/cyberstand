@@ -9,7 +9,12 @@
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
 **Novidades**
-- **Foto e cor de cada pessoa.** Clique no seu círculo, na lateral, para escolher uma foto, recortar a parte que quiser e dar cor ao seu nome e à borda. Quem não tem foto aparece com a inicial do nome. Na página também dá.
+- **Seu painel no canto inferior esquerdo:** transmitir ou parar, convidar, sair da sala, seu perfil e os ajustes, sempre no mesmo lugar. Sem transmitir, a barra de baixo some e o vídeo ganha o espaço.
+- A foto fica centralizada na borda colorida também nos círculos pequenos.
+- Mudar o nome no perfil avisa a sala só quando você termina, e não a cada letra.
+
+**Da 1.4.0**
+- **Foto e cor de cada pessoa.** Clique no seu círculo, no canto de baixo, para escolher uma foto, recortar a parte que quiser e dar cor ao seu nome e à borda. Quem não tem foto aparece com a inicial do nome. Na página também dá.
 - **Quem está assistindo** aparece ao lado de cada transmissão. Pare o ponteiro em cima para ver os nomes.
 - **Conexão bloqueada pela rede:** o app e a página continuam tentando sozinhos, mostram em que tentativa estão e só param se você cancelar. O registro conta quantas foram precisas.
 - **Botão direito** nas salas e nas transmissões abre um menu com o que dá para fazer.

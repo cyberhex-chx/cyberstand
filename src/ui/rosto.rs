@@ -39,6 +39,27 @@ pub fn cor_do_nome(r: &Rosto) -> Color32 {
     r.cor.map_or(BRANCO, |c| cor32(legivel(c)))
 }
 
+/// A foto em círculo, com a beirada suave. Uma imagem comum seria encaixada nos
+/// pixels da tela e, pequena, sairia do centro da borda colorida.
+fn disco(foto: egui::TextureId, centro: Pos2, raio: f32, suave: f32) -> egui::Mesh {
+    const LADOS: u32 = 48;
+    let mut m = egui::Mesh::with_texture(foto);
+    let mut ponto = |d: Vec2, color| m.vertices.push(egui::epaint::Vertex { pos: centro + d, uv: pos2(0.5, 0.5) + d / (raio * 2.0), color });
+    ponto(Vec2::ZERO, Color32::WHITE);
+    for i in 0..LADOS {
+        let d = Vec2::angled(i as f32 * std::f32::consts::TAU / LADOS as f32);
+        ponto(d * (raio - suave), Color32::WHITE);
+        ponto(d * (raio + suave), Color32::TRANSPARENT);
+    }
+    for i in 0..LADOS {
+        let (a, b) = (1 + i * 2, 1 + (i + 1) % LADOS * 2);
+        m.add_triangle(0, a, b);
+        m.add_triangle(a, a + 1, b);
+        m.add_triangle(b, a + 1, b + 1);
+    }
+    m
+}
+
 /// Alguém assistindo a uma transmissão.
 #[derive(Clone)]
 pub struct Quem {
@@ -72,9 +93,7 @@ impl Rostos {
             dentro -= (raio * 0.13).clamp(1.5, 4.0);
         }
         if let Some(t) = self.0.get(&rosto.avatar) {
-            // Por baixo, para a borda do recorte não deixar ver a cor.
-            let r = Rect::from_center_size(centro, Vec2::splat(dentro * 2.0));
-            egui::Image::new((t.id(), r.size())).corner_radius(CornerRadius::same(dentro.ceil() as u8)).paint_at(ui, r);
+            ui.painter().add(disco(t.id(), centro, dentro, 0.5 / ui.ctx().pixels_per_point()));
             return;
         }
         let n = nome.trim();

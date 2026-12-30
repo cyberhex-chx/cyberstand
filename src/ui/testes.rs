@@ -197,9 +197,11 @@ fn lateral_lista_as_salas_e_troca_com_um_clique() {
 }
 
 #[test]
-fn nome_se_muda_na_lateral_e_a_sala_so_ouve_no_fim() {
+fn nome_se_muda_no_perfil_e_a_sala_so_ouve_no_fim() {
     let (a, rx) = app(Painel::default());
     let mut h = janela([1120.0, 720.0], a);
+    h.get_by_label("Seu perfil: Escolha seu nome");
+    clicar(&mut h, PERFIL);
     let campo = |h: &Harness<'static, App>| h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Seu nome").rect().center();
     let onde = campo(&h);
     h.hover_at(onde);
@@ -209,11 +211,35 @@ fn nome_se_muda_na_lateral_e_a_sala_so_ouve_no_fim() {
     h.event(egui::Event::Text("Bia".into()));
     h.run_steps(2);
     assert!(h.state().cfg.nome.contains("Bia") && rx.try_recv().is_err());
-    clicar(&mut h, "Ajustes");
+    clicar(&mut h, "Pronto");
     let nome = h.state().cfg.nome.clone();
     assert!(matches!(rx.try_recv(), Ok(Evento::Nome(n)) if n == nome));
     assert!(rx.try_recv().is_err());
-    campo(&h); // continua à mão em qualquer página
+}
+
+#[test]
+fn painel_de_baixo_tem_transmitir_parar_sair_e_ajustes() {
+    for (tam, p) in [(1120.0, Painel::default()), (420.0, Painel::default()), (1120.0, transmitindo()), (420.0, transmitindo())] {
+        let no_ar = p.no_ar.is_some();
+        let (a, rx) = app(p);
+        let mut h = janela([tam, 480.0], a);
+        let sair = if no_ar { "Sair da sala e parar de transmitir. Ela continua na lista" } else { "Sair da sala. Ela continua na lista" };
+        let mut antes: Vec<egui::Rect> = vec![];
+        for nome in [if no_ar { "Parar" } else { "Transmitir" }, "Convidar", sair, PERFIL, "Ajustes"] {
+            let r = h.get_by_role_and_label(Button, nome).rect();
+            assert!(r.left() >= 0.0 && r.right() <= if tam > 860.0 { 260.0 } else { 68.0 } && r.top() > 150.0 && r.bottom() <= 480.0, "{nome} em {tam}: {r:?}");
+            assert!(antes.iter().all(|a| !a.shrink(0.5).intersects(r)), "{nome} por cima de outro em {tam}");
+            antes.push(r);
+        }
+        clicar(&mut h, "Ajustes");
+        assert_eq!(h.state().pagina, Pagina::Ajustes);
+        if no_ar {
+            clicar(&mut h, "Parar");
+            assert!(matches!(rx.try_recv(), Ok(Evento::Parar)));
+        }
+        clicar(&mut h, sair);
+        assert!(matches!(rx.try_recv(), Ok(Evento::SairDaSala)));
+    }
 }
 
 #[test]
@@ -531,7 +557,7 @@ fn foto_se_recorta_e_vai_para_a_sala_com_a_cor() {
         let (mut a, rx) = app(Painel::default());
         (a.cfg.nome, a.nome_avisado) = ("Ana".into(), "Ana".into());
         let mut h = janela([tam, 760.0], a);
-        clicar(&mut h, if tam > 860.0 { "Mudar a foto e a cor" } else { "Mudar o nome, a foto e a cor" });
+        clicar(&mut h, PERFIL);
         // Vermelha à esquerda e azul à direita.
         let foto = image::RgbImage::from_fn(800, 400, |x, _| image::Rgb(if x < 400 { [220, 20, 20] } else { [20, 20, 220] }));
         let ctx = h.ctx.clone();
@@ -625,8 +651,8 @@ fn arranjos_de_tela_se_escolhem_e_se_mexem() {
     assert_eq!((h.state().cfg.modo, h.state().grande.as_deref()), (Modo::Destaque, Some("b")));
     clicar(&mut h, "Destacar Ana");
     clicar(&mut h, "Livre: arraste os vídeos e as divisórias");
-    // O palco fica à direita da lateral e acima da barra.
-    let area = Rect::from_min_max(egui::pos2(252.0, 0.0), egui::pos2(1120.0, 720.0 - BARRA));
+    // O palco fica à direita da lateral; a barra só existe com algo no ar.
+    let area = Rect::from_min_max(egui::pos2(252.0, 0.0), egui::pos2(1120.0, 720.0));
     let v = [("a", "Ana"), ("b", "Bia")];
     let lugar = |h: &Harness<'static, App>, id: &str| h.state().cfg.livre.dividir(&v, area).0.into_iter().find(|x| x.0 == id).unwrap().1;
     let (x, y) = (lugar(&h, "a"), lugar(&h, "b"));

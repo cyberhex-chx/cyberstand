@@ -149,7 +149,7 @@ impl App {
         self.pagina = Pagina::Sala;
     }
 
-    fn sair_da_sala(&mut self) {
+    pub(super) fn sair_da_sala(&mut self) {
         let _ = self.tx.send(Evento::SairDaSala);
         self.indo = None;
         self.pagina = Pagina::Salas;
@@ -238,17 +238,8 @@ impl App {
             }
             let icone = if g.senha.is_empty() { Icone::Sala } else { Icone::Cadeado };
             super::icones::no_centro(ui.painter(), egui::pos2(r.left() + 36.0, r.center().y), 16.0, icone, if aqui { LILAS } else { CINZA });
-            let sobra = if aqui { 90.0 } else { 58.0 };
-            cortado(ui, egui::pos2(r.left() + 52.0, r.top() + 6.0), r.width() - sobra, &titulo, egui::FontId::proportional(14.5), if aqui { BRANCO } else { CINZA });
+            cortado(ui, egui::pos2(r.left() + 52.0, r.top() + 6.0), r.width() - 58.0, &titulo, egui::FontId::proportional(14.5), if aqui { BRANCO } else { CINZA });
             foco(ui, &resp);
-            if aqui {
-                let onde = egui::Rect::from_center_size(egui::pos2(r.right() - 20.0, r.center().y), vec2(36.0, 34.0));
-                let sair = if p.no_ar.is_some() { "Sair da sala e parar de transmitir. Ela continua na lista" } else { "Sair da sala. Ela continua na lista" };
-                let mut canto = ui.new_child(egui::UiBuilder::new().max_rect(onde).id_salt("sair"));
-                if so_icone(&mut canto, Icone::Sair, sair, false).clicked() {
-                    pedido = Some(Pedido::Sair);
-                }
-            }
             pedido = self.menu_da_sala(&resp, g, aqui, p.no_ar.is_some()).or(pedido);
             if resp.on_hover_text(&titulo).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 pedido = Some(Pedido::Ir(g.endereco()));

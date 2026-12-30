@@ -8,6 +8,7 @@ pub enum Icone {
     Sair,
     Lixeira,
     Ajustes,
+    Engrenagem,
     Tela,
     Janela,
     Link,
@@ -81,6 +82,13 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
             linha(&[(6.0, 7.0), (7.0, 20.0), (17.0, 20.0), (18.0, 7.0)]);
             linha(&[(10.0, 11.0), (10.0, 16.5)]);
             linha(&[(14.0, 11.0), (14.0, 16.5)]);
+        }
+        Icone::Engrenagem => {
+            let dente = [(-15.0f32, 6.7f32), (-9.5, 9.4), (9.5, 9.4), (15.0, 6.7)];
+            let v = (0..8).flat_map(|i| dente.map(|(g, raio)| (i as f32 * 45.0 + g, raio)));
+            let v = v.map(|(g, raio)| em(12.0 + raio * g.to_radians().cos(), 12.0 + raio * g.to_radians().sin())).collect();
+            p.add(Shape::closed_line(v, traco));
+            p.circle_stroke(em(12.0, 12.0), 2.8 * k, traco);
         }
         Icone::Ajustes => {
             // Dois controles deslizantes: lê melhor que uma engrenagem em 20 px.

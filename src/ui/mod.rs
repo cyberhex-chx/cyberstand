@@ -40,6 +40,7 @@ use std::{
 };
 
 const BARRA: f32 = 68.0;
+const PERFIL: &str = "Mudar o nome, a foto e a cor";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Pagina {
@@ -60,7 +61,6 @@ struct App {
     aba: Aba,
     escolhida: Option<Janela>,
     copiado: Option<Instant>,
-    codigo_copiado: Option<Instant>,
     mago: Option<egui::TextureHandle>,
     nova: salas::Nova,
     edicao: Option<salas::Edicao>,
@@ -275,7 +275,6 @@ impl App {
             aba: Aba::default(),
             escolhida: None,
             copiado: None,
-            codigo_copiado: None,
             mago: None,
             nova: Default::default(),
             edicao: None,
@@ -379,15 +378,13 @@ impl App {
         } else {
             let larga = area.width() >= 860.0;
             let x = area.left() + if larga { 252.0 } else { 60.0 };
-            let y = area.bottom() - BARRA;
+            // Embaixo só fica o que diz respeito à transmissão, enquanto há uma.
+            let y = area.bottom() - if p.no_ar.is_some() { BARRA } else { 0.0 };
             self.lateral(ui, area.with_max_x(x), larga, &p);
-            self.barra(ui, area.with_min_x(x).with_min_y(y), &p);
+            if let Some(atual) = &p.no_ar {
+                self.barra(ui, area.with_min_x(x).with_min_y(y), &p, atual);
+            }
             self.conteudo(ui, area.with_min_x(x).with_max_y(y), &p, &vendo);
-        }
-        if !self.editando_nome && self.cfg.nome != self.nome_avisado {
-            self.nome_avisado = self.cfg.nome.clone();
-            self.salvar();
-            let _ = self.tx.send(Evento::Nome(self.cfg.nome.clone()));
         }
         if !(self.tela_cheia || self.painel_oculto) {
             self.aviso_de_versao(ui, area, &p);
@@ -396,6 +393,12 @@ impl App {
         self.paineis_da_mesa(ui, &p);
         self.convite_pendente(ui, &p);
         self.janela_do_perfil(ui);
+        // Só depois da janela em que ele se edita: a sala não precisa de cada letra.
+        if !self.editando_nome && self.cfg.nome != self.nome_avisado {
+            self.nome_avisado = self.cfg.nome.clone();
+            self.salvar();
+            let _ = self.tx.send(Evento::Nome(self.cfg.nome.clone()));
+        }
     }
 
     fn cheia(&mut self, ui: &egui::Ui, sim: bool) {
@@ -413,6 +416,7 @@ impl App {
             ui.ctx().load_texture("mago", img, egui::TextureOptions::LINEAR)
         });
         let mago = (mago.id(), mago.resolution_vec2());
+        let area = area.with_max_y(self.meu_painel(ui, area, larga, p));
         ui.scope_builder(egui::UiBuilder::new().max_rect(area.shrink2(vec2(if larga { 12.0 } else { 8.0 }, 14.0))).id_salt("lateral"), |ui| {
             ui.horizontal(|ui| {
                 let altura = if larga { 52.0 } else { 38.0 };
@@ -432,17 +436,12 @@ impl App {
                 self.pagina = Pagina::Salas;
             }
             if larga {
-                self.salas_na_lateral(ui, p, if area.height() < 640.0 { 3 } else { 6 });
+                self.salas_na_lateral(ui, p, if area.height() < 476.0 { 3 } else { 6 });
             } else if p.sala.is_some() && item(ui, larga, Icone::Sala, "Ver a sala", self.pagina == Pagina::Sala).clicked() {
                 self.pagina = Pagina::Sala;
             }
-            if item(ui, larga, Icone::Ajustes, "Ajustes", self.pagina == Pagina::Ajustes).clicked() {
-                self.pagina = Pagina::Ajustes;
-            }
-            ui.add_space(14.0);
+            ui.add_space(12.0);
             ui.spacing_mut().item_spacing.y = 8.0;
-            self.meu_nome(ui, larga);
-            ui.add_space(6.0);
             let gente = na_sala(p);
             if larga {
                 ui.label(fraco(match (p.sinal_ok, gente.len()) {
@@ -558,141 +557,235 @@ impl App {
         }
     }
 
-    /// Como os amigos nos veem. O círculo abre o perfil; na lateral estreita, é
-    /// por ele que se muda também o nome.
-    fn meu_nome(&mut self, ui: &mut Ui, larga: bool) {
-        ui.horizontal(|ui| {
-            ui.add_space(4.0);
-            let (r, resp) = ui.allocate_exact_size(vec2(36.0, 44.0), Sense::click());
-            let nome = if larga { "Mudar a foto e a cor" } else { "Mudar o nome, a foto e a cor" };
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, nome));
-            self.rostos.pintar(ui, r.center(), 18.0, &self.cfg.nome, &self.meu_rosto());
-            if resp.hovered() || resp.has_focus() {
-                ui.painter().circle_filled(r.center(), 18.0, Color32::from_black_alpha(140));
-                icones::no_centro(ui.painter(), r.center(), 18.0, Icone::Ajustes, BRANCO);
-            }
-            foco(ui, &resp);
-            if resp.on_hover_text(nome).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                self.perfil = Some(Default::default());
-            }
-            if larga {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.label(fraco("Seu nome"));
-                    let cor = cor_do_nome(&self.meu_rosto());
-                    ui.visuals_mut().override_text_color = Some(cor);
-                    self.campo_do_nome(ui, f32::INFINITY);
+    /// Canto inferior esquerdo, como no Discord: a sala e as ações dela em cima;
+    /// embaixo, a pessoa e os ajustes. Devolve onde começa.
+    fn meu_painel(&mut self, ui: &mut Ui, area: Rect, larga: bool, p: &Painel) -> f32 {
+        let botoes = if p.sala.is_none() { 1 } else { 4 };
+        let altura = match (larga, p.sala.is_some()) {
+            (true, true) => 164.0,
+            (true, false) => 112.0,
+            _ => (botoes + 2) as f32 * 42.0 + 14.0,
+        };
+        let r = Rect::from_min_max(egui::pos2(area.left(), area.bottom() - altura), area.max).shrink(if larga { 8.0 } else { 4.0 });
+        ui.painter().rect_filled(r, CANTO + 2, CARVAO);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(r.shrink2(vec2(if larga { 8.0 } else { 4.0 }, 4.0))).id_salt("meu painel"), |ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, if larga { 6.0 } else { 2.0 });
+            if !larga {
+                return ui.vertical_centered(|ui| {
+                    self.acoes_estreitas(ui, p);
+                    self.meu_circulo(ui);
+                    self.engrenagem(ui);
                 });
             }
+            if let Some(sala) = &p.sala {
+                self.conexao(ui, sala, p);
+            }
+            self.acoes(ui, p);
+            ui.painter().hline(r.x_range(), ui.cursor().top() + 1.0, egui::Stroke::new(1.0, GRAFITE));
+            ui.add_space(4.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.engrenagem(ui);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    self.meu_circulo(ui);
+                    self.meu_nome(ui, p);
+                });
+            })
         });
+        r.top()
+    }
+
+    /// Se estamos ligados à sala, em qual, e como convidar ou sair.
+    fn conexao(&mut self, ui: &mut Ui, sala: &crate::sala::Onde, p: &Painel) {
+        let titulo = self.cfg.sala(&sala.segredo).map(|g| g.titulo()).unwrap_or_else(|| if sala.nome.is_empty() { "Sala".into() } else { sala.nome.clone() });
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), 40.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            self.porta_de_saida(ui, p);
+            self.convidar(ui, p);
+            let r = ui.available_rect_before_wrap();
+            let (t, cor) = match (p.sinal_ok, &p.no_ar) {
+                (false, _) => ("Entrando…", CINZA),
+                (_, Some(_)) if p.pausada => ("Pausada", CINZA),
+                (_, Some(_)) => ("No ar", AO_VIVO_TEXTO),
+                _ => ("Conectado", LIGADO),
+            };
+            ui.painter().circle_filled(egui::pos2(r.left() + 8.0, r.top() + 12.0), 4.0, cor);
+            cortado(ui, r.min + vec2(18.0, 1.0), r.width() - 20.0, t, fonte_forte(14.5), cor);
+            cortado(ui, r.min + vec2(4.0, 20.0), r.width() - 6.0, &titulo, egui::FontId::proportional(13.5), CINZA);
+        });
+    }
+
+    fn acoes(&mut self, ui: &mut Ui, p: &Painel) {
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if p.no_ar.is_some() {
+                if quadrado(ui, Icone::Trocar, "Trocar", false).clicked() {
+                    self.abrir_seletor(p);
+                }
+                if largo(ui, Icone::Parar, "Parar", false).on_hover_text("Parar de transmitir").clicked() {
+                    let _ = self.tx.send(Evento::Parar);
+                }
+                return;
+            }
+            if p.sala.is_some() {
+                if quadrado(ui, Icone::Som, "O que vai no som", false).clicked() {
+                    self.abrir_painel(mesa::Aberto::Som, p);
+                }
+                if self.cfg.clipes && p.transmissoes.iter().any(|t| t.vendo) && quadrado(ui, Icone::Clipe, "Salvar os últimos 30 segundos", false).clicked() {
+                    let _ = self.tx.send(Evento::Clipe(None));
+                }
+            }
+            let r = ui.add_enabled_ui(p.sala.is_some(), |ui| largo(ui, Icone::Tela, "Transmitir", true)).inner;
+            if r.on_disabled_hover_text("Entre em uma sala para transmitir").clicked() {
+                self.abrir_seletor(p);
+            }
+        });
+    }
+
+    fn acoes_estreitas(&mut self, ui: &mut Ui, p: &Painel) {
+        if p.no_ar.is_some() {
+            if quadrado(ui, Icone::Parar, "Parar", false).clicked() {
+                let _ = self.tx.send(Evento::Parar);
+            }
+            if quadrado(ui, Icone::Trocar, "Trocar", false).clicked() {
+                self.abrir_seletor(p);
+            }
+        } else {
+            if ui.add_enabled_ui(p.sala.is_some(), |ui| quadrado(ui, Icone::Tela, "Transmitir", p.sala.is_some())).inner.clicked() {
+                self.abrir_seletor(p);
+            }
+            if p.sala.is_some() && quadrado(ui, Icone::Som, "O que vai no som", false).clicked() {
+                self.abrir_painel(mesa::Aberto::Som, p);
+            }
+        }
+        if p.sala.is_some() {
+            self.convidar(ui, p);
+            self.porta_de_saida(ui, p);
+        }
+    }
+
+    fn porta_de_saida(&mut self, ui: &mut Ui, p: &Painel) {
+        let nome = if p.no_ar.is_some() { "Sair da sala e parar de transmitir. Ela continua na lista" } else { "Sair da sala. Ela continua na lista" };
+        if so_icone(ui, Icone::Sair, nome, false).clicked() {
+            self.sair_da_sala();
+        }
+    }
+
+    fn engrenagem(&mut self, ui: &mut Ui) {
+        if so_icone(ui, Icone::Engrenagem, "Ajustes", self.pagina == Pagina::Ajustes).clicked() {
+            self.pagina = Pagina::Ajustes;
+        }
+    }
+
+    /// Como os amigos nos veem. Abre o perfil, onde se mudam nome, foto e cor.
+    fn meu_circulo(&mut self, ui: &mut Ui) {
+        let (r, resp) = ui.allocate_exact_size(vec2(38.0, 40.0), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, PERFIL));
+        self.rostos.pintar(ui, r.center(), 17.0, &self.cfg.nome, &self.meu_rosto());
+        if resp.hovered() || resp.has_focus() {
+            ui.painter().circle_filled(r.center(), 17.0, Color32::from_black_alpha(140));
+            icones::no_centro(ui.painter(), r.center(), 18.0, Icone::Ajustes, BRANCO);
+        }
+        foco(ui, &resp);
+        if resp.on_hover_text(PERFIL).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.perfil = Some(Default::default());
+        }
+    }
+
+    /// Ao lado do círculo: o nome e o que estamos fazendo. Também abre o perfil.
+    fn meu_nome(&mut self, ui: &mut Ui, p: &Painel) {
+        let r = ui.available_rect_before_wrap();
+        let resp = ui.interact(r.with_max_y(r.top() + 22.0), ui.scope_id().with("meu nome"), Sense::click());
+        let resp = resp.on_hover_text(PERFIL).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if resp.clicked() {
+            self.perfil = Some(Default::default());
+        }
+        foco(ui, &resp);
+        let vazio = self.cfg.nome.trim().is_empty();
+        let (nome, cor) = if vazio { ("Escolha seu nome", LILAS) } else { (self.cfg.nome.as_str(), cor_do_nome(&self.meu_rosto())) };
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Seu perfil: {nome}")));
+        cortado(ui, r.min + vec2(2.0, 1.0), r.width() - 4.0, nome, fonte_forte(15.0), cor);
+        let mut baixo = ui.new_child(egui::UiBuilder::new().max_rect(r.with_min_y(r.top() + 20.0).translate(vec2(2.0, 0.0))).id_salt("estado"));
+        // No ar, quem dá a notícia é a barra.
+        if p.no_ar.is_none() && noticia_do_clipe(&mut baixo, p.clipe.as_ref()) {
+            return;
+        }
+        let vendo: Vec<&str> = p.transmissoes.iter().filter(|t| t.vendo).map(|t| t.quem.as_str()).collect();
+        let t = match &p.no_ar {
+            Some(j) => format!("Transmitindo {}", j.nome()),
+            None if !vendo.is_empty() => format!("Assistindo {}", vendo.join(" e ")),
+            None if vazio => "Clique para mudar".into(),
+            None if p.sala.is_some() => "Na sala".into(),
+            None => "Fora de qualquer sala".into(),
+        };
+        baixo.add(egui::Label::new(fraco(t)).truncate().selectable(false));
     }
 
     fn campo_do_nome(&mut self, ui: &mut Ui, largura: f32) {
         let r = ui.add(egui::TextEdit::singleline(&mut self.cfg.nome).char_limit(24).hint_text("Como quer aparecer?").desired_width(largura));
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Seu nome"));
-        // O mesmo campo pode estar na lateral e no perfil.
         self.editando_nome |= r.has_focus();
     }
 
-    /// O que estamos transmitindo e as ações da sala, sempre à mão.
-    fn barra(&mut self, ui: &mut Ui, area: Rect, p: &Painel) {
+    /// O que estamos transmitindo e como.
+    fn barra(&mut self, ui: &mut Ui, area: Rect, p: &Painel, atual: &Janela) {
         ui.painter().rect_filled(area, 0, LATERAL);
         let estreita = area.width() < 620.0;
-        // Sobra mais para dizer o que está no ar.
-        let apertada = area.width() < 1000.0;
         ui.scope_builder(egui::UiBuilder::new().max_rect(area.shrink2(vec2(16.0, 12.0))).id_salt("barra").layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
-            if let Some(atual) = &p.no_ar {
-                if secundario(ui, Some(Icone::Parar), "Parar").clicked() {
-                    let _ = self.tx.send(Evento::Parar);
-                }
-                let trocar = if apertada { so_icone(ui, Icone::Trocar, "Trocar", false) } else { secundario(ui, Some(Icone::Trocar), "Trocar") };
-                if trocar.clicked() {
-                    self.abrir_seletor(p);
-                }
-                if aba::situacao() == Situacao::SemJanela {
-                    let nome = "Escolher a aba do som";
-                    if (if estreita { so_icone(ui, Icone::Som, nome, false) } else { secundario(ui, Some(Icone::Som), nome) }).clicked() {
-                        aba::reabrir(atual);
-                    }
-                }
-                self.botoes_da_mesa(ui, p);
-                self.convidar(ui, p, estreita);
-                // Na janela estreita ele fica na bandeja e no atalho.
-                if !estreita && self.cfg.clipes && so_icone(ui, Icone::Clipe, "Salvar os últimos 30 segundos", false).clicked() {
-                    let _ = self.tx.send(Evento::Clipe(None));
-                }
-                let vejo = p.minha.is_some();
-                // Na janela estreita não cabe tudo; esta também está nos ajustes.
-                if !estreita && so_icone(ui, Icone::Olho, if vejo { "Esconder a minha transmissão" } else { "Ver a minha transmissão" }, vejo).clicked() {
-                    self.ver_minha(!vejo);
-                }
-                let foto = self.vitrine.lock().unwrap().fotos.get(&atual.id).cloned().flatten();
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    if let Some(f) = foto.filter(|_| !estreita) {
-                        let (r, _) = ui.allocate_exact_size(vec2(74.0, 42.0), Sense::hover());
-                        ui.painter().rect_filled(r, 4, Color32::BLACK);
-                        egui::Image::new((f.id(), f.resolution_vec2())).paint_at(ui, encaixar(r, f.resolution_vec2()));
-                    }
-                    let eu = Transmissao { id: MINHA.into(), ..Default::default() };
-                    // Na estreita espremeria o texto; a página da sala já mostra.
-                    if !estreita {
-                        self.rostos.plateia(ui, &self.plateia_de(p, &eu), 13.0, 4, LATERAL);
-                    }
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.add(egui::Label::new(forte(format!("{}: {}", if p.pausada { "Pausada" } else { "No ar" }, atual.nome()), 15.5)).truncate());
-                        if !noticia_do_clipe(ui, p.clipe.as_ref()) {
-                            let som = self.resumo_do_som(p, atual);
-                            ui.add(egui::Label::new(fraco(format!("{:.0} fps, {:.1} Mbps por pessoa, {som}", p.fps, p.kbps as f32 / 1000.0))).truncate());
-                        }
-                    });
-                });
-            } else if p.sala.is_none() {
-                ui.add_enabled_ui(false, |ui| principal(ui, Some(Icone::Tela), "Transmitir"));
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(fraco("Entre em uma sala para transmitir")).truncate());
-                });
-            } else {
-                if principal(ui, Some(Icone::Tela), "Transmitir").clicked() {
-                    self.abrir_seletor(p);
-                }
-                self.convidar(ui, p, false);
-                if !estreita && self.cfg.clipes && so_icone(ui, Icone::Clipe, "Salvar os últimos 30 segundos", false).clicked() {
-                    let _ = self.tx.send(Evento::Clipe(None));
-                }
-                if so_icone(ui, Icone::Som, "O que vai no som", false).clicked() {
-                    self.abrir_painel(mesa::Aberto::Som, p);
-                }
-                if !estreita {
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        if !noticia_do_clipe(ui, p.clipe.as_ref()) {
-                            ui.add(egui::Label::new(fraco("Você não está transmitindo")).truncate());
-                        }
-                    });
+            if aba::situacao() == Situacao::SemJanela {
+                let nome = "Escolher a aba do som";
+                if (if estreita { so_icone(ui, Icone::Som, nome, false) } else { secundario(ui, Some(Icone::Som), nome) }).clicked() {
+                    aba::reabrir(atual);
                 }
             }
+            self.botoes_da_mesa(ui, p);
+            // Na janela estreita ele fica na bandeja e no atalho.
+            if !estreita && self.cfg.clipes && so_icone(ui, Icone::Clipe, "Salvar os últimos 30 segundos", false).clicked() {
+                let _ = self.tx.send(Evento::Clipe(None));
+            }
+            let vejo = p.minha.is_some();
+            // Na janela estreita não cabe tudo; esta também está nos ajustes.
+            if !estreita && so_icone(ui, Icone::Olho, if vejo { "Esconder a minha transmissão" } else { "Ver a minha transmissão" }, vejo).clicked() {
+                self.ver_minha(!vejo);
+            }
+            let foto = self.vitrine.lock().unwrap().fotos.get(&atual.id).cloned().flatten();
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                if let Some(f) = foto.filter(|_| !estreita) {
+                    let (r, _) = ui.allocate_exact_size(vec2(74.0, 42.0), Sense::hover());
+                    ui.painter().rect_filled(r, 4, Color32::BLACK);
+                    egui::Image::new((f.id(), f.resolution_vec2())).paint_at(ui, encaixar(r, f.resolution_vec2()));
+                }
+                let eu = Transmissao { id: MINHA.into(), ..Default::default() };
+                // Na estreita espremeria o texto; a página da sala já mostra.
+                if !estreita {
+                    self.rostos.plateia(ui, &self.plateia_de(p, &eu), 13.0, 4, LATERAL);
+                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.add(egui::Label::new(forte(format!("{}: {}", if p.pausada { "Pausada" } else { "No ar" }, atual.nome()), 15.5)).truncate());
+                    if !noticia_do_clipe(ui, p.clipe.as_ref()) {
+                        let som = self.resumo_do_som(p, atual);
+                        ui.add(egui::Label::new(fraco(format!("{:.0} fps, {:.1} Mbps por pessoa, {som}", p.fps, p.kbps as f32 / 1000.0))).truncate());
+                    }
+                });
+            });
         });
     }
 
-    fn convidar(&mut self, ui: &mut Ui, p: &Painel, estreita: bool) {
+    fn convidar(&mut self, ui: &mut Ui, p: &Painel) {
         let Some(sala) = &p.sala else { return };
-        let recente = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
-        let (icone, nome) = if recente(self.copiado) { (Icone::Certo, if sala.com_senha { "Link copiado, sem a senha" } else { "Link copiado" }) } else { (Icone::Link, "Convidar") };
-        let r = if estreita { so_icone(ui, icone, nome, false) } else { secundario(ui, Some(icone), nome) };
+        let copiado = self.copiado.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
+        let (icone, nome) = match (copiado, sala.com_senha) {
+            (true, true) => (Icone::Certo, "Link copiado, sem a senha"),
+            (true, false) => (Icone::Certo, "Link copiado"),
+            _ => (Icone::Link, "Convidar"),
+        };
         let dica = if sala.com_senha { "Copia o link da sala. A senha não vai nele: mande à parte." } else { "Copia o link da sala para mandar aos amigos" };
-        if r.on_hover_text(dica).clicked() {
-            ui.ctx().copy_text(self.cfg.link_de(self.porta, &sala.segredo));
-            self.copiado = Some(Instant::now());
+        if so_icone(ui, icone, nome, false).on_hover_text(dica).clicked() {
+            self.copiar_link(ui, &sala.segredo);
         }
-        if estreita {
-            return;
-        }
-        // O código não aparece escrito: a pessoa pode estar transmitindo a tela.
-        let (icone, nome) = if recente(self.codigo_copiado) { (Icone::Certo, "Código copiado") } else { (Icone::Chave, "Copiar só o código da sala") };
-        if so_icone(ui, icone, nome, false).clicked() {
-            ui.ctx().copy_text(sala.segredo.clone());
-            self.codigo_copiado = Some(Instant::now());
-        }
+    }
+
+    fn copiar_link(&mut self, ui: &Ui, segredo: &str) {
+        ui.ctx().copy_text(self.cfg.link_de(self.porta, segredo));
+        self.copiado = Some(Instant::now());
     }
 
     fn ver_minha(&mut self, sim: bool) {
@@ -915,6 +1008,12 @@ impl App {
                 if secundario(ui, Some(Icone::Olho), "Ver o que os amigos veem").clicked() {
                     self.ver_minha(true);
                 }
+            }
+            ui.add_space(8.0);
+            let copiado = self.copiado.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
+            let (icone, nome) = if copiado { (Icone::Certo, "Copiado") } else { (Icone::Link, "Copiar o link da sala") };
+            if secundario(ui, Some(icone), nome).clicked() {
+                self.copiar_link(ui, &sala.segredo);
             }
         });
     }

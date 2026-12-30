@@ -20,6 +20,10 @@ pub const AO_VIVO: Color32 = Color32::from_rgb(0xf0, 0x35, 0x4b);
 /// Fundo do selo: mais escuro, para o texto branco se ler.
 pub const SELO: Color32 = Color32::from_rgb(0xc4, 0x1e, 0x3a);
 
+/// Contraste sobre o fundo do painel: o de cima é de ponto, não de texto.
+pub const AO_VIVO_TEXTO: Color32 = Color32::from_rgb(0xff, 0x7f, 0x86);
+pub const LIGADO: Color32 = Color32::from_rgb(0x7f, 0xd8, 0x8a);
+
 pub const FORTE: &str = "forte";
 pub const CANTO: u8 = 6;
 
@@ -114,6 +118,33 @@ pub fn principal(ui: &mut Ui, icone: Option<Icone>, t: &str) -> Response {
 
 pub fn secundario(ui: &mut Ui, icone: Option<Icone>, t: &str) -> Response {
     botao(ui, icone, t, GRAFITE, CHUMBO)
+}
+
+/// Ocupa o que sobrar da linha, com o texto no meio.
+pub fn largo(ui: &mut Ui, icone: Icone, t: &str, destaque: bool) -> Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+    let ativo = ui.is_enabled();
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ativo, t));
+    let (cor, sobre) = if destaque && ativo { (ROXO, ROXO_VIVO) } else { (GRAFITE, CHUMBO) };
+    ui.painter().rect_filled(r, CANTO, if resp.hovered() && ativo { sobre } else { cor });
+    let texto = ui.painter().layout_no_wrap(t.into(), fonte_forte(15.0), BRANCO);
+    let x = r.center().x - (texto.size().x + 26.0) / 2.0;
+    icones::no_centro(ui.painter(), egui::pos2(x + 9.0, r.center().y), 18.0, icone, BRANCO);
+    ui.painter().galley(egui::pos2(x + 26.0, r.center().y - texto.size().y / 2.0), texto, BRANCO);
+    foco(ui, &resp);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Como `so_icone`, mas com fundo, para ficar ao lado de `largo`.
+pub fn quadrado(ui: &mut Ui, icone: Icone, nome: &str, destaque: bool) -> Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(40.0, 36.0), Sense::click());
+    let ativo = ui.is_enabled();
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ativo, nome));
+    let (cor, sobre) = if destaque { (ROXO, ROXO_VIVO) } else { (GRAFITE, CHUMBO) };
+    ui.painter().rect_filled(r, CANTO, if resp.hovered() && ativo { sobre } else { cor });
+    icones::no_centro(ui.painter(), r.center(), 19.0, icone, BRANCO);
+    foco(ui, &resp);
+    resp.on_hover_text(nome).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Só o ícone; o nome aparece ao parar o ponteiro e para leitores de tela.
