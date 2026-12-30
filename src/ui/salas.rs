@@ -1,6 +1,6 @@
 //! As salas da pessoa: criar, entrar, mudar e esquecer.
 
-use super::{icones::Icone, pecas::*, App, Pagina};
+use super::{icones::Icone, pecas::*, rosto::Perfil, App, Pagina};
 use crate::{
     config::{e_antigo, novo_segredo, pede_senha, Guardada},
     sala::{Evento, Painel},
@@ -42,13 +42,15 @@ enum Pedido {
     Ir(String),
     Sair,
     Copiar(String),
+    /// Mudar a foto e a cor.
+    Cara(String),
     /// Abre a edição na página das salas, venha de onde vier.
     Abrir(Edicao),
     Editar(String),
     Esquecer(String),
 }
 
-fn hoje() -> u64 {
+pub(super) fn hoje() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -102,8 +104,11 @@ pub(super) fn campo_da_senha(ui: &mut Ui, texto: &mut String, nome: &str, dica: 
 fn cartao(ui: &mut Ui, titulo: &str, conteudo: impl FnOnce(&mut Ui)) {
     Frame::new().fill(CARVAO).corner_radius(CANTO).inner_margin(Margin::same(16)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(forte(titulo, 18.0));
-        conteudo(ui);
+        // Em colunas o texto seria justificado, com buracos entre as palavras.
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.label(forte(titulo, 18.0));
+            conteudo(ui);
+        });
     });
 }
 
@@ -168,8 +173,18 @@ impl App {
         if gente {
             g.nomes = nomes;
         }
-        if gente || g.nome != o.nome {
-            g.nome = o.nome.clone();
+        // A foto chega depois do anúncio; até lá fica a de antes.
+        let foto = match o.rosto.avatar.as_str() {
+            _ if o.cara == 0 => None,
+            "" => (!g.avatar.is_empty()).then(Default::default),
+            h if self.caras.get(&g.segredo).and_then(|(_, a)| a.as_ref()).is_some_and(|a| a.hash == h) => None,
+            h => p.avatares.get(h).map(|a| a.em_base64().into()),
+        };
+        if gente || foto.is_some() || (&g.nome, g.cor, g.cara) != (&o.nome, o.rosto.cor, o.cara) {
+            (g.nome, g.cor, g.cara) = (o.nome.clone(), o.rosto.cor, o.cara);
+            if let Some(f) = foto {
+                g.avatar = f;
+            }
             self.salvar();
         }
     }
@@ -204,7 +219,7 @@ impl App {
     /// Só descobrimos que a senha não serve quando alguém da sala fala.
     pub(super) fn senha_que_nao_serve(&mut self, ui: &mut Ui, p: &Painel) {
         let Some(o) = p.sala.as_ref().filter(|o| o.senha_errada) else { return };
-        faixa(ui, LILAS, |ui| {
+        faixa(ui, tema().claro, |ui| {
             ui.label(forte(if o.com_senha { "A senha não confere" } else { "Esta sala tem senha" }, 15.5));
             paragrafo(ui, if o.com_senha { "Ela pode ter mudado: peça a nova a quem convidou você. Se a sala não tem mais senha, deixe em branco." } else { "Há gente aqui, mas só quem tem a senha entra. Peça a quem convidou você." });
             let mut ir = campo_da_senha(ui, &mut self.outra_senha, "Senha da sala", "Senha", 320.0);
@@ -236,9 +251,14 @@ impl App {
             if aberta || resp.hovered() {
                 ui.painter().rect_filled(r, CANTO, if aberta { GRAFITE } else { CARVAO });
             }
-            let icone = if g.senha.is_empty() { Icone::Sala } else { Icone::Cadeado };
-            super::icones::no_centro(ui.painter(), egui::pos2(r.left() + 36.0, r.center().y), 16.0, icone, if aqui { LILAS } else { CINZA });
-            cortado(ui, egui::pos2(r.left() + 52.0, r.top() + 6.0), r.width() - 58.0, &titulo, egui::FontId::proportional(14.5), if aqui { BRANCO } else { CINZA });
+            let (rosto, onde) = (self.rosto_da_sala(g), egui::pos2(r.left() + 36.0, r.center().y));
+            if rosto == Default::default() {
+                let icone = if g.senha.is_empty() { Icone::Sala } else { Icone::Cadeado };
+                super::icones::no_centro(ui.painter(), onde, 16.0, icone, if aqui { tema().claro } else { CINZA });
+            } else {
+                self.rostos.pintar(ui, onde, 10.0, &titulo, &rosto);
+            }
+            cortado_no_meio(ui, egui::pos2(r.left() + 54.0, r.center().y), r.width() - 60.0, &titulo, egui::FontId::proportional(14.5), if aqui { BRANCO } else { CINZA });
             foco(ui, &resp);
             pedido = self.menu_da_sala(&resp, g, aqui, p.no_ar.is_some()).or(pedido);
             if resp.on_hover_text(&titulo).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -264,6 +284,9 @@ impl App {
                 pedido = Some(Pedido::Copiar(g.segredo.clone()));
             }
             ui.separator();
+            if g.minha && opcao_do_menu(ui, Icone::Paleta, "Mudar foto e cor") {
+                pedido = Some(Pedido::Cara(g.segredo.clone()));
+            }
             if g.minha && opcao_do_menu(ui, Icone::Ajustes, "Mudar nome ou senha") {
                 pedido = Some(editar(None));
             }
@@ -280,6 +303,7 @@ impl App {
     fn atender(&mut self, ctx: &egui::Context, pedido: Option<Pedido>) {
         match pedido {
             Some(Pedido::Copiar(t)) => ctx.copy_text(t),
+            Some(Pedido::Cara(s)) => self.perfil = Some(Perfil::da_sala(s)),
             Some(Pedido::Abrir(e)) => {
                 self.edicao = Some(e);
                 self.pagina = Pagina::Salas;
@@ -323,7 +347,7 @@ impl App {
             let cartao = ui.scope_builder(egui::UiBuilder::new().id_salt(&g.segredo).sense(Sense::click()), |ui| {
                 // Texto que se pode selecionar ficaria com o botão direito.
                 ui.style_mut().interaction.selectable_labels = false;
-                faixa(ui, if aqui { LILAS } else { CARVAO }, |ui| {
+                faixa(ui, if aqui { tema().claro } else { CARVAO }, |ui| {
                 ui.allocate_ui_with_layout(vec2(ui.available_width(), 42.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if g.minha {
                         let aberta = self.edicao.as_ref().is_some_and(|e| e.segredo == g.segredo);
@@ -347,11 +371,14 @@ impl App {
                             pedido = Some(Pedido::Ir(g.endereco()));
                         }
                     }
-                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    self.rostos.mostrar(ui, 19.0, &titulo, &self.rosto_da_sala(&g));
+                    ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.add(egui::Label::new(forte(&titulo, 15.5)).truncate());
                         let d = if aqui { "Você está aqui".into() } else { detalhes(&g, agora) };
                         ui.add(egui::Label::new(fraco(d)).truncate());
+                    });
                     });
                 });
                 if self.edicao.as_ref().is_some_and(|e| e.segredo == g.segredo) {
@@ -443,6 +470,9 @@ impl App {
             None => {
                 ui.horizontal_wrapped(|ui| {
                     salvar |= principal(ui, None, "Salvar").clicked();
+                    if secundario(ui, None, "Foto e cor").clicked() {
+                        self.perfil = Some(Perfil::da_sala(g.segredo.clone()));
+                    }
                     if secundario(ui, None, "Trocar o código").clicked() {
                         e.certeza = Some(Certeza::Codigo);
                     }

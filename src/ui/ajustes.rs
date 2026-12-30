@@ -1,4 +1,4 @@
-use super::{pecas::*, App};
+use super::{pecas::*, rosto::{botao_outra_cor, paleta}, App};
 use crate::{
     aba,
     atualizar::{self, Estado},
@@ -196,6 +196,28 @@ impl App {
             linha(ui, "Transmissão de teste", "Envia uma imagem animada e um tom baixo, sem capturar nada.", |ui| {
                 if secundario(ui, None, "Testar").clicked() {
                     let _ = self.tx.send(Evento::Transmitir(Janela::de_teste(), self.qualidade()));
+                }
+            });
+        });
+        secao(ui, "Aparência", |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.label("Cor do app");
+                let largura = ui.available_width().min(400.0);
+                paleta(ui, &mut self.cfg.tema, &mut self.outra_cor_do_tema, largura, (Some(crate::retrato::TEMA_PADRAO), "Padrão"));
+                ui.horizontal_wrapped(|ui| {
+                    if self.cfg.tema.is_some() && secundario(ui, None, "Restaurar a cor padrão").clicked() {
+                        (self.cfg.tema, self.outra_cor_do_tema) = (None, None);
+                    }
+                    botao_outra_cor(ui, self.cfg.tema, &mut self.outra_cor_do_tema);
+                });
+                if self.cor_da_sala(p).is_some() {
+                    paragrafo(ui, "Agora está valendo a cor da sala em que você está. A sua volta quando você sair dela, ou desligando a opção abaixo.");
+                }
+            });
+            linha(ui, "Usar a cor da sala", "Quando quem criou a sala escolheu uma cor para ela, o app a usa enquanto você estiver lá.", |ui| {
+                if chave(ui, &mut self.cfg.tema_da_sala, "Usar a cor da sala").changed() {
+                    self.salvar();
                 }
             });
         });

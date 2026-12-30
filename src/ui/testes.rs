@@ -120,6 +120,85 @@ fn lateral_se_alarga_ate_um_limite_e_lembra() {
 }
 
 #[test]
+fn cor_do_app_se_troca_e_se_restaura() {
+    let (mut a, _rx) = app(Painel::default());
+    a.pagina = Pagina::Ajustes;
+    let mut h = janela([1120.0, 1900.0], a);
+    let padrao = Tema::from(None);
+    assert!(tema() == padrao && h.query_by_label("Restaurar a cor padrão").is_none());
+    let radio = egui::accesskit::Role::RadioButton;
+    h.get_by_role_and_label(radio, "Verde").click();
+    h.run_steps(4);
+    let verde = Some([0x7f, 0xd8, 0x8a]);
+    assert!(h.state().cfg.tema == verde && h.state().tema_salvo == verde && tema() == verde.into());
+    assert_eq!(h.ctx.global_style().visuals.selection.bg_fill, tema().cheio);
+    clicar(&mut h, "Restaurar a cor padrão");
+    assert!(h.state().cfg.tema.is_none() && tema() == padrao);
+    // Numa sala com cor, vale a dela, a menos que a pessoa não queira.
+    let s = h.state_mut().cfg.criar_sala("Filmes", "");
+    h.state_mut().cfg.salas[0].cor = Some([0x5c, 0xd0, 0xd6]);
+    h.state().painel.lock().unwrap().sala.as_mut().unwrap().segredo = s;
+    h.run_steps(4);
+    assert_eq!(tema(), Some([0x5c, 0xd0, 0xd6]).into());
+    h.get_by_role_and_label(CheckBox, "Usar a cor da sala").click();
+    h.run_steps(4);
+    assert_eq!(tema(), padrao);
+}
+
+#[test]
+fn quem_criou_a_sala_muda_a_foto_e_a_cor_dela() {
+    let (mut a, rx) = app(Painel::default());
+    let s = a.cfg.criar_sala("Filmes", "");
+    a.painel.lock().unwrap().sala.as_mut().unwrap().segredo = s.clone();
+    a.pagina = Pagina::Salas;
+    let mut h = janela([1120.0, 900.0], a);
+    clicar(&mut h, "Mudar a sala Filmes");
+    clicar(&mut h, "Foto e cor");
+    let foto = crate::retrato::de_teste([20, 90, 150]);
+    let imagem = image::RgbImage::from_raw(256, 256, foto.rgb).unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().perfil.as_mut().unwrap().recortar(&ctx, imagem.into());
+    h.run_steps(4);
+    clicar(&mut h, "Usar esta foto");
+    let hash = match rx.try_recv() {
+        Ok(Evento::CaraDaSala(Some(a), None, _)) => a.hash.clone(),
+        _ => panic!("a sala precisa saber"),
+    };
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Verde").click();
+    h.run_steps(4);
+    assert!(matches!(rx.try_recv(), Ok(Evento::CaraDaSala(Some(a), Some([0x7f, 0xd8, 0x8a]), _)) if a.hash == hash));
+    assert!(rx.try_recv().is_err() && h.state().meu_avatar.is_none() && h.state().cfg.cor.is_none(), "a da pessoa não muda");
+    let d = h.state().cfg.destino(&s, None).unwrap();
+    assert!(!d.avatar.is_empty() && d.cor.is_some() && d.cara > 0, "vai junto ao entrar de novo");
+    clicar(&mut h, "Tirar a foto");
+    clicar(&mut h, "Pronto");
+    assert!(matches!(rx.try_recv(), Ok(Evento::CaraDaSala(None, Some(_), v)) if v > d.cara));
+}
+
+#[test]
+fn cara_da_sala_do_amigo_fica_guardada() {
+    let foto = Arc::new(crate::retrato::de_teste([20, 90, 150]));
+    let (mut a, _rx) = app(Painel { sala: na_do_amigo(), ..Default::default() });
+    a.entrar_em(LINK, None);
+    let mut p = a.painel.lock().unwrap().clone();
+    let o = p.sala.as_mut().unwrap();
+    (o.rosto, o.cara) = (crate::retrato::Rosto { avatar: foto.hash.clone(), cor: Some([1, 2, 3]) }, 7);
+    a.lembrar(&p);
+    assert!((a.cfg.salas[0].cor, a.cfg.salas[0].cara) == (Some([1, 2, 3]), 7) && a.cfg.salas[0].avatar.is_empty(), "a foto ainda não chegou");
+    p.avatares.insert(foto.hash.clone(), foto.clone());
+    a.lembrar(&p);
+    a.cuidar_das_caras();
+    assert_eq!(a.rosto_da_sala(&a.cfg.salas[0]).avatar, foto.hash);
+    let h = janela([1120.0, 720.0], a);
+    assert!(h.query_by_role_and_label(Button, "Mudar foto e cor").is_none(), "só quem criou muda");
+    let mut a = h.into_state();
+    p.sala.as_mut().unwrap().rosto = Default::default();
+    p.sala.as_mut().unwrap().cara = 8;
+    a.lembrar(&p);
+    assert!(a.cfg.salas[0].avatar.is_empty() && a.cfg.salas[0].cor.is_none());
+}
+
+#[test]
 fn perfil_tem_botao_de_fechar() {
     let (mut a, _rx) = app(Painel::default());
     a.perfil = Some(Default::default());
@@ -438,7 +517,7 @@ fn canto_da_camera_se_escolhe_na_miniatura() {
 fn clipe_se_salva_ao_transmitir_e_diz_onde_foi_parar() {
     let (a, rx) = app(transmitindo());
     let mut h = janela([1120.0, 720.0], a);
-    clicar(&mut h, "Salvar os últimos 30 segundos");
+    clicar(&mut h, "Clipar últimos 30 segundos");
     assert!(matches!(rx.try_recv(), Ok(Evento::Clipe(None))));
     let por = |h: &mut Harness<'static, App>, salvo| {
         h.state().painel.lock().unwrap().clipe = Some(crate::sala::Clipe { quando: Instant::now(), salvo });
@@ -450,7 +529,7 @@ fn clipe_se_salva_ao_transmitir_e_diz_onde_foi_parar() {
     h.get_by_label("Clipe não salvo: disco cheio");
     h.state_mut().cfg.clipes = false;
     h.run_steps(4);
-    assert!(h.query_by_role_and_label(Button, "Salvar os últimos 30 segundos").is_none());
+    assert!(h.query_by_role_and_label(Button, "Clipar últimos 30 segundos").is_none());
 }
 
 #[test]
@@ -479,10 +558,10 @@ fn atalho_se_troca_apertando_as_teclas() {
 fn clipe_do_que_se_assiste_fica_no_video() {
     let (a, rx) = app(Painel { transmissoes: vec![Transmissao { ligada: true, ..fonte("Bia", "Bia", true) }], ..Default::default() });
     let mut h = janela([1120.0, 720.0], a);
-    assert!(h.query_by_role_and_label(Button, "Salvar os últimos 30 segundos").is_none(), "o do painel é da própria transmissão");
+    assert!(h.query_by_role_and_label(Button, "Clipar últimos 30 segundos").is_none(), "o do painel é da própria transmissão");
     h.hover_at(egui::pos2(700.0, 300.0));
     h.run_steps(4);
-    clicar(&mut h, "Salvar os últimos 30 segundos desta");
+    clicar(&mut h, "Clipar últimos 30 segundos");
     assert!(rx.try_iter().any(|e| matches!(e, Evento::ClipeDe(id) if id == "Bia")));
 }
 
@@ -948,6 +1027,11 @@ fn imagens() {
         ("minha", Painel { minha: Some(Transmissao { ligada: true, ..fonte(MINHA, "Você", true) }), ..ao_vivo.clone() }, Sala, false, g),
         ("plateia", com_plateia(), Sala, false, g),
         ("lateral-larga", com_plateia(), Sala, false, g),
+        ("sala-com-cara", visita.clone(), Sala, false, g),
+        ("salas-com-cara", visita.clone(), Salas, false, [1120.0, 900.0]),
+        ("menu-sala-minha", visita.clone(), Salas, false, [1120.0, 900.0]),
+        ("perfil-da-sala", visita.clone(), Sala, false, g),
+        ("tema-verde", ao_vivo.clone(), Ajustes, false, [1120.0, 1000.0]),
         ("plateia-controles", com_plateia(), Sala, false, g),
         ("p-plateia-controles", com_plateia(), Sala, false, p),
         ("plateia-cartoes", { let mut p = com_plateia(); p.transmissoes.iter_mut().for_each(|t| t.vendo = false); p }, Sala, false, g),
@@ -984,9 +1068,17 @@ fn imagens() {
             link: if minha { String::new() } else { LINK.into() },
             nomes: n.iter().map(|x| x.to_string()).collect(),
             quando: std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() - h * 3600,
+            ..Default::default()
         };
         a.cfg.salas = vec![r("x", true, "", "", &[], 1), r("y", true, "Jogatina de sexta", "abacate", &[], 50), r(SALA, false, "", "", &["Bia", "Caio", "Duda"], 0), r("b", false, "Cinema do Edu", "x", &["Edu"], 30), r("c", false, "", "", &[], 200)];
         match nome {
+            "sala-com-cara" | "salas-com-cara" | "perfil-da-sala" => {
+                let g = &mut a.cfg.salas[2];
+                (g.nome, g.minha, g.cor, g.cara) = ("Cinema de sábado".into(), true, Some([0x5c, 0xd0, 0xd6]), 1);
+                g.avatar = avatar([20, 90, 150]).em_base64().into();
+                a.cfg.salas[1].cor = Some([0xff, 0xa0, 0x5c]);
+            }
+            "tema-verde" => a.cfg.tema = Some([0x7f, 0xd8, 0x8a]),
             "sem-sala" => {
                 a.painel.lock().unwrap().sala = None;
                 a.cfg.salas.clear();
@@ -1052,6 +1144,7 @@ fn imagens() {
             if nome.contains("recorte") {
                 e.recortar(&ctx, image::RgbImage::from_fn(1600, 900, |x, y| image::Rgb([(x / 8) as u8, (y / 5) as u8, if (x / 100 + y / 100) % 2 == 0 { 90 } else { 160 }])).into());
             }
+            e.dono = (nome == "perfil-da-sala").then(|| SALA.into());
             h.state_mut().perfil = Some(e);
         }
         if nome == "perfil-cor" {
@@ -1059,7 +1152,7 @@ fn imagens() {
             clicar(&mut h, "Outra cor");
         }
         if nome.starts_with("menu") {
-            botao_direito(&mut h, egui::pos2(700.0, if nome == "menu" { 250.0 } else { 520.0 }));
+            botao_direito(&mut h, egui::pos2(700.0, match nome { "menu" => 250.0, "menu-sala-minha" => 395.0, _ => 520.0 }));
         }
         h.run_steps(12);
         h.render().unwrap().save(std::path::Path::new(&pasta).join(format!("{nome}.png"))).unwrap();

@@ -25,7 +25,7 @@ impl Icone {
         let parar = MenuItem::with_id("parar", "Parar de transmitir", e.no_ar.is_some(), None);
         let pausar = MenuItem::with_id("pausar", e.pausar(), e.no_ar.is_some(), None);
         let microfone = MenuItem::with_id("microfone", e.mic(), e.microfone.is_some(), None);
-        let clipe = MenuItem::with_id("clipe", "Salvar os últimos 30 segundos", e.clipa, None);
+        let clipe = MenuItem::with_id("clipe", "Clipar últimos 30 segundos", e.clipa, None);
         let menu = Menu::with_items(&[
             &texto,
             &PredefinedMenuItem::separator(),

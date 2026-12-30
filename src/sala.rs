@@ -35,7 +35,7 @@ use std::{
         mpsc::{channel, Receiver, RecvTimeoutError, Sender},
         Arc, Mutex, RwLock,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 pub enum Evento {
@@ -66,6 +66,8 @@ pub enum Evento {
     Renomear(String),
     SairDaSala,
     Nome(String),
+    /// Foto e cor da nossa sala, e quando mudaram.
+    CaraDaSala(Option<Arc<Retrato>>, Option<Cor>, u64),
     /// O nosso avatar e a nossa cor.
     Rosto(Option<Arc<Retrato>>, Option<Cor>),
     Entrar(Destino),
@@ -130,6 +132,9 @@ pub struct Onde {
     pub nome: String,
     /// Há gente falando, mas com outra senha.
     pub senha_errada: bool,
+    /// Foto e cor da sala, de quem a criou, e de quando são (`Guardada::cara`).
+    pub rosto: Rosto,
+    pub cara: u64,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -219,6 +224,8 @@ struct Outro {
     hora: u64,
     nome: String,
     rosto: Rosto,
+    /// Hash da foto da sala que ele anuncia.
+    cara: String,
     copia: String,
     no_ar: Option<String>,
     pausada: bool,
@@ -548,6 +555,10 @@ impl Drop for Sala {
     }
 }
 
+fn agora_unix() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 /// Dois brokers entregam em ritmos diferentes: uma mensagem de estado que ficou para
 /// trás não pode desfazer a mais nova da mesma pessoa. Até a 1.2.1 não havia hora.
 fn passou(v: &Value, ultima: u64) -> bool {
@@ -864,6 +875,13 @@ impl Motor {
                 }
                 self.anunciar_mudanca();
             }
+            Evento::CaraDaSala(a, cor, quando) => {
+                if let Some(o) = &mut self.painel.lock().unwrap().sala {
+                    (o.rosto, o.cara) = (Rosto { avatar: a.as_ref().map(|a| a.hash.clone()).unwrap_or_default(), cor }, quando);
+                }
+                self.guardar_avatar(a);
+                self.anunciar_mudanca();
+            }
             Evento::SairDaSala => {
                 self.desistir();
                 self.parar();
@@ -1073,7 +1091,7 @@ impl Motor {
         let eu = self.meu_rosto();
         self.falar(
             para,
-            json!({"t": "sala", "v": 3, "c": self.copia, "quem": self.nome(), "av": eu.avatar, "cor": eu.cor_em_texto(), "vendo": self.quem_me_ve(), "no_ar": app, "pausa": pausa, "nome_sala": sala.nome, "dono": sala.minha, "certa": sala.minha || self.ouvidos.dono, "gente": self.presentes.len(), "stun": crate::endereco::stun(&self.cfg.stun), "turn": self.cfg.turn}),
+            json!({"t": "sala", "v": 3, "c": self.copia, "quem": self.nome(), "av": eu.avatar, "cor": eu.cor_em_texto(), "vendo": self.quem_me_ve(), "no_ar": app, "pausa": pausa, "nome_sala": sala.nome, "cara": {"av": sala.rosto.avatar, "cor": sala.rosto.cor_em_texto(), "v": sala.cara}, "dono": sala.minha, "certa": sala.minha || self.ouvidos.dono, "gente": self.presentes.len(), "stun": crate::endereco::stun(&self.cfg.stun), "turn": self.cfg.turn}),
         );
     }
 
@@ -1102,8 +1120,20 @@ impl Motor {
         self.avatares_enviados.insert(h, Instant::now());
     }
 
+    /// Um que não precisa ser pedido a ninguém.
+    fn guardar_avatar(&mut self, a: Option<Arc<Retrato>>) {
+        if let Some(a) = a {
+            self.avatares.insert(a.hash.clone(), a);
+            self.painel.lock().unwrap().avatares = self.avatares.clone();
+        }
+    }
+
+    fn avatar_da_sala(&self) -> String {
+        self.painel.lock().unwrap().sala.as_ref().map(|o| o.rosto.avatar.clone()).unwrap_or_default()
+    }
+
     fn avatar_em_uso(&self, h: &str) -> bool {
-        self.presentes.values().map(|p| &p.rosto.avatar).chain(self.outros.values().map(|o| &o.rosto.avatar)).any(|a| a == h)
+        self.avatar_da_sala() == h || self.presentes.values().map(|p| &p.rosto.avatar).chain(self.outros.values().map(|o| &o.rosto.avatar)).any(|a| a == h)
     }
 
     /// Só guarda o de quem está na sala, e só se a imagem for a que o hash diz.
@@ -1134,7 +1164,11 @@ impl Motor {
         self.avatares_pedidos.retain(|_, t| t.elapsed() < PEDIR_AVATAR);
         self.avatares_enviados.retain(|_, t| t.elapsed() < ENVIAR_AVATAR);
         let todos = self.presentes.iter().map(|(i, p)| (i, &p.rosto.avatar)).chain(self.outros.iter().map(|(i, o)| (i, &o.rosto.avatar)));
-        let faltam: HashMap<String, String> = todos.filter(|(_, h)| !h.is_empty() && !self.avatares.contains_key(*h) && !self.avatares_pedidos.contains_key(*h)).map(|(i, h)| (h.clone(), i.clone())).take(PEDIDOS_MAX).collect();
+        // O da sala se pede a quem o anuncia: pode não ser de ninguém presente.
+        let da_sala = self.avatar_da_sala();
+        let quem_tem: Vec<&String> = self.outros.iter().filter(|(_, o)| o.cara == da_sala).map(|(i, _)| i).collect();
+        let da_sala = quem_tem.get(rand::random::<u32>() as usize % quem_tem.len().max(1)).map(|i| (*i, &da_sala));
+        let faltam: HashMap<String, String> = todos.chain(da_sala).filter(|(_, h)| !h.is_empty() && !self.avatares.contains_key(*h) && !self.avatares_pedidos.contains_key(*h)).map(|(i, h)| (h.clone(), i.clone())).take(PEDIDOS_MAX).collect();
         for (h, dono) in faltam {
             self.falar(&dono, json!({"t": "avatar?", "av": h}));
             self.avatares_pedidos.insert(h, Instant::now());
@@ -1177,7 +1211,9 @@ impl Motor {
             // Ainda com a antiga, para quem ficou saber que precisa da nova.
             self.falar("", json!({"t": "senha"}));
         }
-        self.mudar_de_sala(sinal, Some(Onde { com_senha: !d.senha.is_empty(), segredo: d.segredo, minha: d.minha, nome: d.nome, senha_errada: false }));
+        let avatar = Some(&d.avatar).filter(|a| !a.is_empty()).and_then(|a| Retrato::de_base64(a).ok()).map(Arc::new);
+        self.mudar_de_sala(sinal, Some(Onde { com_senha: !d.senha.is_empty(), segredo: d.segredo, minha: d.minha, nome: d.nome, senha_errada: false, rosto: Rosto { avatar: avatar.as_ref().map(|a| a.hash.clone()).unwrap_or_default(), cor: d.cor }, cara: d.cara }));
+        self.guardar_avatar(avatar);
         Ok(())
     }
 
@@ -1361,6 +1397,11 @@ impl Motor {
                     if v["dono"] == true || (o.nome.is_empty() && !nome.is_empty()) {
                         o.nome = nome;
                     }
+                    let quando = v["cara"]["v"].as_u64().unwrap_or(0);
+                    // Lembrada por outro, vale se for mais nova; uma do futuro ficaria para sempre.
+                    if quando > 0 && (v["dono"] == true || (quando > o.cara && quando < agora_unix() + 86_400)) {
+                        (o.rosto, o.cara) = (Rosto::da_sala(&v["cara"]), quando);
+                    }
                 }
                 let agora = Instant::now();
                 let copia = limpo(&v["c"], 32);
@@ -1383,6 +1424,7 @@ impl Motor {
                     hora: 0,
                     nome: String::new(),
                     rosto: Rosto::default(),
+                    cara: String::new(),
                     copia: copia.clone(),
                     no_ar: None,
                     pausada: false,
@@ -1415,6 +1457,7 @@ impl Motor {
                 o.nome = Some(limpo(&v["quem"], 24)).filter(|n| !n.is_empty()).unwrap_or_else(|| SEM_NOME.into());
                 o.hora = v["h"].as_u64().unwrap_or(0);
                 o.rosto = Rosto::da_sala(&v);
+                o.cara = Rosto::da_sala(&v["cara"]).avatar;
                 o.pausada = v["pausa"].as_bool().unwrap_or(false);
                 o.no_ar = v["no_ar"].as_str().map(|_| limpo(&v["no_ar"], 60));
                 o.stun = limpo(&v["stun"], 200);
@@ -2073,6 +2116,42 @@ mod testes {
         m.tratar(Evento::SairDaSala);
         let p = m.painel.lock().unwrap();
         assert!(p.sala.is_none() && p.pessoas.is_empty() && p.transmissoes.is_empty());
+    }
+
+    #[test]
+    fn cara_da_sala_e_de_quem_a_criou_e_os_outros_a_lembram() {
+        let (mut m, _rx) = motor();
+        let (foto, outra) = (crate::retrato::de_teste([200, 40, 40]), crate::retrato::de_teste([40, 40, 200]));
+        let entrar = |m: &mut Motor, d: Destino| m.tratar(Evento::Entrar(Destino { segredo: "k7m2p-9xq4t".into(), ..d }));
+        let onde = |m: &Motor| m.painel.lock().unwrap().sala.clone().unwrap();
+        let sala = |m: &mut Motor, id: &str, av: &str, cor: &str, v: u64, dono: bool| m.de_quem_transmite(json!({"t": "sala", "de": id, "quem": id, "dono": dono, "cara": {"av": av, "cor": cor, "v": v}}));
+        entrar(&mut m, Destino::default());
+        sala(&mut m, "bia", &outra.hash, "010203", 5, false);
+        assert_eq!((onde(&m).rosto.avatar, onde(&m).cara), (outra.hash.clone(), 5), "quem chega sabe pelos outros");
+        sala(&mut m, "ana", &foto.hash, "c18ae0", 9, true);
+        sala(&mut m, "bia", &outra.hash, "010203", 5, false);
+        sala(&mut m, "caio", &outra.hash, "010203", u64::MAX, false);
+        assert_eq!((onde(&m).rosto, onde(&m).cara), (Rosto { avatar: foto.hash.clone(), cor: Some([0xc1, 0x8a, 0xe0]) }, 9));
+        m.cada_segundo(1.0);
+        assert!(m.avatares_pedidos.contains_key(&foto.hash));
+        m.de_quem_transmite(json!({"t": "avatar", "de": "ana", "av": foto.hash, "img": foto.em_base64()}));
+        m.cada_segundo(1.0);
+        assert!(m.painel.lock().unwrap().avatares.contains_key(&foto.hash));
+        // Uma versão antiga não fala disso, e a sala continua como estava.
+        m.de_quem_transmite(json!({"t": "sala", "de": "ana", "quem": "ana", "dono": true}));
+        assert_eq!(onde(&m).cara, 9);
+        sala(&mut m, "ana", "", "", 10, true);
+        m.cada_segundo(1.0);
+        assert!(onde(&m).rosto == Rosto::default() && m.avatares.is_empty(), "quem criou tirou");
+        // Na nossa, ninguém manda além de nós, e a foto já vem dos ajustes.
+        entrar(&mut m, Destino { minha: true, avatar: foto.em_base64().into(), cor: Some([1, 2, 3]), cara: 3, ..Default::default() });
+        sala(&mut m, "bia", &outra.hash, "010203", 50, true);
+        assert_eq!((onde(&m).rosto, onde(&m).cara), (Rosto { avatar: foto.hash.clone(), cor: Some([1, 2, 3]) }, 3));
+        assert!(m.avatares.contains_key(&foto.hash));
+        m.de_quem_assiste(json!({"t": "avatar?", "d": "z", "av": foto.hash}));
+        assert!(m.avatares_enviados.contains_key(&foto.hash));
+        m.tratar(Evento::CaraDaSala(None, None, 4));
+        assert_eq!((onde(&m).rosto, onde(&m).cara), (Rosto::default(), 4));
     }
 
     #[test]

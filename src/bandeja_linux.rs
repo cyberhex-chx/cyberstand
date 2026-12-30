@@ -43,7 +43,7 @@ impl Tray for Icone {
             item("Abrir", true, Pedido::Abrir),
             item(self.estado.pausar(), self.estado.no_ar.is_some(), Pedido::Pausar),
             item(self.estado.mic(), self.estado.microfone.is_some(), Pedido::Microfone),
-            item("Salvar os últimos 30 segundos", self.estado.clipa, Pedido::Clipe),
+            item("Clipar últimos 30 segundos", self.estado.clipa, Pedido::Clipe),
             item("Parar de transmitir", self.estado.no_ar.is_some(), Pedido::Parar),
             item("Sair", true, Pedido::Sair),
         ]

@@ -75,7 +75,7 @@ fn medidor(ui: &mut Ui, nivel: Option<f32>, largura: f32) {
     ui.painter().rect_filled(r, 4, PRETO);
     let cheio = nivel.map_or(0.0, |n| ((20.0 * n.max(1e-6).log10() + 60.0) / 60.0).clamp(0.0, 1.0));
     if cheio > 0.01 {
-        let cor = if cheio > 0.97 { AO_VIVO } else { LILAS };
+        let cor = if cheio > 0.97 { AO_VIVO } else { tema().claro };
         ui.painter().rect_filled(r.with_max_x(r.left() + r.width() * cheio), 4, cor);
     }
 }
@@ -88,7 +88,7 @@ fn opcao(ui: &mut Ui, marcada: bool, nome: &str, explica: &str) -> bool {
             let sobre = ui.response().hovered();
             Frame::new()
                 .fill(if marcada || sobre { GRAFITE } else { PRETO })
-                .stroke(Stroke::new(1.5, if marcada { LILAS } else { GRAFITE }))
+                .stroke(Stroke::new(1.5, if marcada { tema().claro } else { GRAFITE }))
                 .corner_radius(CANTO)
                 .inner_margin(Margin::symmetric(12, 8))
                 .show(ui, |ui| {
@@ -351,7 +351,7 @@ impl App {
             if s.changed() || s.double_clicked() {
                 self.mesa.mudar_volume(f, v / 100.0);
             }
-            ui.label(egui::RichText::new(format!("{v:.0}%")).small().color(if v > 100.0 { LILAS } else { BRANCO }));
+            ui.label(egui::RichText::new(format!("{v:.0}%")).small().color(if v > 100.0 { tema().claro } else { BRANCO }));
         });
         if let Some(x) = l.and_then(|l| l.problema) {
             paragrafo(ui, format!("Sem som daqui: {x}"));
@@ -444,10 +444,10 @@ impl App {
             let canto = egui::pos2(if direita { r.right() - vao - t.x } else { r.left() + vao }, if baixo { r.bottom() - vao - t.y } else { r.top() + vao });
             let quadro = Rect::from_min_size(canto, t);
             if aqui {
-                ui.painter().rect_filled(quadro, 3, ROXO);
+                ui.painter().rect_filled(quadro, 3, tema().cheio);
                 super::icones::no_centro(ui.painter(), quadro.center(), (altura * 0.6).min(24.0), Icone::Camera, BRANCO);
             } else if resp.hovered() || resp.has_focus() {
-                ui.painter().rect_stroke(quadro, 3, Stroke::new(1.5, LILAS), StrokeKind::Inside);
+                ui.painter().rect_stroke(quadro, 3, Stroke::new(1.5, tema().claro), StrokeKind::Inside);
             }
         }
     }

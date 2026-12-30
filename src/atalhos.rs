@@ -39,7 +39,7 @@ impl Acao {
             Self::Transmitir => "Transmitir ou parar",
             Self::Pausar => "Pausar ou retomar",
             Self::Microfone => "Silenciar ou reativar o microfone",
-            Self::Clipe => "Salvar os últimos 30 segundos",
+            Self::Clipe => "Clipar últimos 30 segundos",
         }
     }
 }

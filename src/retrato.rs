@@ -60,6 +60,30 @@ pub fn legivel(c: Cor) -> Cor {
     (0..=20).map(mistura).find(|m| (luz(*m) + 0.05) / (luz(FUNDO) + 0.05) >= 4.5).unwrap_or([255; 3])
 }
 
+/// O roxo do chapéu do mago.
+pub const TEMA_PADRAO: Cor = [0x70, 0x20, 0x90];
+/// Fundo dos painéis.
+const PAINEL: Cor = [0x17, 0x14, 0x1c];
+
+/// Da cor escolhida para o app ou para a sala, os três tons em que ela aparece:
+/// fundo de botão, ele sob o ponteiro, e linhas e texto. Muda só o que falta para o
+/// branco se ler no botão e o botão se ver no painel. A página faz a mesma conta.
+pub fn tons(c: Cor) -> [Cor; 3] {
+    if c == TEMA_PADRAO {
+        return [c, [0x86, 0x30, 0xaa], [0xc1, 0x8a, 0xe0]];
+    }
+    let contraste = |a: Cor, b: Cor| (luz(a).max(luz(b)) + 0.05) / (luz(a).min(luz(b)) + 0.05);
+    let escuro = |n: u32| c.map(|x| (x as u32 - x as u32 * n / 40) as u8);
+    let claro = |c: Cor, n: u32| c.map(|x| (x as u32 + (255 - x as u32) * n / 40) as u8);
+    let cheio = if contraste(c, PAINEL) < 1.6 && luz(c) < 0.1 {
+        (0..=40).map(|n| claro(c, n)).find(|m| contraste(*m, PAINEL) >= 1.6)
+    } else {
+        (0..=40).map(escuro).find(|m| contraste(*m, [255; 3]) >= 5.5)
+    }
+    .unwrap_or(TEMA_PADRAO);
+    [cheio, claro(cheio, 3), legivel(c)]
+}
+
 #[derive(PartialEq)]
 pub struct Retrato {
     pub hash: String,
@@ -185,6 +209,24 @@ mod testes {
         assert_eq!(r.cor_em_texto(), "01abff");
         assert_eq!(Rosto::da_sala(&serde_json::json!({"cor": "01abff", "av": "../x"})), r);
         assert_eq!(Rosto::da_sala(&serde_json::json!({"cor": "+1abff"})), Rosto::default());
+    }
+
+    #[test]
+    fn qualquer_tema_se_le() {
+        let contraste = |a: Cor, b: Cor| (luz(a).max(luz(b)) + 0.05) / (luz(a).min(luz(b)) + 0.05);
+        let passos = [0u8, 40, 90, 128, 170, 220, 255];
+        for r in passos {
+            for g in passos {
+                for b in passos {
+                    let [cheio, vivo, claro] = tons([r, g, b]);
+                    assert!(contraste(cheio, [255; 3]) >= 5.4 && contraste(vivo, [255; 3]) >= 4.5, "{r} {g} {b}: {cheio:?} {vivo:?}");
+                    assert!(contraste(cheio, PAINEL) >= 1.55 && contraste(claro, FUNDO) >= 4.5 && vivo != cheio, "{r} {g} {b}: {cheio:?}");
+                }
+            }
+        }
+        assert_eq!(tons(TEMA_PADRAO)[2], [0xc1, 0x8a, 0xe0]);
+        // A página confere estas mesmas em testes/avatar.mjs.
+        println!("{:?} {:?}", tons([0x7f, 0xd8, 0x8a]), tons([0, 0, 0]));
     }
 
     #[test]

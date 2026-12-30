@@ -69,6 +69,16 @@ await cel(`$('virar').click()`);
 await ate('câmera virada', () => cel(`camera.frente && camera.video.readyState === 'live' && !camera.abrindo`));
 const antes = await quadros(); await ate('imagem segue depois de virar', async () => await quadros() > antes + 20);
 
+// A qualidade se troca no ar, sem ninguém cair, e fica guardada.
+assert.equal(await web(`[...fontes.values()].find(f => f.quem === 'Celular').v.videoHeight`), 720);
+await cel(`$('qualidade').click(); $('altura').value = '1080'; $('altura').onchange()`);
+await ate('câmera em 1080p', () => web(`[...fontes.values()].find(f => f.quem === 'Celular').v.videoHeight === 1080`));
+assert(/1920×1080/.test(await cel(`$('envioagora').textContent`)));
+await cel(`$('mbps').value = '5'; $('mbps').onchange()`);
+await ate('bitrate escolhido', () => cel(`[...camera.plateia.values()].filter(p => p.video).every(p => p.video.getParameters().encodings[0].maxBitrate === 5e6)`));
+assert.deepEqual(await cel(`$('enviopronto').click(), [localStorage['envio:altura'], localStorage['envio:mbps'], $('envio').open]`), ['1080', '5', false]);
+visto = ''; await ate('app do computador segue vendo', correndo);
+
 await dorme(6000);
 pc.stdin.write(`clipe ${pasta}/visto.mp4\n`);
 await ate('clipe no computador', () => /clipe: Ok/.test(visto));

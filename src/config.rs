@@ -2,7 +2,10 @@ use crate::ui::arranjo::{Livre, Modo};
 use anyhow::Result;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Broker {
@@ -26,6 +29,10 @@ pub struct Config {
     pub avatar: String,
     /// Do nome e da borda do avatar.
     pub cor: Option<crate::retrato::Cor>,
+    /// Cor do app; sem ela, o roxo de sempre.
+    pub tema: Option<crate::retrato::Cor>,
+    /// Numa sala com cor própria, o app a usa.
+    pub tema_da_sala: bool,
     /// Onde `web/index.html` está publicado. Vazio usa `PAGINA`; `local` usa a
     /// cópia servida pelo próprio app, que só abre neste computador.
     pub pagina: String,
@@ -93,6 +100,11 @@ pub struct Guardada {
     pub nomes: Vec<String>,
     /// Segundos desde 1970.
     pub quando: u64,
+    /// A foto da sala em base64, como a de cada pessoa.
+    pub avatar: Arc<str>,
+    pub cor: Option<crate::retrato::Cor>,
+    /// Quando quem criou a sala mudou a foto ou a cor; zero se nunca. A mais nova vale.
+    pub cara: u64,
 }
 
 impl Guardada {
@@ -120,6 +132,9 @@ pub struct Destino {
     pub nome: String,
     pub minha: bool,
     pub brokers: Vec<Broker>,
+    pub avatar: Arc<str>,
+    pub cor: Option<crate::retrato::Cor>,
+    pub cara: u64,
 }
 
 /// Página do espectador publicada pelo GitHub Pages deste repositório.
@@ -178,6 +193,8 @@ impl Default for Config {
             nome: String::new(),
             avatar: String::new(),
             cor: None,
+            tema: None,
+            tema_da_sala: true,
             pagina: String::new(),
             altura_max: 1080,
             fps: 60,
@@ -309,7 +326,7 @@ impl Config {
         // A da linha de comando é nossa mesmo fora da lista.
         let minha = g.minha || segredo == self.segredo;
         let brokers = if minha { self.brokers.clone() } else { brokers };
-        Ok(Destino { segredo, senha: senha.map_or(g.senha, |s| s.trim().into()), nome: g.nome, minha, brokers })
+        Ok(Destino { segredo, senha: senha.map_or(g.senha, |s| s.trim().into()), nome: g.nome, minha, brokers, avatar: g.avatar, cor: g.cor, cara: g.cara })
     }
 
     pub fn salvar(&self) -> Result<()> {

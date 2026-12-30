@@ -36,6 +36,7 @@ pub enum Icone {
     Retomar,
     Clipe,
     Cadeado,
+    Paleta,
 }
 
 pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
@@ -221,6 +222,14 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
             arco((12.0, 8.0), 4.5, 180.0, 360.0);
             linha(&[(7.5, 8.0), (7.5, 10.5)]);
             linha(&[(16.5, 8.0), (16.5, 10.5)]);
+        }
+        Icone::Paleta => {
+            arco((12.0, 12.0), 8.8, 60.0, 360.0);
+            // A borda volta para dentro, onde se segura a paleta.
+            linha(&[(20.8, 12.0), (19.6, 14.4), (16.2, 14.4), (14.6, 16.2), (16.4, 19.6)]);
+            for (x, y) in [(8.0, 14.0), (8.2, 9.4), (12.2, 7.4), (16.0, 9.6)] {
+                p.circle_filled(em(x, y), 1.4 * k, cor);
+            }
         }
         Icone::Relogio => {
             arco((12.0, 12.0), 8.5, 0.0, 360.0);

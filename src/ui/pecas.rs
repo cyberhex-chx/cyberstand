@@ -1,10 +1,12 @@
 //! Cores e peças comuns a todas as telas.
 
 use super::icones::{self, Icone};
+use crate::retrato::{tons, Cor, TEMA_PADRAO};
 use eframe::egui::{self, vec2, Align2, Color32, CornerRadius, Frame, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui};
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc};
 
-// Tirada do logotipo da cyberhex: roxo do chapéu, cinzas da barba, contorno branco.
+// Tirados do logotipo da cyberhex: cinzas da barba, contorno branco. O roxo do
+// chapéu é a cor padrão do `Tema`.
 pub const PRETO: Color32 = Color32::from_rgb(0x0a, 0x08, 0x0d);
 pub const LATERAL: Color32 = Color32::from_rgb(0x10, 0x0d, 0x14);
 pub const CARVAO: Color32 = Color32::from_rgb(0x17, 0x14, 0x1c);
@@ -12,9 +14,6 @@ pub const GRAFITE: Color32 = Color32::from_rgb(0x2b, 0x26, 0x33);
 pub const CHUMBO: Color32 = Color32::from_rgb(0x3a, 0x34, 0x45);
 pub const CINZA: Color32 = Color32::from_rgb(0xaa, 0xa4, 0xb3);
 pub const BRANCO: Color32 = Color32::from_rgb(0xf5, 0xf3, 0xf7);
-pub const ROXO: Color32 = Color32::from_rgb(0x70, 0x20, 0x90);
-pub const ROXO_VIVO: Color32 = Color32::from_rgb(0x86, 0x30, 0xaa);
-pub const LILAS: Color32 = Color32::from_rgb(0xc1, 0x8a, 0xe0);
 /// Só para o que está ao vivo; o mesmo do ponto na bandeja.
 pub const AO_VIVO: Color32 = Color32::from_rgb(0xf0, 0x35, 0x4b);
 /// Fundo do selo: mais escuro, para o texto branco se ler.
@@ -28,6 +27,47 @@ pub const PERIGO_TEXTO: Color32 = Color32::from_rgb(0xff, 0x7f, 0x86);
 /// Contraste sobre o fundo do painel: o de cima é de ponto, não de texto.
 pub const AO_VIVO_TEXTO: Color32 = Color32::from_rgb(0xff, 0x7f, 0x86);
 pub const LIGADO: Color32 = Color32::from_rgb(0x7f, 0xd8, 0x8a);
+
+/// Os três tons da cor do app: o de fundo de botão, o dele sob o ponteiro e o de
+/// linhas, ícones e texto.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tema {
+    pub cheio: Color32,
+    pub vivo: Color32,
+    pub claro: Color32,
+}
+
+impl From<Option<Cor>> for Tema {
+    fn from(c: Option<Cor>) -> Self {
+        let [cheio, vivo, claro] = tons(c.unwrap_or(TEMA_PADRAO)).map(|[r, g, b]| Color32::from_rgb(r, g, b));
+        Self { cheio, vivo, claro }
+    }
+}
+
+thread_local! {
+    // Só a thread da tela desenha.
+    static TEMA: Cell<Option<Tema>> = const { Cell::new(None) };
+}
+
+pub fn tema() -> Tema {
+    TEMA.get().unwrap_or_else(|| None.into())
+}
+
+pub fn usar_tema(ctx: &egui::Context, cor: Option<Cor>) {
+    let novo = Tema::from(cor);
+    if TEMA.replace(Some(novo)) != Some(novo) {
+        ctx.all_styles_mut(|s| tingir(&mut s.visuals));
+        ctx.request_repaint();
+    }
+}
+
+fn tingir(v: &mut egui::Visuals) {
+    let t = tema();
+    v.selection.bg_fill = t.cheio;
+    v.selection.stroke = Stroke::new(1.5, t.claro);
+    v.hyperlink_color = t.claro;
+    (v.widgets.active.bg_fill, v.widgets.active.weak_bg_fill) = (t.cheio, t.cheio);
+}
 
 pub const FORTE: &str = "forte";
 pub const CANTO: u8 = 6;
@@ -50,10 +90,13 @@ pub fn paragrafo(ui: &mut Ui, t: impl Into<String>) -> Response {
 
 pub fn vestir(ctx: &egui::Context) {
     let mut fontes = egui::FontDefinitions::default();
-    let texto: &[u8] = include_bytes!("../../marca/fontes/Saira-Texto.ttf");
-    let titulo: &[u8] = include_bytes!("../../marca/fontes/Saira-Forte.ttf");
-    fontes.font_data.insert("texto".into(), Arc::new(egui::FontData::from_static(texto)));
-    fontes.font_data.insert(FORTE.into(), Arc::new(egui::FontData::from_static(titulo)));
+    let texto: &[u8] = include_bytes!("../../marca/fontes/JetBrainsMono-Texto.ttf");
+    let titulo: &[u8] = include_bytes!("../../marca/fontes/JetBrainsMono-Forte.ttf");
+    for (nome, bytes) in [("texto", texto), (FORTE, titulo)] {
+        // De largura fixa, ela ocupa mais que as outras no mesmo tamanho.
+        let menor = egui::FontTweak { scale: 0.88, ..Default::default() };
+        fontes.font_data.insert(nome.into(), Arc::new(egui::FontData::from_static(bytes).tweak(menor)));
+    }
     let comum = fontes.families.entry(egui::FontFamily::Proportional).or_default();
     // As fontes padrão ficam de reserva para títulos de janela em outras escritas.
     let reserva = comum.clone();
@@ -67,11 +110,8 @@ pub fn vestir(ctx: &egui::Context) {
     v.window_stroke = Stroke::new(1.0, GRAFITE);
     v.extreme_bg_color = PRETO;
     v.override_text_color = Some(BRANCO);
-    v.selection.bg_fill = ROXO;
-    v.selection.stroke = Stroke::new(1.5, LILAS);
-    v.hyperlink_color = LILAS;
     v.menu_corner_radius = CornerRadius::same(CANTO);
-    for (w, cor) in [(&mut v.widgets.inactive, GRAFITE), (&mut v.widgets.hovered, CHUMBO), (&mut v.widgets.active, ROXO), (&mut v.widgets.open, CHUMBO)] {
+    for (w, cor) in [(&mut v.widgets.inactive, GRAFITE), (&mut v.widgets.hovered, CHUMBO), (&mut v.widgets.active, GRAFITE), (&mut v.widgets.open, CHUMBO)] {
         w.bg_fill = cor;
         w.weak_bg_fill = cor;
         w.corner_radius = CornerRadius::same(CANTO);
@@ -81,6 +121,7 @@ pub fn vestir(ctx: &egui::Context) {
     // Só aparece nos campos de texto: nos botões tem a cor do fundo deles.
     v.widgets.inactive.bg_stroke = Stroke::new(1.0, GRAFITE);
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, CHUMBO);
+    tingir(&mut v);
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_visuals(v);
     ctx.all_styles_mut(|s| {
@@ -118,7 +159,7 @@ fn botao(ui: &mut Ui, icone: Option<Icone>, t: &str, cor: Color32, sobre: Color3
 
 /// A ação mais importante da tela.
 pub fn principal(ui: &mut Ui, icone: Option<Icone>, t: &str) -> Response {
-    botao(ui, icone, t, ROXO, ROXO_VIVO)
+    botao(ui, icone, t, tema().cheio, tema().vivo)
 }
 
 pub fn secundario(ui: &mut Ui, icone: Option<Icone>, t: &str) -> Response {
@@ -135,7 +176,7 @@ pub fn largo(ui: &mut Ui, icone: Icone, t: &str, destaque: bool) -> Response {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
     let ativo = ui.is_enabled();
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ativo, t));
-    let (cor, sobre) = if destaque && ativo { (ROXO, ROXO_VIVO) } else { (GRAFITE, CHUMBO) };
+    let (cor, sobre) = if destaque && ativo { (tema().cheio, tema().vivo) } else { (GRAFITE, CHUMBO) };
     ui.painter().rect_filled(r, CANTO, if resp.hovered() && ativo { sobre } else { cor });
     let texto = ui.painter().layout_no_wrap(t.into(), fonte_forte(15.0), BRANCO);
     let x = r.center().x - (texto.size().x + 26.0) / 2.0;
@@ -150,7 +191,7 @@ pub fn quadrado(ui: &mut Ui, icone: Icone, nome: &str, destaque: bool) -> Respon
     let (r, resp) = ui.allocate_exact_size(vec2(40.0, 36.0), Sense::click());
     let ativo = ui.is_enabled();
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ativo, nome));
-    let (cor, sobre) = if destaque { (ROXO, ROXO_VIVO) } else { (GRAFITE, CHUMBO) };
+    let (cor, sobre) = if destaque { (tema().cheio, tema().vivo) } else { (GRAFITE, CHUMBO) };
     ui.painter().rect_filled(r, CANTO, if resp.hovered() && ativo { sobre } else { cor });
     icones::no_centro(ui.painter(), r.center(), 19.0, icone, BRANCO);
     foco(ui, &resp);
@@ -171,7 +212,7 @@ fn icone_solto(ui: &mut Ui, icone: Icone, nome: &str, ligado: bool, perigo: bool
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, ligado, nome));
     let fundo = match (ligado, resp.hovered()) {
         (true, _) | (_, true) if perigo => PERIGO,
-        (true, _) => ROXO,
+        (true, _) => tema().cheio,
         (_, true) => CHUMBO,
         _ => Color32::TRANSPARENT,
     };
@@ -190,7 +231,7 @@ pub fn chave(ui: &mut Ui, ligada: &mut bool, nome: &str) -> Response {
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *ligada, nome));
     let t = ui.ctx().animate_bool(resp.id, *ligada);
-    ui.painter().rect_filled(r, 12, if *ligada { ROXO_VIVO } else { CHUMBO });
+    ui.painter().rect_filled(r, 12, if *ligada { tema().vivo } else { CHUMBO });
     ui.painter().circle_filled(egui::pos2(egui::lerp(r.left() + 12.0..=r.right() - 12.0, t), r.center().y), 8.5, BRANCO);
     if resp.has_focus() {
         ui.painter().rect_stroke(r.expand(2.0), 13, Stroke::new(2.0, BRANCO), StrokeKind::Outside);
@@ -227,7 +268,7 @@ pub fn menu(r: &Response, conteudo: impl FnOnce(&mut Ui)) {
 
 /// Uma linha de `menu`. Escolher fecha o menu.
 pub fn opcao_do_menu(ui: &mut Ui, icone: Icone, t: &str) -> bool {
-    linha_do_menu(ui, icone, t, BRANCO, ROXO)
+    linha_do_menu(ui, icone, t, BRANCO, tema().cheio)
 }
 
 pub fn opcao_perigosa(ui: &mut Ui, icone: Icone, t: &str) -> bool {
@@ -274,6 +315,12 @@ pub fn cortado(ui: &Ui, onde: egui::Pos2, largura: f32, t: &str, fonte: egui::Fo
     job.wrap = egui::text::TextWrapping::truncate_at_width(largura);
     let g = ui.painter().layout_job(job);
     ui.painter().galley(onde, g, cor);
+}
+
+/// `cortado` a partir do meio da altura.
+pub fn cortado_no_meio(ui: &Ui, onde: egui::Pos2, largura: f32, t: &str, fonte: egui::FontId, cor: Color32) {
+    let altura = ui.painter().layout_no_wrap("X".into(), fonte.clone(), cor).size().y;
+    cortado(ui, onde - vec2(0.0, altura / 2.0), largura, t, fonte, cor);
 }
 
 /// Encaixa uma imagem no retângulo sem distorcer.

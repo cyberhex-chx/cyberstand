@@ -126,7 +126,9 @@ fechar. Preencha `turn` em `~/.config/cyberstand/config.json` para esses casos.
 ## Marca
 
 `marca/mago.svg` é o logotipo da cyberhex; dele saem o ícone do Linux, o `.ico` e
-a página. A fonte é a Saira (OFL, em `marca/fontes`). Quem usava o app com o nome
+a página. `marca/mago-vazado.svg` é o mesmo, só no contorno
+branco, para dentro do app. A fonte é a JetBrainsMono Nerd Font (OFL), em
+`marca/fontes` só com as letras do português e vizinhas. Quem usava o app com o nome
 antigo, Arquibancada, mantém os ajustes e o link da sala.
 
 ## Testes

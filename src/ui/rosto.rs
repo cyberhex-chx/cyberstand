@@ -3,11 +3,12 @@
 
 use super::{icones::Icone, pecas::*, App};
 use crate::{
+    config::Guardada,
     retrato::{self, legivel, Cor, Retrato, Rosto},
     sala::{Evento, Painel, Transmissao, MINHA},
 };
 use anyhow::Result;
-use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, Frame, Margin, Pos2, Rect, Response, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, Frame, Margin, Pos2, Rect, Response, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2};
 use image::DynamicImage;
 use std::{
     collections::HashMap,
@@ -101,11 +102,10 @@ impl Rostos {
         let inicial = n.chars().next().unwrap_or('?').to_uppercase().to_string();
         // Pelo centro do desenho da letra, e não do espaço que ela ocupa no texto:
         // no P e no L a sobra de um dos lados a tiraria do meio.
-        let letra = ui.painter().layout_no_wrap(inicial, fonte_forte((dentro * 1.05).round()), BRANCO);
-        // O texto se encaixa nos pixels da tela e a primeira linha dele quase não
-        // se vê: na dúvida, meio pixel para cima.
-        let sobe = vec2(0.0, 0.5 / ui.ctx().pixels_per_point());
-        ui.painter().galley(centro - letra.mesh_bounds.center().to_vec2() - sobe, letra, BRANCO);
+        let tamanho = (dentro * 1.05).round();
+        // Medida bem maior: na pequena, as beiradas arredondadas ao pixel a deslocariam.
+        let meio = ui.painter().layout_no_wrap(inicial.clone(), fonte_forte(tamanho * 4.0), BRANCO).mesh_bounds.center().to_vec2() / 4.0;
+        ui.painter().text(centro - meio, Align2::LEFT_TOP, inicial, fonte_forte(tamanho), BRANCO);
     }
 
     pub fn mostrar(&self, ui: &mut Ui, raio: f32, nome: &str, rosto: &Rosto) -> Response {
@@ -258,8 +258,12 @@ impl Recorte {
     }
 }
 
+/// De quem são a foto e a cor na janela: nossas, ou da sala com este código.
+pub type Dono = Option<String>;
+
 #[derive(Default)]
 pub struct Perfil {
+    pub dono: Dono,
     /// A imagem que a pessoa está escolhendo; `None` dentro é desistência.
     abrindo: Option<Receiver<Option<Result<DynamicImage>>>>,
     recorte: Option<Recorte>,
@@ -269,6 +273,10 @@ pub struct Perfil {
 }
 
 impl Perfil {
+    pub fn da_sala(segredo: String) -> Self {
+        Self { dono: Some(segredo), ..Default::default() }
+    }
+
     /// Fora da thread da tela: o seletor do sistema fica aberto o quanto a pessoa quiser.
     fn procurar(&mut self, ctx: &egui::Context, caminho: Option<std::path::PathBuf>) {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -345,7 +353,74 @@ fn barra_de_cor(ui: &mut Ui, nome: &str, largura: f32, v: &mut f32, cor: impl Fn
     *v != antes
 }
 
+/// As cores prontas e, depois de "Outra cor", as barras. `nenhuma` é a de quem não
+/// escolheu: sem cor para uma pessoa, a do app para um tema.
+pub(super) fn paleta(ui: &mut Ui, cor: &mut Option<Cor>, outra: &mut Option<(f32, f32)>, largura: f32, nenhuma: (Option<Cor>, &str)) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if amostra(ui, nenhuma.0, nenhuma.1, cor.is_none()) {
+            *cor = None;
+        }
+        for (c, nome) in CORES {
+            if amostra(ui, Some(c), nome, *cor == Some(c)) {
+                *cor = Some(c);
+            }
+        }
+    });
+    if let Some((tom, forca)) = outra {
+        let de = |t: f32, f: f32| Color32::from(egui::ecolor::Hsva::new(t, f, 1.0, 1.0));
+        if barra_de_cor(ui, "Tom", largura, tom, |x| de(x, 1.0)) | barra_de_cor(ui, "Intensidade", largura, forca, |x| de(*tom, x)) {
+            let c = de(*tom, *forca);
+            *cor = Some([c.r(), c.g(), c.b()]);
+        }
+    }
+}
+
+pub(super) fn botao_outra_cor(ui: &mut Ui, cor: Option<Cor>, outra: &mut Option<(f32, f32)>) {
+    if outra.is_none() && secundario(ui, None, "Outra cor").clicked() {
+        let h = egui::ecolor::Hsva::from(cor32(cor.unwrap_or(CORES[0].0)));
+        *outra = Some((h.h, h.s));
+    }
+}
+
 impl App {
+    /// Decodifica as fotos das salas da lista, uma vez cada.
+    pub(super) fn cuidar_das_caras(&mut self) {
+        let salas = &self.cfg.salas;
+        self.caras.retain(|s, (t, _)| salas.iter().any(|g| g.segredo == *s && (Arc::ptr_eq(&g.avatar, t) || g.avatar == *t)));
+        for g in salas.iter().filter(|g| !g.avatar.is_empty()) {
+            self.caras.entry(g.segredo.clone()).or_insert_with(|| (g.avatar.clone(), Retrato::de_base64(&g.avatar).ok().map(Arc::new)));
+        }
+    }
+
+    pub(super) fn rosto_da_sala(&self, g: &Guardada) -> Rosto {
+        Rosto { avatar: self.foto_da_sala(&g.segredo).map(|a| a.hash.clone()).unwrap_or_default(), cor: g.cor }
+    }
+
+    fn foto_da_sala(&self, segredo: &str) -> Option<Arc<Retrato>> {
+        self.caras.get(segredo).and_then(|(_, a)| a.clone())
+    }
+
+    /// O nome e o rosto de quem está na janela do perfil.
+    fn de_quem(&self, dono: &Dono) -> (String, Rosto) {
+        match dono {
+            None => (self.cfg.nome.clone(), self.meu_rosto()),
+            Some(s) => self.cfg.sala(s).map(|g| (g.titulo(), self.rosto_da_sala(g))).unwrap_or_default(),
+        }
+    }
+
+    /// Conta à sala a foto e a cor novas dela.
+    fn avisar_cara(&mut self, segredo: &str) {
+        let Some(g) = self.cfg.salas.iter_mut().find(|g| g.segredo == segredo && g.minha) else { return };
+        g.cara = super::salas::hoje().max(g.cara + 1);
+        let (cor, cara) = (g.cor, g.cara);
+        self.salvar();
+        self.cuidar_das_caras();
+        if self.painel.lock().unwrap().sala.as_ref().is_some_and(|o| o.segredo == segredo) {
+            let _ = self.tx.send(Evento::CaraDaSala(self.foto_da_sala(segredo), cor, cara));
+        }
+    }
+
     pub(super) fn meu_rosto(&self) -> Rosto {
         Rosto { avatar: self.meu_avatar.as_ref().map(|a| a.hash.clone()).unwrap_or_default(), cor: self.cfg.cor }
     }
@@ -360,7 +435,13 @@ impl App {
         v
     }
 
-    fn mudar_avatar(&mut self, a: Option<Retrato>) {
+    fn mudar_avatar(&mut self, dono: &Dono, a: Option<Retrato>) {
+        if let Some(s) = dono {
+            if let Some(g) = self.cfg.salas.iter_mut().find(|g| g.segredo == *s) {
+                g.avatar = a.as_ref().map(Retrato::em_base64).unwrap_or_default().into();
+            }
+            return self.avisar_cara(s);
+        }
         self.cfg.avatar = a.as_ref().map(Retrato::em_base64).unwrap_or_default();
         self.meu_avatar = a.map(Arc::new);
         self.avisar_rosto();
@@ -374,8 +455,13 @@ impl App {
 
     pub(super) fn janela_do_perfil(&mut self, ui: &mut Ui) {
         // Arrastando no seletor de cor, só a última interessa à sala.
-        if self.cfg.cor != self.cor_avisada && !ui.input(|i| i.pointer.any_down()) {
-            self.avisar_rosto();
+        if !ui.input(|i| i.pointer.any_down()) {
+            if self.cfg.cor != self.cor_avisada {
+                self.avisar_rosto();
+            }
+            if let Some(s) = self.cara_mudou.take() {
+                self.avisar_cara(&s);
+            }
         }
         let Some(mut e) = self.perfil.take() else { return };
         match e.abrindo.as_ref().map(|r| r.try_recv()) {
@@ -406,7 +492,7 @@ impl App {
             ui.set_width(largura);
             ui.spacing_mut().item_spacing.y = 10.0;
             if let Some(mut c) = e.recorte.take() {
-                if self.recortar(ui, &mut c, largura, &mut e.erro) {
+                if self.recortar(ui, &e.dono, &mut c, largura, &mut e.erro) {
                     e.recorte = Some(c);
                 }
             } else {
@@ -423,11 +509,11 @@ impl App {
     }
 
     /// Falso quando a pessoa terminou ou desistiu.
-    fn recortar(&mut self, ui: &mut Ui, c: &mut Recorte, largura: f32, erro: &mut Option<String>) -> bool {
+    fn recortar(&mut self, ui: &mut Ui, dono: &Dono, c: &mut Recorte, largura: f32, erro: &mut Option<String>) -> bool {
         ui.label(forte("Escolha a parte que vai aparecer", 19.0));
         c.mostrar(ui, largura);
         ui.horizontal(|ui| {
-            c.previa(ui, 28.0, self.cfg.cor);
+            c.previa(ui, 28.0, self.de_quem(dono).1.cor);
             ui.vertical(|ui| {
                 paragrafo(ui, "Arraste o quadrado para mover e os cantos para mudar o tamanho.");
                 let t = c.tamanho();
@@ -445,7 +531,7 @@ impl App {
             if principal(ui, None, "Usar esta foto").clicked() {
                 let q = c.q;
                 match Retrato::recortar(&c.imagem, q.canto.x.round() as u32, q.canto.y.round() as u32, q.lado.round() as u32) {
-                    Ok(r) => self.mudar_avatar(Some(r)),
+                    Ok(r) => self.mudar_avatar(dono, Some(r)),
                     Err(x) => *erro = Some(format!("{x:#}")),
                 }
                 fica = false;
@@ -457,17 +543,25 @@ impl App {
 
     /// Verdadeiro para fechar.
     fn editar_perfil(&mut self, ui: &mut Ui, e: &mut Perfil, largura: f32) -> bool {
+        let (nome, rosto) = self.de_quem(&e.dono);
+        let tem_foto = !rosto.avatar.is_empty();
         let mut fechar = false;
         ui.horizontal(|ui| {
-            ui.label(forte("Seu perfil", 19.0));
+            ui.label(forte(if e.dono.is_none() { "Seu perfil" } else { "Foto e cor da sala" }, 19.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| fechar = so_icone(ui, Icone::Fechar, "Fechar", false).clicked());
         });
         ui.horizontal(|ui| {
-            self.rostos.mostrar(ui, 44.0, &self.cfg.nome, &self.meu_rosto());
+            self.rostos.mostrar(ui, 44.0, &nome, &rosto);
             ui.add_space(6.0);
             ui.vertical(|ui| {
+                if e.dono.is_some() {
+                    ui.add_space(14.0);
+                    ui.add(egui::Label::new(forte(&nome, 18.0).color(cor_do_nome(&rosto))).truncate());
+                    ui.add(egui::Label::new(fraco("Todos na sala veem.")).truncate());
+                    return;
+                }
                 ui.label(fraco("Seu nome"));
-                let cor = cor_do_nome(&self.meu_rosto());
+                let cor = cor_do_nome(&rosto);
                 ui.scope(|ui| {
                     ui.visuals_mut().override_text_color = Some(cor);
                     self.campo_do_nome(ui, f32::INFINITY);
@@ -477,44 +571,38 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             let ocupado = e.abrindo.is_some();
             ui.add_enabled_ui(!ocupado, |ui| {
-                if principal(ui, None, if ocupado { "Abrindo…" } else if self.meu_avatar.is_some() { "Trocar a foto" } else { "Escolher uma foto" }).clicked() {
+                if principal(ui, None, if ocupado { "Abrindo…" } else if tem_foto { "Trocar a foto" } else { "Escolher uma foto" }).clicked() {
                     e.procurar(ui.ctx(), None);
                 }
             });
-            if self.meu_avatar.is_some() && secundario(ui, None, "Tirar a foto").clicked() {
-                self.mudar_avatar(None);
+            if tem_foto && secundario(ui, None, "Tirar a foto").clicked() {
+                self.mudar_avatar(&e.dono, None);
             }
         });
         if let Some(x) = &e.erro {
             ui.add(egui::Label::new(x).wrap());
         }
         ui.add_space(4.0);
-        ui.label("Cor do nome e da borda");
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            if amostra(ui, None, "Sem cor", self.cfg.cor.is_none()) {
-                self.cfg.cor = None;
-            }
-            for (c, nome) in CORES {
-                if amostra(ui, Some(c), nome, self.cfg.cor == Some(c)) {
-                    self.cfg.cor = Some(c);
+        ui.label(if e.dono.is_none() { "Cor do nome e da borda" } else { "Cor da sala" });
+        let mut cor = rosto.cor;
+        paleta(ui, &mut cor, &mut e.outra_cor, largura, (None, "Sem cor"));
+        if cor != rosto.cor {
+            match &e.dono {
+                None => self.cfg.cor = cor,
+                Some(s) => {
+                    if let Some(g) = self.cfg.salas.iter_mut().find(|g| g.segredo == *s) {
+                        g.cor = cor;
+                    }
+                    self.cara_mudou = Some(s.clone());
                 }
             }
-        });
-        if let Some((tom, forca)) = &mut e.outra_cor {
-            let cor = |t: f32, f: f32| Color32::from(egui::ecolor::Hsva::new(t, f, 1.0, 1.0));
-            let mudou = barra_de_cor(ui, "Tom", largura, tom, |x| cor(x, 1.0)) | barra_de_cor(ui, "Intensidade", largura, forca, |x| cor(*tom, x));
-            if mudou {
-                let c = cor(*tom, *forca);
-                self.cfg.cor = Some([c.r(), c.g(), c.b()]);
-            }
+        }
+        if e.dono.is_some() {
+            paragrafo(ui, "É a cor do app de quem está nela, menos de quem desligou isso nos ajustes.");
         }
         ui.horizontal_wrapped(|ui| {
             fechar |= principal(ui, None, "Pronto").clicked();
-            if e.outra_cor.is_none() && secundario(ui, None, "Outra cor").clicked() {
-                let h = egui::ecolor::Hsva::from(cor32(self.cfg.cor.unwrap_or(CORES[0].0)));
-                e.outra_cor = Some((h.h, h.s));
-            }
+            botao_outra_cor(ui, cor, &mut e.outra_cor);
         });
         fechar
     }

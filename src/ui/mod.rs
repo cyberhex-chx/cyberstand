@@ -31,6 +31,7 @@ use rosto::{cor_do_nome, Perfil, Quem, Rostos};
 use mesa::{noticia_do_clipe, Consulta};
 use seletor::{Aba, Vitrine};
 use std::{
+    collections::HashMap,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender},
@@ -44,7 +45,7 @@ pub const LATERAL_MIN: f32 = 252.0;
 const LATERAL_MAX: f32 = 340.0;
 /// O que sobra ao lado da lateral na menor janela em que ela aparece inteira.
 const CONTEUDO_MIN: f32 = 608.0;
-const CLIPE: &str = "Salvar os últimos 30 segundos";
+const CLIPE: &str = "Clipar últimos 30 segundos";
 const PERFIL: &str = "Mudar o nome, a foto e a cor";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -97,6 +98,13 @@ struct App {
     meu_avatar: Option<Arc<Retrato>>,
     /// A cor que a sala já conhece.
     cor_avisada: Option<Cor>,
+    /// As fotos das salas da lista, pelo código: o texto guardado e o que ele diz.
+    caras: HashMap<String, (Arc<str>, Option<Arc<Retrato>>)>,
+    /// Sala nossa com cor nova, a contar quando a pessoa soltar o ponteiro.
+    cara_mudou: Option<String>,
+    /// O tema já guardado.
+    tema_salvo: Option<Cor>,
+    outra_cor_do_tema: Option<(f32, f32)>,
     /// Com a janela do perfil aberta.
     perfil: Option<Perfil>,
     /// Versão cujo aviso a pessoa fechou.
@@ -269,6 +277,7 @@ impl App {
         Self {
             nome_avisado: cfg.nome.clone(),
             cor_avisada: cfg.cor,
+            tema_salvo: cfg.tema,
             meu_avatar: Some(&cfg.avatar).filter(|a| !a.is_empty()).and_then(|a| Retrato::de_base64(a).ok()).map(Arc::new),
             cfg,
             porta,
@@ -298,6 +307,9 @@ impl App {
             painel_oculto: false,
             rostos: Default::default(),
             perfil: None,
+            caras: Default::default(),
+            cara_mudou: None,
+            outra_cor_do_tema: None,
             versao_dispensada: None,
             vai_reiniciar: None,
             tela_cheia: false,
@@ -353,9 +365,11 @@ impl App {
     fn desenhar(&mut self, ui: &mut Ui) {
         let p = self.painel.lock().unwrap().clone();
         self.editando_nome = false;
-        self.rostos.preparar(ui.ctx(), p.avatares.values().chain(&self.meu_avatar));
         self.receber_convites(ui);
         self.lembrar(&p);
+        self.cuidar_das_caras();
+        self.rostos.preparar(ui.ctx(), p.avatares.values().chain(&self.meu_avatar).chain(self.caras.values().filter_map(|(_, a)| a.as_ref())));
+        self.vestir_a_cor(ui, &p);
         self.indo.take_if(|d| p.sala.is_some() || d.elapsed() > Duration::from_secs(5));
         if self.pagina == Pagina::Sala && p.sala.is_none() && self.indo.is_none() {
             self.pagina = Pagina::Salas;
@@ -410,6 +424,20 @@ impl App {
         }
     }
 
+    fn cor_da_sala(&self, p: &Painel) -> Option<Cor> {
+        p.sala.as_ref().filter(|_| self.cfg.tema_da_sala).and_then(|o| self.cfg.sala(&o.segredo)).and_then(|g| g.cor)
+    }
+
+    /// A cor da sala em que estamos ou, sem uma, a que a pessoa escolheu.
+    fn vestir_a_cor(&mut self, ui: &Ui, p: &Painel) {
+        usar_tema(ui.ctx(), self.cor_da_sala(p).or(self.cfg.tema));
+        // Arrastando nas barras, só a última interessa.
+        if self.cfg.tema != self.tema_salvo && !ui.input(|i| i.pointer.any_down()) {
+            self.tema_salvo = self.cfg.tema;
+            self.salvar();
+        }
+    }
+
     fn cheia(&mut self, ui: &egui::Ui, sim: bool) {
         if self.tela_cheia != sim {
             self.tela_cheia = sim;
@@ -450,27 +478,27 @@ impl App {
             self.salvar();
         }
         if resp.hovered() || resp.dragged() || resp.has_focus() {
-            ui.painter().vline(x, area.y_range(), egui::Stroke::new(2.0, LILAS));
+            ui.painter().vline(x, area.y_range(), egui::Stroke::new(2.0, tema().claro));
         }
     }
 
     fn lateral(&mut self, ui: &mut Ui, area: Rect, larga: bool, p: &Painel) {
         ui.painter().rect_filled(area, 0, LATERAL);
         let mago = self.mago.get_or_insert_with(|| {
-            let i = eframe::icon_data::from_png_bytes(include_bytes!("../../marca/mago.png")).unwrap_or_default();
+            let i = eframe::icon_data::from_png_bytes(include_bytes!("../../marca/mago-vazado.png")).unwrap_or_default();
             let img = egui::ColorImage::from_rgba_unmultiplied([i.width as usize, i.height as usize], &i.rgba);
-            ui.ctx().load_texture("mago", img, egui::TextureOptions::LINEAR)
+            let opcoes = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
+            ui.ctx().load_texture("mago", img, opcoes)
         });
         let mago = (mago.id(), mago.resolution_vec2());
         let area = area.with_max_y(self.meu_painel(ui, area, larga, p));
         ui.scope_builder(egui::UiBuilder::new().max_rect(area.shrink2(vec2(if larga { 12.0 } else { 8.0 }, 14.0))).id_salt("lateral"), |ui| {
             ui.horizontal(|ui| {
-                let altura = if larga { 52.0 } else { 38.0 };
+                let altura = if larga { 38.0 } else { 30.0 };
                 ui.add(egui::Image::new((mago.0, mago.1 * (altura / mago.1.y))).max_width(44.0 + if larga { 40.0 } else { 0.0 }).alt_text("Mago, símbolo da cyberhex."));
                 if larga {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.add_space(5.0);
                         ui.label(forte("cyberstand.", 19.0));
                         ui.label(fraco("Um projeto da cyberhex."));
                     });
@@ -571,7 +599,7 @@ impl App {
                 }
                 self.cheia(ui, !self.tela_cheia);
             }
-            if self.cfg.clipes && opcao_do_menu(ui, Icone::Clipe, "Salvar os últimos 30 s") {
+            if self.cfg.clipes && opcao_do_menu(ui, Icone::Clipe, CLIPE) {
                 let _ = self.tx.send(if minha { Evento::Clipe(None) } else { Evento::ClipeDe(t.id.clone()) });
             }
             ui.separator();
@@ -654,7 +682,7 @@ impl App {
                 _ => ("Conectado", LIGADO),
             };
             ui.painter().circle_filled(egui::pos2(r.left() + 8.0, r.top() + 12.0), 4.0, cor);
-            cortado(ui, r.min + vec2(18.0, 1.0), r.width() - 20.0, t, fonte_forte(14.5), cor);
+            cortado_no_meio(ui, r.min + vec2(18.0, 12.0), r.width() - 20.0, t, fonte_forte(14.5), cor);
             cortado(ui, r.min + vec2(4.0, 20.0), r.width() - 6.0, &titulo, egui::FontId::proportional(13.5), CINZA);
         });
     }
@@ -743,7 +771,7 @@ impl App {
         }
         foco(ui, &resp);
         let vazio = self.cfg.nome.trim().is_empty();
-        let (nome, cor) = if vazio { ("Escolha seu nome", LILAS) } else { (self.cfg.nome.as_str(), cor_do_nome(&self.meu_rosto())) };
+        let (nome, cor) = if vazio { ("Escolha seu nome", tema().claro) } else { (self.cfg.nome.as_str(), cor_do_nome(&self.meu_rosto())) };
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Seu perfil: {nome}")));
         cortado(ui, r.min + vec2(2.0, 1.0), r.width() - 4.0, nome, fonte_forte(15.0), cor);
         let mut baixo = ui.new_child(egui::UiBuilder::new().max_rect(r.with_min_y(r.top() + 20.0).translate(vec2(2.0, 0.0))).id_salt("estado"));
@@ -908,7 +936,7 @@ impl App {
             });
         }
         if let Some(j) = &p.esperando {
-            faixa(ui, ROXO_VIVO, |ui| {
+            faixa(ui, tema().vivo, |ui| {
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if secundario(ui, None, "Cancelar").clicked() {
@@ -957,7 +985,7 @@ impl App {
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t));
             let canto = egui::CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 };
             ui.painter().add(egui::Shadow { offset: [0, 3], blur: 14, spread: 0, color: Color32::from_black_alpha(150) }.as_shape(r, canto));
-            ui.painter().rect_filled(r, canto, if resp.hovered() { ROXO_VIVO } else { ROXO });
+            ui.painter().rect_filled(r, canto, if resp.hovered() { tema().vivo } else { tema().cheio });
             cortado(ui, r.min + vec2(16.0, 6.0), r.width() - 64.0, t, fonte_forte(16.0), BRANCO);
             cortado(ui, r.min + vec2(16.0, 28.0), r.width() - 64.0, &detalhe, egui::FontId::proportional(13.5), Color32::from_rgb(0xe6, 0xd6, 0xee));
             foco(ui, &resp);
@@ -1031,7 +1059,11 @@ impl App {
         ui.add_space(((area.height() - 250.0) / 2.0 - 30.0).max(0.0));
         ui.vertical_centered(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
-            icones::no_centro(ui.painter(), r.center(), 56.0, if no_ar { Icone::Certo } else { Icone::Tela }, LILAS);
+            let rosto = self.cfg.sala(&sala.segredo).map(|g| self.rosto_da_sala(g)).filter(|r| !r.avatar.is_empty());
+            match rosto {
+                Some(x) if !no_ar => self.rostos.pintar(ui, r.center(), 32.0, &titulo, &x),
+                _ => icones::no_centro(ui.painter(), r.center(), 56.0, if no_ar { Icone::Certo } else { Icone::Tela }, tema().claro),
+            }
             ui.add_space(6.0);
             ui.add(egui::Label::new(fraco(titulo)).truncate());
             let (t, x) = match (no_ar, p.pessoas.is_empty(), !sala.minha) {
@@ -1170,7 +1202,7 @@ impl App {
                     self.grande = Some(t.id.clone());
                 }
                 if ponteiro {
-                    ui.painter().rect_stroke(r, 0, egui::Stroke::new(2.0, LILAS), egui::StrokeKind::Inside);
+                    ui.painter().rect_stroke(r, 0, egui::Stroke::new(2.0, tema().claro), egui::StrokeKind::Inside);
                 }
                 // Pequena demais para os controles: eles ficam na grande.
                 cortado(ui, r.left_bottom() + vec2(8.0, -24.0), r.width() - 16.0, &t.quem, fonte_forte(13.5), BRANCO);
@@ -1187,7 +1219,7 @@ impl App {
                     if fundo.drag_stopped() {
                         trocar = Some((t.id.clone(), mostrar[a].id.clone()));
                     } else {
-                        ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("alvo"))).rect_stroke(lugares[a], 0, egui::Stroke::new(3.0, LILAS), egui::StrokeKind::Inside);
+                        ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("alvo"))).rect_stroke(lugares[a], 0, egui::Stroke::new(3.0, tema().claro), egui::StrokeKind::Inside);
                     }
                 }
             } else if acordado && (ponteiro || !t.ligada || ui.memory(|m| m.focused().is_some())) {
@@ -1201,7 +1233,7 @@ impl App {
         for d in divisorias {
             let r = ui.interact(d.onde.expand(3.0), egui::Id::unique(("divisoria", &d.caminho)), Sense::drag());
             if r.hovered() || r.dragged() {
-                ui.painter().rect_filled(d.onde.shrink(1.0), 0, LILAS);
+                ui.painter().rect_filled(d.onde.shrink(1.0), 0, tema().claro);
                 ui.ctx().set_cursor_icon(if d.lado_a_lado { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::ResizeVertical });
             }
             if let (true, Some(p)) = (r.dragged(), r.interact_pointer_pos()) {
@@ -1299,7 +1331,7 @@ impl App {
                 if so_icone(ui, Icone::Ampliar, "Ampliar esta", ampliada).clicked() {
                     self.ampliada = (!ampliada).then(|| t.id.clone());
                 }
-                if self.cfg.clipes && so_icone(ui, Icone::Clipe, "Salvar os últimos 30 segundos desta", false).clicked() {
+                if self.cfg.clipes && so_icone(ui, Icone::Clipe, CLIPE, false).clicked() {
                     let _ = self.tx.send(if minha { Evento::Clipe(None) } else { Evento::ClipeDe(t.id.clone()) });
                 }
                 if !minha {
@@ -1317,7 +1349,7 @@ impl App {
     fn regua_do_volume(&mut self, ui: &mut Ui, t: &Transmissao, largura: f32) {
         let mut v = (t.volume * 100.0) as f32;
         let texto = if t.mudo { "mudo".into() } else { format!("{v:.0}%") };
-        ui.add_sized([42.0, 18.0], egui::Label::new(egui::RichText::new(texto).small().color(if v > 100.0 && !t.mudo { LILAS } else { BRANCO })));
+        ui.add_sized([42.0, 18.0], egui::Label::new(egui::RichText::new(texto).small().color(if v > 100.0 && !t.mudo { tema().claro } else { BRANCO })));
         ui.spacing_mut().slider_width = largura;
         let s = ui.add(egui::Slider::new(&mut v, 0.0..=300.0).step_by(5.0).trailing_fill(true).show_value(false));
         s.widget_info(|| egui::WidgetInfo::slider(true, v as f64, format!("Volume de {}", t.quem)));
@@ -1367,7 +1399,7 @@ fn item(ui: &mut Ui, larga: bool, icone: Icone, nome: &str, atual: bool) -> egui
     }
     let cor = if atual { BRANCO } else { CINZA };
     let x = if larga { r.left() + 22.0 } else { r.center().x };
-    icones::no_centro(ui.painter(), egui::pos2(x, r.center().y), 21.0, icone, if atual { LILAS } else { cor });
+    icones::no_centro(ui.painter(), egui::pos2(x, r.center().y), 21.0, icone, if atual { tema().claro } else { cor });
     foco(ui, &resp);
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if larga {

@@ -276,7 +276,7 @@ fn cartao(ui: &mut Ui, l: f32, j: &Janela, foto: Option<&Option<TextureHandle>>,
     cortado(ui, egui::pos2(x, r.top() + imagem + 1.0), l - 20.0, titulo, fonte_forte(14.5), BRANCO);
     cortado(ui, egui::pos2(x, r.top() + imagem + 23.0), l - 20.0, &j.app, egui::FontId::proportional(13.0), CINZA);
     if marcada {
-        ui.painter().rect_stroke(r, CANTO, Stroke::new(2.0, LILAS), StrokeKind::Inside);
+        ui.painter().rect_stroke(r, CANTO, Stroke::new(2.0, tema().claro), StrokeKind::Inside);
     }
     foco(ui, &resp);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
