@@ -5,6 +5,7 @@ pub mod arranjo;
 mod icones;
 mod mesa;
 mod pecas;
+mod rosto;
 mod salas;
 mod seletor;
 #[cfg(test)]
@@ -18,6 +19,7 @@ use crate::{
     mesa::Mesa,
     palco::{self, Pintor},
     plataforma::{Janela, Qualidade},
+    retrato::{Cor, Retrato},
     sala::{Evento, Painel, Pessoa, Sala, Transmissao, MINHA},
 };
 use anyhow::{anyhow, Result};
@@ -25,6 +27,7 @@ use eframe::egui::{self, vec2, Align2, Color32, Frame, Margin, Rect, Sense, Ui};
 use arranjo::Modo;
 use icones::Icone;
 use pecas::*;
+use rosto::{cor_do_nome, Perfil, Quem, Rostos};
 use mesa::{noticia_do_clipe, Consulta};
 use seletor::{Aba, Vitrine};
 use std::{
@@ -85,6 +88,16 @@ struct App {
     /// A grande no arranjo de destaque.
     grande: Option<String>,
     painel_oculto: bool,
+    rostos: Rostos,
+    meu_avatar: Option<Arc<Retrato>>,
+    /// A cor que a sala já conhece.
+    cor_avisada: Option<Cor>,
+    /// Com a janela do perfil aberta.
+    perfil: Option<Perfil>,
+    /// Versão cujo aviso a pessoa fechou.
+    versao_dispensada: Option<String>,
+    /// Clicou em reiniciar enquanto transmitia; o segundo clique confirma.
+    vai_reiniciar: Option<Instant>,
     tela_cheia: bool,
     /// Última vez que o ponteiro andou sobre o palco.
     mexeu: Instant,
@@ -189,35 +202,42 @@ fn na_sala(p: &Painel) -> Vec<Pessoa> {
     let ao_vivo = |id: &str| p.transmissoes.iter().any(|t| t.id == id);
     let mut v = p.pessoas.clone();
     // Quem transmite pode ter se anunciado e ainda não ter se apresentado.
-    v.extend(p.transmissoes.iter().filter(|t| !p.pessoas.iter().any(|x| x.id == t.id)).map(|t| Pessoa { id: t.id.clone(), nome: t.quem.clone(), ..Default::default() }));
+    v.extend(p.transmissoes.iter().filter(|t| !p.pessoas.iter().any(|x| x.id == t.id)).map(|t| Pessoa { id: t.id.clone(), nome: t.quem.clone(), rosto: t.rosto.clone(), ..Default::default() }));
     v.sort_by_key(|x| !ao_vivo(&x.id));
     v
 }
 
 /// A pessoa ao vivo é um botão que abre a transmissão dela.
-fn ao_vivo_na_lateral(ui: &mut Ui, larga: bool, x: &Pessoa, a: &Transmissao, detalhe: &str) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(if larga { ui.available_width() } else { 44.0 }, if larga { 48.0 } else { 36.0 }), Sense::click());
+fn ao_vivo_na_lateral(ui: &mut Ui, larga: bool, x: &Pessoa, a: &Transmissao, detalhe: &str, rostos: &Rostos, plateia: &[Quem]) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(if larga { ui.available_width() } else { 44.0 }, if larga { 52.0 } else { 44.0 }), Sense::click());
     let nome = format!("{} {}, ao vivo: {}", if a.vendo { "Mostrar" } else { "Assistir" }, x.nome, a.app);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, a.vendo, &nome));
     let fundo = match (resp.hovered(), a.vendo) {
         (true, _) => CHUMBO,
         (_, true) => GRAFITE,
-        _ => CARVAO,
+        _ => LATERAL,
     };
     ui.painter().rect_filled(r, CANTO, fundo);
-    let onde = Rect::from_min_size(egui::pos2(r.left() + 4.0, r.center().y - 12.0), vec2(36.0, 24.0));
-    lamina(&mut ui.new_child(egui::UiBuilder::new().max_rect(onde).id_salt(&x.id)), &x.nome, x.assistindo);
-    let ponto = onde.right_top() + vec2(-2.0, 1.0);
+    let centro = egui::pos2(r.left() + 22.0, r.center().y);
+    rostos.pintar(ui, centro, 18.0, &x.nome, &x.rosto);
+    let ponto = centro + vec2(13.0, -13.0);
     ui.painter().circle_filled(ponto, 6.5, fundo);
     ui.painter().circle_filled(ponto, 4.5, AO_VIVO);
     if larga {
-        let (x0, largura) = (onde.right() + 9.0, r.right() - onde.right() - 15.0);
-        cortado(ui, egui::pos2(x0, r.top() + 4.0), largura, &x.nome, egui::FontId::proportional(15.5), BRANCO);
+        let (x0, mut largura) = (centro.x + 27.0, r.right() - centro.x - 33.0);
+        if !plateia.is_empty() {
+            let onde = Rect::from_min_max(r.min + vec2(0.0, 3.0), r.max - vec2(6.0, 25.0));
+            let mut lado = ui.new_child(egui::UiBuilder::new().max_rect(onde).id_salt(("plateia", &x.id)).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            if let Some(q) = rostos.plateia(&mut lado, plateia, 9.0, 3, fundo) {
+                largura = q.rect.left() - x0 - 6.0;
+            }
+        }
+        cortado(ui, egui::pos2(x0, r.top() + 5.0), largura, &x.nome, egui::FontId::proportional(15.5), cor_do_nome(&x.rosto));
         let selo = ui.painter().layout_no_wrap("AO VIVO".into(), fonte_forte(11.5), BRANCO);
-        let fita = Rect::from_min_size(egui::pos2(x0, r.top() + 26.0), selo.size() + vec2(8.0, 2.0));
+        let fita = Rect::from_min_size(egui::pos2(x0, r.top() + 28.0), selo.size() + vec2(8.0, 2.0));
         ui.painter().rect_filled(fita, 3, SELO);
         ui.painter().galley(fita.min + vec2(4.0, 1.0), selo, BRANCO);
-        cortado(ui, egui::pos2(fita.right() + 6.0, r.top() + 25.0), largura - fita.width() - 6.0, &a.app, egui::FontId::proportional(13.5), CINZA);
+        cortado(ui, egui::pos2(fita.right() + 6.0, r.top() + 27.0), r.right() - fita.right() - 12.0, &a.app, egui::FontId::proportional(13.5), CINZA);
     }
     foco(ui, &resp);
     resp.on_hover_text(format!("{nome} ({detalhe})")).on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -243,6 +263,8 @@ impl App {
     fn novo(cfg: Config, porta: u16, tx: Sender<Evento>, painel: Arc<Mutex<Painel>>) -> Self {
         Self {
             nome_avisado: cfg.nome.clone(),
+            cor_avisada: cfg.cor,
+            meu_avatar: Some(&cfg.avatar).filter(|a| !a.is_empty()).and_then(|a| Retrato::de_base64(a).ok()).map(Arc::new),
             cfg,
             porta,
             tx,
@@ -270,6 +292,10 @@ impl App {
             ampliada: None,
             grande: None,
             painel_oculto: false,
+            rostos: Default::default(),
+            perfil: None,
+            versao_dispensada: None,
+            vai_reiniciar: None,
             tela_cheia: false,
             mexeu: Instant::now(),
             assistia: false,
@@ -323,6 +349,7 @@ impl App {
     fn desenhar(&mut self, ui: &mut Ui) {
         let p = self.painel.lock().unwrap().clone();
         self.editando_nome = false;
+        self.rostos.preparar(ui.ctx(), p.avatares.values().chain(&self.meu_avatar));
         self.receber_convites(ui);
         self.lembrar(&p);
         self.indo.take_if(|d| p.sala.is_some() || d.elapsed() > Duration::from_secs(5));
@@ -348,7 +375,7 @@ impl App {
         let area = ui.available_rect_before_wrap();
         ui.painter().rect_filled(area, 0, PRETO);
         if self.pagina == Pagina::Sala && !vendo.is_empty() && (self.painel_oculto || self.tela_cheia) {
-            self.palco(ui, area, &vendo);
+            self.palco(ui, area, &vendo, &p);
         } else {
             let larga = area.width() >= 860.0;
             let x = area.left() + if larga { 252.0 } else { 60.0 };
@@ -362,9 +389,13 @@ impl App {
             self.salvar();
             let _ = self.tx.send(Evento::Nome(self.cfg.nome.clone()));
         }
+        if !(self.tela_cheia || self.painel_oculto) {
+            self.aviso_de_versao(ui, area, &p);
+        }
         self.seletor(ui, &p);
         self.paineis_da_mesa(ui, &p);
         self.convite_pendente(ui, &p);
+        self.janela_do_perfil(ui);
     }
 
     fn cheia(&mut self, ui: &egui::Ui, sim: bool) {
@@ -424,34 +455,93 @@ impl App {
             egui::ScrollArea::vertical().id_salt("pessoas").auto_shrink([false, false]).show(ui, |ui| {
                 for x in &gente {
                     let ao_vivo = p.transmissoes.iter().find(|t| t.id == x.id);
+                    let vendo: Vec<&str> = p.transmissoes.iter().filter(|t| x.vendo.contains(&t.id)).map(|t| t.quem.as_str()).collect();
                     let t = if x.assistindo && x.medicao.perda >= 0.01 {
                         format!("vê você, {:.0} ms, perde {:.0}%", x.medicao.rtt_ms, x.medicao.perda * 100.0)
                     } else if x.assistindo {
                         format!("vê você, {:.0} ms", x.medicao.rtt_ms)
+                    } else if !vendo.is_empty() {
+                        format!("vê {}", vendo.join(" e "))
                     } else {
-                        // Pode estar só vendo a transmissão de outra pessoa.
                         "na sala".into()
                     };
                     if let Some(a) = ao_vivo {
-                        if ao_vivo_na_lateral(ui, larga, x, a, &t).clicked() {
+                        let r = ao_vivo_na_lateral(ui, larga, x, a, &t, &self.rostos, &self.plateia_de(p, a));
+                        self.menu_da_transmissao(&r, a, p);
+                        if r.clicked() {
                             self.abrir_transmissao(a, p);
                         }
                         continue;
                     }
                     ui.horizontal(|ui| {
-                        let r = lamina(ui, &x.nome, x.assistindo);
+                        ui.add_space(4.0);
+                        let r = self.rostos.mostrar(ui, 18.0, &x.nome, &x.rosto);
                         if !larga {
                             r.on_hover_text(format!("{}: {t}", x.nome));
                             return;
                         }
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            ui.add(egui::Label::new(&x.nome).truncate());
+                            ui.add(egui::Label::new(egui::RichText::new(&x.nome).color(cor_do_nome(&x.rosto))).truncate());
                             ui.add(egui::Label::new(fraco(t)).truncate());
                         });
                     });
                 }
             });
+        });
+    }
+
+    /// Botão direito numa transmissão, onde quer que ela apareça.
+    fn menu_da_transmissao(&mut self, r: &egui::Response, t: &Transmissao, p: &Painel) {
+        menu(r, |ui| {
+            let minha = t.id == MINHA;
+            ui.add(egui::Label::new(fraco(format!("{}: {}", t.quem, t.app))).truncate());
+            let ver = |sim| if minha { Evento::VerMinha(sim) } else { Evento::Assistir(t.id.clone(), sim) };
+            if !t.vendo {
+                if opcao_do_menu(ui, Icone::Sala, "Assistir") {
+                    self.abrir_transmissao(t, p);
+                }
+                return;
+            }
+            if !minha {
+                if opcao_do_menu(ui, if t.mudo { Icone::Som } else { Icone::Mudo }, if t.mudo { "Ouvir" } else { "Silenciar" }) {
+                    let _ = self.tx.send(Evento::Mudo(t.id.clone(), !t.mudo));
+                }
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    self.regua_do_volume(ui, t, 160.0);
+                });
+                ui.separator();
+            }
+            let varias = p.transmissoes.iter().filter(|t| t.vendo).chain(&p.minha).count() > 1;
+            let ampliada = self.ampliada.as_ref() == Some(&t.id);
+            if varias && opcao_do_menu(ui, Icone::Ampliar, if ampliada { "Mostrar todas" } else { "Ampliar esta" }) {
+                self.ampliada = (!ampliada).then(|| t.id.clone());
+                self.pagina = Pagina::Sala;
+            }
+            if opcao_do_menu(ui, Icone::Cheia, if self.tela_cheia { "Sair da tela cheia" } else { "Tela cheia" }) {
+                self.pagina = Pagina::Sala;
+                if !self.tela_cheia && varias {
+                    self.ampliada = Some(t.id.clone());
+                }
+                self.cheia(ui, !self.tela_cheia);
+            }
+            if self.cfg.clipes && opcao_do_menu(ui, Icone::Clipe, "Salvar os últimos 30 s") {
+                let _ = self.tx.send(if minha { Evento::Clipe(None) } else { Evento::ClipeDe(t.id.clone()) });
+            }
+            ui.separator();
+            if opcao_do_menu(ui, Icone::Fechar, "Parar de ver") {
+                let _ = self.tx.send(ver(false));
+            }
+            if minha {
+                let (icone, nome) = if p.pausada { (Icone::Retomar, "Retomar a transmissão") } else { (Icone::Pausar, "Pausar a transmissão") };
+                if opcao_do_menu(ui, icone, nome) {
+                    let _ = self.tx.send(Evento::Pausar(!p.pausada));
+                }
+                if opcao_do_menu(ui, Icone::Parar, "Parar de transmitir") {
+                    let _ = self.tx.send(Evento::Parar);
+                }
+            }
         });
     }
 
@@ -468,26 +558,40 @@ impl App {
         }
     }
 
-    /// Como os amigos nos veem. Na lateral estreita, abre ao clicar na inicial.
+    /// Como os amigos nos veem. O círculo abre o perfil; na lateral estreita, é
+    /// por ele que se muda também o nome.
     fn meu_nome(&mut self, ui: &mut Ui, larga: bool) {
-        if larga {
-            ui.label(fraco("Seu nome"));
-            self.campo_do_nome(ui, f32::INFINITY);
-            return;
-        }
-        let r = lamina(ui, &self.cfg.nome, false).interact(egui::Sense::click()).on_hover_text("Seu nome").on_hover_cursor(egui::CursorIcon::PointingHand);
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Mudar o seu nome"));
-        foco(ui, &r);
-        egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-            ui.label("Seu nome");
-            self.campo_do_nome(ui, 180.0);
+        ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            let (r, resp) = ui.allocate_exact_size(vec2(36.0, 44.0), Sense::click());
+            let nome = if larga { "Mudar a foto e a cor" } else { "Mudar o nome, a foto e a cor" };
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, nome));
+            self.rostos.pintar(ui, r.center(), 18.0, &self.cfg.nome, &self.meu_rosto());
+            if resp.hovered() || resp.has_focus() {
+                ui.painter().circle_filled(r.center(), 18.0, Color32::from_black_alpha(140));
+                icones::no_centro(ui.painter(), r.center(), 18.0, Icone::Ajustes, BRANCO);
+            }
+            foco(ui, &resp);
+            if resp.on_hover_text(nome).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.perfil = Some(Default::default());
+            }
+            if larga {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.label(fraco("Seu nome"));
+                    let cor = cor_do_nome(&self.meu_rosto());
+                    ui.visuals_mut().override_text_color = Some(cor);
+                    self.campo_do_nome(ui, f32::INFINITY);
+                });
+            }
         });
     }
 
     fn campo_do_nome(&mut self, ui: &mut Ui, largura: f32) {
         let r = ui.add(egui::TextEdit::singleline(&mut self.cfg.nome).char_limit(24).hint_text("Como quer aparecer?").desired_width(largura));
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Seu nome"));
-        self.editando_nome = r.has_focus();
+        // O mesmo campo pode estar na lateral e no perfil.
+        self.editando_nome |= r.has_focus();
     }
 
     /// O que estamos transmitindo e as ações da sala, sempre à mão.
@@ -528,6 +632,11 @@ impl App {
                         let (r, _) = ui.allocate_exact_size(vec2(74.0, 42.0), Sense::hover());
                         ui.painter().rect_filled(r, 4, Color32::BLACK);
                         egui::Image::new((f.id(), f.resolution_vec2())).paint_at(ui, encaixar(r, f.resolution_vec2()));
+                    }
+                    let eu = Transmissao { id: MINHA.into(), ..Default::default() };
+                    // Na estreita espremeria o texto; a página da sala já mostra.
+                    if !estreita {
+                        self.rostos.plateia(ui, &self.plateia_de(p, &eu), 13.0, 4, LATERAL);
                     }
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
@@ -604,9 +713,9 @@ impl App {
                 if !resto.is_empty() {
                     let tira = palco.with_min_y(palco.bottom() - 62.0);
                     palco.max.y = tira.top();
-                    self.outras(ui, tira, &resto);
+                    self.outras(ui, tira, &resto, p);
                 }
-                return self.palco(ui, palco, vendo);
+                return self.palco(ui, palco, vendo, p);
             }
             egui::ScrollArea::vertical().id_salt("rolagem").auto_shrink([false, false]).show(ui, |ui| {
                 Frame::new().inner_margin(Margin::symmetric(margem as i8, 22)).show(ui, |ui| {
@@ -637,10 +746,10 @@ impl App {
     }
 
     fn tem_faixas(&self, p: &Painel) -> bool {
-        p.aviso.is_some() || p.esperando.is_some() || p.sala.as_ref().is_some_and(|o| o.senha_errada) || self.cfg.pagina.trim() == "local" || matches!(*self.atualizacao.lock().unwrap(), Estado::Pronta(_) | Estado::Manual(_))
+        p.aviso.is_some() || p.esperando.is_some() || p.sala.as_ref().is_some_and(|o| o.senha_errada) || self.cfg.pagina.trim() == "local"
     }
 
-    /// Avisos e versão nova, no alto de qualquer página.
+    /// Avisos, no alto de qualquer página.
     fn faixas(&mut self, ui: &mut Ui, p: &Painel) {
         if let Some(a) = &p.aviso {
             faixa(ui, BRANCO, |ui| {
@@ -680,34 +789,55 @@ impl App {
         if self.cfg.pagina.trim() == "local" {
             aviso(ui, "Com a página \"local\", o link só abre neste computador. Apague o endereço em Ajustes, Avançado, para convidar amigos.");
         }
-        let e = self.atualizacao.lock().unwrap().clone();
-        if let Estado::Pronta(v) | Estado::Manual(v) = &e {
-            faixa(ui, ROXO_VIVO, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(forte(format!("Versão {v} disponível"), 15.5));
-                        if matches!(e, Estado::Manual(_)) {
-                            paragrafo(ui, "Esta cópia não se atualiza sozinha: baixe a nova versão e use-a no lugar desta.");
-                        }
-                        if matches!(e, Estado::Pronta(_)) {
-                            paragrafo(ui, if p.no_ar.is_some() { "Entra quando você fechar o app. Reiniciar agora interrompe a sua transmissão." } else { "Já baixada. Entra quando você fechar o app." });
-                        }
-                    });
-                    if matches!(e, Estado::Manual(_)) {
-                        if principal(ui, None, "Baixar").clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(atualizar::pagina_do_release()));
-                        }
-                    } else if principal(ui, None, "Reiniciar e atualizar").clicked() {
-                        self.reabrir.store(true, Ordering::Relaxed);
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                });
-            });
-        }
         if self.tem_faixas(p) && self.pagina != Pagina::Sala {
             ui.add_space(10.0);
         }
+    }
+
+    /// Versão nova: por cima do que estiver no alto, sem empurrar nada. O aviso
+    /// inteiro é o botão, e quem o fecha só volta a vê-lo na próxima.
+    fn aviso_de_versao(&mut self, ui: &mut Ui, area: Rect, p: &Painel) {
+        let e = self.atualizacao.lock().unwrap().clone();
+        let (v, manual) = match e {
+            Estado::Pronta(v) => (v, false),
+            Estado::Manual(v) => (v, true),
+            _ => return,
+        };
+        if self.versao_dispensada.as_ref() == Some(&v) {
+            return;
+        }
+        let confirmar = self.vai_reiniciar.is_some_and(|t| t.elapsed() < Duration::from_secs(8)) && p.no_ar.is_some();
+        let (t, detalhe) = match (manual, confirmar) {
+            (true, _) => ("Atualização disponível, clique para baixar", format!("Versão {v}. Use-a no lugar desta, que não se atualiza sozinha.")),
+            (_, true) => ("Clique de novo para reiniciar", "A sua transmissão vai parar.".into()),
+            _ => ("Atualização disponível, clique para reiniciar", format!("Versão {v}, já baixada.")),
+        };
+        let largura = (area.width() - 16.0).min(460.0);
+        let onde = egui::pos2((area.center().x - largura / 2.0).round(), ui.ctx().content_rect().top());
+        egui::Area::new(egui::Id::unique("versao")).order(egui::Order::Middle).fixed_pos(onde).show(ui.ctx(), |ui| {
+            let (r, resp) = ui.allocate_exact_size(vec2(largura, 52.0), Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t));
+            let canto = egui::CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 };
+            ui.painter().add(egui::Shadow { offset: [0, 3], blur: 14, spread: 0, color: Color32::from_black_alpha(150) }.as_shape(r, canto));
+            ui.painter().rect_filled(r, canto, if resp.hovered() { ROXO_VIVO } else { ROXO });
+            cortado(ui, r.min + vec2(16.0, 6.0), r.width() - 64.0, t, fonte_forte(16.0), BRANCO);
+            cortado(ui, r.min + vec2(16.0, 28.0), r.width() - 64.0, &detalhe, egui::FontId::proportional(13.5), Color32::from_rgb(0xe6, 0xd6, 0xee));
+            foco(ui, &resp);
+            let x = Rect::from_center_size(egui::pos2(r.right() - 28.0, r.center().y), vec2(36.0, 34.0));
+            let mut lado = ui.new_child(egui::UiBuilder::new().max_rect(x).id_salt("dispensar"));
+            if so_icone(&mut lado, Icone::Fechar, "Agora não. Entra quando você fechar o app", false).clicked() {
+                self.versao_dispensada = Some(v);
+            } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                if manual {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(atualizar::pagina_do_release()));
+                } else if p.no_ar.is_some() && !confirmar {
+                    self.vai_reiniciar = Some(Instant::now());
+                } else {
+                    self.reabrir.store(true, Ordering::Relaxed);
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        });
     }
 
     /// Sala sem nenhum vídeo aberto: o que dá para ver e o que dá para fazer.
@@ -721,18 +851,31 @@ impl App {
             for linha in p.transmissoes.chunks(colunas) {
                 ui.horizontal(|ui| {
                     for t in linha {
-                        Frame::new().fill(CARVAO).corner_radius(CANTO).inner_margin(Margin::same(16)).show(ui, |ui| {
-                            ui.set_width(l - 32.0);
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 2.0;
-                                ui.add(egui::Label::new(forte(&t.quem, 18.0)).truncate());
-                                ui.add(egui::Label::new(egui::RichText::new(t.problema.as_deref().unwrap_or(&t.app)).color(CINZA)).truncate());
-                                ui.add_space(12.0);
-                                if principal(ui, Some(Icone::Sala), "Assistir").clicked() {
-                                    let _ = self.tx.send(Evento::Assistir(t.id.clone(), true));
-                                }
+                        let r = ui.scope_builder(egui::UiBuilder::new().id_salt(&t.id).sense(Sense::click()), |ui| {
+                            // Texto que se pode selecionar ficaria com o botão direito.
+                            ui.style_mut().interaction.selectable_labels = false;
+                            Frame::new().fill(CARVAO).corner_radius(CANTO).inner_margin(Margin::same(16)).show(ui, |ui| {
+                                ui.set_width(l - 32.0);
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 12.0;
+                                    ui.horizontal(|ui| {
+                                        self.rostos.mostrar(ui, 22.0, &t.quem, &t.rosto);
+                                        ui.vertical(|ui| {
+                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                            ui.add(egui::Label::new(forte(&t.quem, 18.0).color(cor_do_nome(&t.rosto))).truncate());
+                                            ui.add(egui::Label::new(egui::RichText::new(t.problema.as_deref().unwrap_or(&t.app)).color(CINZA)).truncate());
+                                        });
+                                    });
+                                    ui.horizontal(|ui| {
+                                        if principal(ui, Some(Icone::Sala), "Assistir").clicked() {
+                                            let _ = self.tx.send(Evento::Assistir(t.id.clone(), true));
+                                        }
+                                        self.rostos.plateia(ui, &self.plateia_de(p, t), 13.0, 4, CARVAO);
+                                    });
+                                });
                             });
                         });
+                        self.menu_da_transmissao(&r.response, t, p);
                     }
                 });
             }
@@ -763,6 +906,11 @@ impl App {
             ui.add(egui::Label::new(forte(t, 27.0)).wrap());
             ui.add(egui::Label::new(egui::RichText::new(x).color(CINZA)).wrap());
             if no_ar {
+                let quem = self.plateia_de(p, &Transmissao { id: MINHA.into(), ..Default::default() });
+                if !quem.is_empty() {
+                    ui.add_space(8.0);
+                    self.rostos.plateia(ui, &quem, 18.0, 8, PRETO);
+                }
                 ui.add_space(8.0);
                 if secundario(ui, Some(Icone::Olho), "Ver o que os amigos veem").clicked() {
                     self.ver_minha(true);
@@ -772,15 +920,19 @@ impl App {
     }
 
     /// Transmissões que ainda não abrimos, numa tira sob os vídeos.
-    fn outras(&mut self, ui: &mut Ui, area: Rect, resto: &[&Transmissao]) {
+    fn outras(&mut self, ui: &mut Ui, area: Rect, resto: &[&Transmissao], p: &Painel) {
         ui.painter().rect_filled(area, 0, PRETO);
         ui.scope_builder(egui::UiBuilder::new().max_rect(area.shrink2(vec2(12.0, 10.0))).id_salt("outras"), |ui| {
             egui::ScrollArea::horizontal().id_salt("tira").show(ui, |ui| {
                 ui.allocate_ui_with_layout(vec2(ui.available_width(), 42.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.label(fraco("Também ao vivo:"));
                     for t in resto {
-                        ui.label(forte(&t.quem, 15.0));
-                        ui.label(fraco(t.problema.as_deref().unwrap_or(&t.app)));
+                        let r = self.rostos.mostrar(ui, 15.0, &t.quem, &t.rosto);
+                        let nome = ui.add(egui::Label::new(forte(&t.quem, 15.0).color(cor_do_nome(&t.rosto))).selectable(false));
+                        let app = ui.add(egui::Label::new(fraco(t.problema.as_deref().unwrap_or(&t.app))).selectable(false));
+                        let r = ui.interact((r | nome | app).rect, ui.scope_id().with(("outra", &t.id)), Sense::click());
+                        self.menu_da_transmissao(&r, t, p);
+                        self.rostos.plateia(ui, &self.plateia_de(p, t), 11.0, 3, PRETO);
                         if secundario(ui, Some(Icone::Sala), "Assistir").clicked() {
                             let _ = self.tx.send(Evento::Assistir(t.id.clone(), true));
                         }
@@ -791,7 +943,7 @@ impl App {
         });
     }
 
-    fn palco(&mut self, ui: &mut egui::Ui, area: egui::Rect, vendo: &[&Transmissao]) {
+    fn palco(&mut self, ui: &mut egui::Ui, area: egui::Rect, vendo: &[&Transmissao], p: &Painel) {
         ui.painter().rect_filled(area, 0, Color32::BLACK);
         let andou = ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO || i.pointer.any_down());
         if andou || ui.memory(|m| m.focused().is_some()) {
@@ -826,12 +978,28 @@ impl App {
             let ponteiro = ui.rect_contains_pointer(r);
             let sentido = if modo == Modo::Livre { Sense::click_and_drag() } else { Sense::click() };
             let fundo = ui.interact(r, egui::Id::unique(("fonte", &t.id)), sentido);
+            self.menu_da_transmissao(&fundo, t, p);
             if let Some(i) = &t.imagem {
                 palco::desenhar(ui, r, &t.id, i, &self.pintor);
             }
             if let Some(x) = t.problema.as_deref().or((!t.ligada).then_some("Conectando")) {
-                let g = ui.painter().layout(x.into(), egui::FontId::proportional(15.5), CINZA, (r.width() - 40.0).max(60.0));
-                ui.painter().galley(r.center() - g.size() / 2.0, g, CINZA);
+                let x = match t.tentativa {
+                    0 | 1 => x.to_string(),
+                    n => format!("Tentando conectar, {n}ª tentativa\n{}.{}", com_maiuscula(x), if x.contains("bloqueou") { " Insistir costuma resolver." } else { "" }),
+                };
+                let g = ui.painter().layout_job(egui::text::LayoutJob { halign: egui::Align::Center, ..egui::text::LayoutJob::simple(x, egui::FontId::proportional(15.5), CINZA, (r.width() - 40.0).max(60.0)) });
+                let (alto, cancelar) = (g.size().y, vec2(110.0, 34.0));
+                // Pequena demais, cancela-se pelo botão direito.
+                let cabe = t.vendo && !t.ligada && t.id != MINHA && r.width() > 200.0 && r.height() > alto + 130.0;
+                let topo = r.center().y - (alto + if cabe { cancelar.y + 14.0 } else { 0.0 }) / 2.0;
+                ui.painter().galley(egui::pos2(r.center().x, topo), g, CINZA);
+                if cabe {
+                    let onde = Rect::from_min_size(egui::pos2(r.center().x - cancelar.x / 2.0, topo + alto + 14.0), cancelar);
+                    let mut meio = ui.new_child(egui::UiBuilder::new().max_rect(onde).id_salt(("cancelar", &t.id)).layout(egui::Layout::top_down(egui::Align::Center)));
+                    if secundario(&mut meio, None, "Cancelar").clicked() {
+                        let _ = self.tx.send(Evento::Assistir(t.id.clone(), false));
+                    }
+                }
             }
             if t.pausada && t.problema.is_none() {
                 let g = ui.painter().layout_no_wrap("Pausada".into(), fonte_forte(17.0), BRANCO);
@@ -870,7 +1038,7 @@ impl App {
                     }
                 }
             } else if acordado && (ponteiro || !t.ligada || ui.memory(|m| m.focused().is_some())) {
-                self.controles(ui, r, t);
+                self.controles(ui, r, t, p);
             }
         }
         let mut mudou = trocar.is_some();
@@ -927,20 +1095,23 @@ impl App {
         }
     }
 
-    fn controles(&mut self, ui: &mut Ui, r: Rect, t: &Transmissao) {
+    fn controles(&mut self, ui: &mut Ui, r: Rect, t: &Transmissao, p: &Painel) {
         let (estreita, minha) = (r.width() < 520.0, t.id == MINHA);
         let altura = if estreita { 84.0 } else { 50.0 };
         let faixa = r.with_min_y(r.bottom() - altura);
         ui.painter().rect_filled(faixa, 0, Color32::from_black_alpha(205));
         ui.scope_builder(egui::UiBuilder::new().max_rect(faixa.shrink2(vec2(12.0, 8.0))).id_salt(("controles", &t.id)), |ui| {
-            let clipe = self.painel.lock().unwrap().clipe.clone();
+            let (rostos, plateia, rosto) = (std::mem::take(&mut self.rostos), self.plateia_de(p, t), if minha { self.meu_rosto() } else { t.rosto.clone() });
+            let nome = if minha { self.cfg.nome.clone() } else { t.quem.clone() };
             let titulo = |ui: &mut Ui| {
                 ui.horizontal(|ui| {
                     // Em tela cheia a barra de baixo não está à vista.
-                    if noticia_do_clipe(ui, clipe.as_ref()) {
+                    if noticia_do_clipe(ui, p.clipe.as_ref()) {
                         return;
                     }
-                    ui.label(forte(&t.quem, 15.5));
+                    rostos.mostrar(ui, 13.0, &nome, &rosto);
+                    ui.label(forte(&t.quem, 15.5).color(cor_do_nome(&rosto)));
+                    rostos.plateia(ui, &plateia, 11.0, 5, Color32::from_rgb(0x14, 0x12, 0x18));
                     ui.add(egui::Label::new(egui::RichText::new(&t.app).color(CINZA)).truncate());
                 });
             };
@@ -972,31 +1143,42 @@ impl App {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), titulo);
                 }
             });
+            self.rostos = rostos;
         });
     }
 
+    /// O valor e a régua, que nos controles vêm da direita para a esquerda.
+    fn regua_do_volume(&mut self, ui: &mut Ui, t: &Transmissao, largura: f32) {
+        let mut v = (t.volume * 100.0) as f32;
+        let texto = if t.mudo { "mudo".into() } else { format!("{v:.0}%") };
+        ui.add_sized([42.0, 18.0], egui::Label::new(egui::RichText::new(texto).small().color(if v > 100.0 && !t.mudo { LILAS } else { BRANCO })));
+        ui.spacing_mut().slider_width = largura;
+        let s = ui.add(egui::Slider::new(&mut v, 0.0..=300.0).step_by(5.0).trailing_fill(true).show_value(false));
+        s.widget_info(|| egui::WidgetInfo::slider(true, v as f64, format!("Volume de {}", t.quem)));
+        if s.double_clicked() {
+            v = 100.0;
+        }
+        if s.changed() || s.double_clicked() {
+            let _ = self.tx.send(Evento::Volume(t.id.clone(), v as f64 / 100.0));
+        }
+    }
+
     fn volume(&mut self, ui: &mut Ui, t: &Transmissao, estreita: bool) {
-                ui.add_space(6.0);
-                let mut v = (t.volume * 100.0) as f32;
-                let texto = if t.mudo { "mudo".into() } else { format!("{v:.0}%") };
-                ui.add_sized([42.0, 18.0], egui::Label::new(egui::RichText::new(texto).small().color(if v > 100.0 && !t.mudo { LILAS } else { BRANCO })));
-                ui.spacing_mut().slider_width = if estreita { 70.0 } else { 110.0 };
-                let s = ui.add(egui::Slider::new(&mut v, 0.0..=300.0).step_by(5.0).trailing_fill(true).show_value(false));
-                s.widget_info(|| egui::WidgetInfo::slider(true, v as f64, format!("Volume de {}", t.quem)));
-                if s.double_clicked() {
-                    v = 100.0;
-                }
-                if s.changed() || s.double_clicked() {
-                    let _ = self.tx.send(Evento::Volume(t.id.clone(), v as f64 / 100.0));
-                }
-                let (icone, nome) = if t.mudo { (Icone::Mudo, "Ouvir") } else { (Icone::Som, "Silenciar") };
-                if so_icone(ui, icone, nome, t.mudo).clicked() {
-                    let _ = self.tx.send(Evento::Mudo(t.id.clone(), !t.mudo));
-                }
+        ui.add_space(6.0);
+        self.regua_do_volume(ui, t, if estreita { 70.0 } else { 110.0 });
+        let (icone, nome) = if t.mudo { (Icone::Mudo, "Ouvir") } else { (Icone::Som, "Silenciar") };
+        if so_icone(ui, icone, nome, t.mudo).clicked() {
+            let _ = self.tx.send(Evento::Mudo(t.id.clone(), !t.mudo));
+        }
     }
 }
 
 /// Quanto a imagem demora de lá até aqui, no canto do vídeo.
+fn com_maiuscula(t: &str) -> String {
+    let mut c = t.chars();
+    c.next().map(|p| p.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
 fn latencia(ui: &mut Ui, r: Rect, t: &Transmissao) {
     let l = t.medidor.as_ref().and_then(|m| m.ler());
     let texto = l.map_or("– ms".into(), |l| format!("{:.0} ms", l.total()));

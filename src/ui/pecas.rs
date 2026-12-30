@@ -164,16 +164,30 @@ pub fn abas<T: PartialEq + Copy>(ui: &mut Ui, atual: &mut T, opcoes: &[(T, Icone
     });
 }
 
-/// Lâmina com a inicial da pessoa. Cheia: assiste a nós. Vazada: está na sala.
-pub fn lamina(ui: &mut Ui, nome: &str, cheia: bool) -> Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(36.0, 24.0), Sense::hover());
-    let d = 9.0;
-    let forma = vec![r.left_top() + vec2(d, 0.0), r.right_top(), r.right_bottom() - vec2(d, 0.0), r.left_bottom()];
-    let (fundo, letra) = if cheia { (BRANCO, PRETO) } else { (CARVAO, LILAS) };
-    ui.painter().add(egui::Shape::convex_polygon(forma, fundo, Stroke::new(1.5, if cheia { BRANCO } else { LILAS })));
-    let inicial = nome.trim().chars().next().unwrap_or('?').to_uppercase().to_string();
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, inicial, fonte_forte(13.5), letra);
-    resp
+/// Menu do botão direito. Só fecha ao clicar fora ou numa opção, para o volume
+/// poder ser arrastado.
+pub fn menu(r: &Response, conteudo: impl FnOnce(&mut Ui)) {
+    egui::Popup::context_menu(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        ui.set_width(236.0);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        conteudo(ui);
+    });
+}
+
+/// Uma linha de `menu`. Escolher fecha o menu.
+pub fn opcao_do_menu(ui: &mut Ui, icone: Icone, t: &str) -> bool {
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, t));
+    if resp.hovered() || resp.has_focus() {
+        ui.painter().rect_filled(r, CANTO, ROXO);
+    }
+    icones::no_centro(ui.painter(), egui::pos2(r.left() + 18.0, r.center().y), 17.0, icone, BRANCO);
+    ui.painter().text(egui::pos2(r.left() + 36.0, r.center().y), Align2::LEFT_CENTER, t, egui::FontId::proportional(15.0), BRANCO);
+    let sim = resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+    if sim {
+        ui.close();
+    }
+    sim
 }
 
 /// Faixa no alto do conteúdo. O que não é escolha da pessoa vai com contorno claro.

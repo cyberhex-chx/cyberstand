@@ -308,6 +308,9 @@ jobs:
       - name: Sala com senha
         if: matrix.parte == 'pagina'
         run: node testes/senha.mjs "$(command -v google-chrome)" squashfs-root/AppRun
+      - name: Avatares, plateia e conexão bloqueada
+        if: matrix.parte == 'pagina'
+        run: node testes/avatar.mjs "$(command -v google-chrome)" squashfs-root/AppRun
       - name: Baixar o app para o sistema de quem vê a página
         if: matrix.parte == 'pagina'
         run: node testes/baixar.mjs "$(command -v google-chrome)"

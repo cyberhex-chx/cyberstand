@@ -426,6 +426,179 @@ fn quem_esta_ao_vivo_aparece_na_lateral_e_abre_com_um_clique() {
     }
 }
 
+fn botao_direito(h: &mut Harness<'static, App>, onde: egui::Pos2) {
+    h.hover_at(onde);
+    h.run_steps(1);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos: onde, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() });
+        h.run_steps(1);
+    }
+    h.run_steps(3);
+}
+
+fn opcao(h: &mut Harness<'static, App>, nome: &str) {
+    h.get_by_role_and_label(egui::accesskit::Role::MenuItem, nome).click();
+    h.run_steps(4);
+}
+
+fn avatar(cor: [u8; 3]) -> Arc<Retrato> {
+    Arc::new(crate::retrato::de_teste(cor))
+}
+
+/// Bia e Caio transmitem; todos menos Edu assistem a Bia.
+fn com_plateia() -> Painel {
+    let (bia, duda) = (avatar([40, 120, 90]), avatar([150, 70, 40]));
+    let p = |id: &str, av: &str, cor, vendo: &[&str]| Pessoa { id: id.into(), nome: id.into(), rosto: crate::retrato::Rosto { avatar: av.into(), cor }, vendo: vendo.iter().map(|x| x.to_string()).collect(), ..Default::default() };
+    let pessoas = vec![p("Ana", "", Some([0xff, 0xa0, 0x5c]), &["Bia"]), p("Bia", &bia.hash, Some([0x7f, 0xd8, 0x8a]), &[]), p("Caio", "", None, &["Bia"]), p("Duda", &duda.hash, Some([0x20, 0x20, 0xa0]), &["Bia", "Caio"]), p("Edu", "", None, &[])];
+    let t = |id: &str, vendo| Transmissao { ligada: vendo, rosto: pessoas.iter().find(|x| x.nome == id).unwrap().rosto.clone(), ..fonte(id, id, vendo) };
+    Painel { sinal_ok: true, sala: na_do_amigo(), transmissoes: vec![t("Bia", true), t("Caio", false)], avatares: [bia, duda].map(|a| (a.hash.clone(), a)).into(), pessoas, ..Default::default() }
+}
+
+#[test]
+fn se_ve_quem_assiste_a_cada_transmissao() {
+    let (a, _rx) = app(com_plateia());
+    let mut h = janela([1120.0, 720.0], a);
+    assert_eq!(h.query_all_by_label("Assistindo: Ana, Caio, Duda e você").count(), 1, "na lateral, sem mexer no vídeo");
+    h.hover_at(egui::pos2(700.0, 300.0));
+    h.run_steps(4);
+    assert_eq!(h.query_all_by_label("Assistindo: Ana, Caio, Duda e você").count(), 2, "na lateral e nos controles");
+    assert_eq!(h.query_all_by_label("Assistindo: Duda").count(), 2, "na lateral e na tira de baixo");
+    h.state().painel.lock().unwrap().transmissoes.iter_mut().for_each(|t| t.vendo = false);
+    h.run_steps(4);
+    assert_eq!(h.query_all_by_label("Assistindo: Ana, Caio e Duda").count(), 2, "na lateral e no cartão");
+    // Quem transmite vê a própria plateia na barra.
+    let (a, _rx) = app(Painel { pessoas: vec![Pessoa { assistindo: true, id: "x".into(), nome: "Leo".into(), ..Default::default() }], ..transmitindo() });
+    let h = janela([1120.0, 720.0], a);
+    assert!(h.query_all_by_label("Assistindo: Leo").count() >= 1);
+}
+
+#[test]
+fn botao_direito_numa_transmissao() {
+    let (a, rx) = app(com_plateia());
+    let mut h = janela([1120.0, 720.0], a);
+    let video = egui::pos2(700.0, 300.0);
+    botao_direito(&mut h, video);
+    opcao(&mut h, "Silenciar");
+    assert!(rx.try_iter().any(|e| matches!(e, Evento::Mudo(i, true) if i == "Bia")));
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::MenuItem, "Silenciar").is_none(), "escolher fecha o menu");
+    botao_direito(&mut h, video);
+    opcao(&mut h, "Parar de ver");
+    assert!(rx.try_iter().any(|e| matches!(e, Evento::Assistir(i, false) if i == "Bia")));
+    let lateral = h.get_by_label("Assistir Caio, ao vivo: Elden Ring").rect().left_center() + vec2(60.0, 0.0);
+    botao_direito(&mut h, lateral);
+    assert!(rx.try_recv().is_err(), "abrir o menu não assiste");
+    opcao(&mut h, "Assistir");
+    assert!(rx.try_iter().any(|e| matches!(e, Evento::Assistir(i, true) if i == "Caio")));
+    // Os cartões, com nenhuma aberta.
+    h.state().painel.lock().unwrap().transmissoes.iter_mut().for_each(|t| t.vendo = false);
+    h.run_steps(4);
+    let cartao = h.get_all_by_role_and_label(Button, "Assistir").last().unwrap().rect().left_top() + vec2(90.0, -30.0);
+    botao_direito(&mut h, cartao);
+    opcao(&mut h, "Assistir");
+    assert!(rx.try_iter().any(|e| matches!(e, Evento::Assistir(i, true) if i == "Caio")));
+}
+
+#[test]
+fn botao_direito_numa_sala() {
+    let (mut a, rx) = app(Painel::default());
+    let s = a.cfg.criar_sala("Filmes", "abacate");
+    a.pagina = Pagina::Ajustes;
+    let mut h = janela([1120.0, 900.0], a);
+    let na_lateral = h.get_by_label("Entrar na sala Filmes").rect().center();
+    botao_direito(&mut h, na_lateral);
+    h.get_by_role_and_label(egui::accesskit::Role::MenuItem, "Copiar só o código").click();
+    let mut copiou = false;
+    for _ in 0..4 {
+        h.step();
+        copiou |= h.output().platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(t) if *t == s));
+    }
+    assert!(copiou && rx.try_recv().is_err());
+    botao_direito(&mut h, na_lateral);
+    opcao(&mut h, "Mudar nome ou senha");
+    assert!(h.state().pagina == Pagina::Salas && h.state().edicao.as_ref().is_some_and(|e| e.certeza.is_none() && e.senha == "abacate"));
+    // Na página, sobre o nome; apagar ainda pede confirmação.
+    let onde = h.get_all_by_label("Filmes").map(|n| n.rect()).max_by(|a, b| a.left().total_cmp(&b.left())).unwrap().center();
+    botao_direito(&mut h, onde);
+    opcao(&mut h, "Apagar a sala…");
+    assert_eq!(h.state().cfg.salas.len(), 1);
+    clicar(&mut h, "Apagar para sempre");
+    assert!(h.state().cfg.salas.is_empty());
+}
+
+#[test]
+fn foto_se_recorta_e_vai_para_a_sala_com_a_cor() {
+    for tam in [1120.0, 420.0] {
+        let (mut a, rx) = app(Painel::default());
+        (a.cfg.nome, a.nome_avisado) = ("Ana".into(), "Ana".into());
+        let mut h = janela([tam, 760.0], a);
+        clicar(&mut h, if tam > 860.0 { "Mudar a foto e a cor" } else { "Mudar o nome, a foto e a cor" });
+        // Vermelha à esquerda e azul à direita.
+        let foto = image::RgbImage::from_fn(800, 400, |x, _| image::Rgb(if x < 400 { [220, 20, 20] } else { [20, 20, 220] }));
+        let ctx = h.ctx.clone();
+        h.state_mut().perfil.as_mut().unwrap().recortar(&ctx, foto.into());
+        h.run_steps(4);
+        // O quadrado começa no meio; arrasta-se até a ponta direita.
+        let meio = h.get_by_label("Tamanho do recorte").rect().center() - vec2(0.0, 200.0);
+        arrastar(&mut h, meio, meio + vec2(300.0, 0.0));
+        clicar(&mut h, "Usar esta foto");
+        let Ok(Evento::Rosto(Some(r), None)) = rx.try_recv() else { panic!() };
+        assert!(r.rgb.chunks(3).all(|p| p[2] > 190 && p[0] < 60), "só a metade azul");
+        assert_eq!(h.state().cfg.avatar, r.em_base64());
+        h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Verde").click();
+        h.run_steps(4);
+        assert!(matches!(rx.try_recv(), Ok(Evento::Rosto(Some(_), Some([0x7f, 0xd8, 0x8a])))));
+        clicar(&mut h, "Outra cor");
+        let barra = h.get_by_role_and_label(egui::accesskit::Role::Slider, "Tom").rect();
+        // Arrastar passa por muitas cores; a sala só sabe da última.
+        arrastar(&mut h, barra.left_center() + vec2(9.0, 0.0), barra.center());
+        let cores: Vec<_> = rx.try_iter().filter_map(|e| if let Evento::Rosto(_, c) = e { c } else { None }).collect();
+        assert!(cores.len() == 1 && cores[0][1] > 240 && cores[0][2] > 240, "{cores:?}");
+        clicar(&mut h, "Tirar a foto");
+        assert!(matches!(rx.try_recv(), Ok(Evento::Rosto(None, Some(_)))) && h.state().cfg.avatar.is_empty());
+        clicar(&mut h, "Pronto");
+        assert!(h.state().perfil.is_none() && rx.try_recv().is_err());
+    }
+}
+
+#[test]
+fn versao_nova_flutua_no_topo_sem_empurrar_nada() {
+    let nome = "Atualização disponível, clique para reiniciar";
+    let (mut a, _rx) = app(transmitindo());
+    a.pagina = Pagina::Ajustes;
+    let mut h = janela([1120.0, 720.0], a);
+    let titulo = |h: &Harness<'static, App>| h.get_all_by_label("Ajustes").map(|n| n.rect()).max_by(|a, b| a.left().total_cmp(&b.left())).unwrap();
+    let antes = titulo(&h);
+    *h.state().atualizacao.lock().unwrap() = Estado::Pronta("9.0.0".into());
+    h.run_steps(4);
+    assert_eq!(titulo(&h), antes);
+    assert_eq!(h.get_by_label(nome).rect().top(), 0.0);
+    // Com gente assistindo, um clique só não derruba a transmissão.
+    clicar(&mut h, nome);
+    assert!(!h.state().reabrir.load(Ordering::Relaxed));
+    clicar(&mut h, "Clique de novo para reiniciar");
+    assert!(h.state().reabrir.load(Ordering::Relaxed));
+    clicar(&mut h, "Agora não. Entra quando você fechar o app");
+    assert!(h.query_by_label(nome).is_none() && h.query_by_label("Clique de novo para reiniciar").is_none());
+    *h.state().atualizacao.lock().unwrap() = Estado::Pronta("9.0.1".into());
+    h.run_steps(4);
+    clicar(&mut h, "Clique de novo para reiniciar");
+}
+
+fn insistindo() -> Painel {
+    let problema = Some("a rede de um de vocês bloqueou a conexão direta".into());
+    Painel { sinal_ok: true, transmissoes: vec![Transmissao { tentativa: 3, problema, ..fonte("b", "Bia", true) }], ..Default::default() }
+}
+
+#[test]
+fn conexao_que_insiste_se_cancela() {
+    for tam in [[1120.0, 720.0], [520.0, 760.0]] {
+        let (a, rx) = app(insistindo());
+        let mut h = janela(tam, a);
+        clicar(&mut h, "Cancelar");
+        assert!(rx.try_iter().any(|e| matches!(e, Evento::Assistir(i, false) if i == "b")));
+    }
+}
+
 fn arrastar(h: &mut Harness<'static, App>, de: egui::Pos2, ate: egui::Pos2) {
     h.hover_at(de);
     h.run_steps(1);
@@ -623,7 +796,7 @@ fn foto(ctx: &egui::Context, l: usize, a: usize, n: usize) -> egui::TextureHandl
 #[test]
 fn imagens() {
     let Some(pasta) = std::env::var_os("ARQ_IMAGENS") else { return };
-    let pes = |n: &str, a| Pessoa { id: n.into(), nome: n.into(), assistindo: a, medicao: Medicao { perda: 0.002, rtt_ms: 24.0 } };
+    let pes = |n: &str, a| Pessoa { id: n.into(), nome: n.into(), assistindo: a, medicao: Medicao { perda: 0.002, rtt_ms: 24.0 }, ..Default::default() };
     let gente = vec![pes("Bia", true), pes("Caio", true), pes("Duda", false)];
     let parado = Painel { sinal_ok: true, ..Default::default() };
     let ao_vivo = Painel {
@@ -645,6 +818,8 @@ fn imagens() {
         ("no-ar", ao_vivo.clone(), Sala, false, g),
         ("escolher", Painel { transmissoes: vec![fonte("Bia", "Bia", false), fonte("Caio", "Caio", false)], ..visita.clone() }, Sala, false, g),
         ("vendo", vendo.clone(), Sala, false, g),
+        ("insistindo", insistindo(), Sala, false, g),
+        ("p-insistindo", insistindo(), Sala, false, p),
         ("destaque", tres.clone(), Sala, false, g),
         ("livre", tres, Sala, false, g),
         ("janelas", parado.clone(), Sala, true, g),
@@ -669,6 +844,17 @@ fn imagens() {
         ("canto", ao_vivo.clone(), Sala, false, g),
         ("pausada", Painel { pausada: true, transmissoes: vec![Transmissao { pausada: true, ..ligada("Bia") }], ..ao_vivo.clone() }, Sala, false, g),
         ("minha", Painel { minha: Some(Transmissao { ligada: true, ..fonte(MINHA, "Você", true) }), ..ao_vivo.clone() }, Sala, false, g),
+        ("plateia", com_plateia(), Sala, false, g),
+        ("plateia-cartoes", { let mut p = com_plateia(); p.transmissoes.iter_mut().for_each(|t| t.vendo = false); p }, Sala, false, g),
+        ("p-plateia", com_plateia(), Sala, false, p),
+        ("menu", com_plateia(), Sala, false, g),
+        ("menu-sala", visita.clone(), Salas, false, [1120.0, 900.0]),
+        ("perfil", com_plateia(), Sala, false, g),
+        ("perfil-cor", com_plateia(), Sala, false, g),
+        ("recorte", com_plateia(), Sala, false, g),
+        ("p-recorte", com_plateia(), Sala, false, p),
+        ("versao", com_plateia(), Sala, false, g),
+        ("p-versao", ao_vivo.clone(), Sala, false, p),
         ("p-sala", ao_vivo, Sala, false, p),
         ("p-janelas", parado.clone(), Sala, true, p),
         ("p-vendo", vendo, Sala, false, p),
@@ -704,7 +890,11 @@ fn imagens() {
             "pede-senha" => a.convite = Some(salas::Convite { link: LINK.into(), senha: String::new(), falta_senha: true }),
             _ => {}
         }
-        if nome == "faixas" {
+        if nome.contains("plateia") || nome.contains("perfil") || nome.contains("recorte") || nome.contains("menu") {
+            (a.cfg.nome, a.cfg.cor, a.cor_avisada) = ("Leo".into(), Some([0xc1, 0x8a, 0xe0]), Some([0xc1, 0x8a, 0xe0]));
+            a.meu_avatar = Some(avatar([90, 50, 150]));
+        }
+        if nome == "faixas" || nome.contains("versao") {
             *a.atualizacao.lock().unwrap() = Estado::Pronta("9.0.0".into());
         }
         let mut h = com(Harness::builder().with_size(tam).wgpu(), a);
@@ -746,6 +936,20 @@ fn imagens() {
             (c.oferta, c.cameras) = (oferta(), vec![camera()]);
             c.oferta.programas[1].pid = u32::MAX - 1;
             c.aberto = Some(if nome == "canto" { mesa::Aberto::Camera } else { mesa::Aberto::Som });
+        }
+        if nome.contains("perfil") || nome.contains("recorte") {
+            let mut e = Perfil::default();
+            if nome.contains("recorte") {
+                e.recortar(&ctx, image::RgbImage::from_fn(1600, 900, |x, y| image::Rgb([(x / 8) as u8, (y / 5) as u8, if (x / 100 + y / 100) % 2 == 0 { 90 } else { 160 }])).into());
+            }
+            h.state_mut().perfil = Some(e);
+        }
+        if nome == "perfil-cor" {
+            h.run_steps(4);
+            clicar(&mut h, "Outra cor");
+        }
+        if nome.starts_with("menu") {
+            botao_direito(&mut h, egui::pos2(700.0, if nome == "menu" { 250.0 } else { 520.0 }));
         }
         h.run_steps(12);
         h.render().unwrap().save(std::path::Path::new(&pasta).join(format!("{nome}.png"))).unwrap();

@@ -41,6 +41,9 @@ pub(super) struct Edicao {
 enum Pedido {
     Ir(String),
     Sair,
+    Copiar(String),
+    /// Abre a edição na página das salas, venha de onde vier.
+    Abrir(Edicao),
     Editar(String),
     Esquecer(String),
 }
@@ -246,15 +249,50 @@ impl App {
                     pedido = Some(Pedido::Sair);
                 }
             }
+            pedido = self.menu_da_sala(&resp, g, aqui, p.no_ar.is_some()).or(pedido);
             if resp.on_hover_text(&titulo).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 pedido = Some(Pedido::Ir(g.endereco()));
             }
         }
-        self.atender(pedido);
+        self.atender(ui.ctx(), pedido);
     }
 
-    fn atender(&mut self, pedido: Option<Pedido>) {
+    /// Botão direito numa sala, na lateral ou na página.
+    fn menu_da_sala(&self, r: &egui::Response, g: &Guardada, aqui: bool, no_ar: bool) -> Option<Pedido> {
+        let mut pedido = None;
+        let editar = |certeza| Pedido::Abrir(Edicao { segredo: g.segredo.clone(), nome: g.nome.clone(), senha: g.senha.clone(), certeza });
+        menu(r, |ui| {
+            ui.add(egui::Label::new(fraco(g.titulo())).truncate());
+            if opcao_do_menu(ui, Icone::Sala, if aqui { "Ver a sala" } else { "Entrar" }) {
+                pedido = Some(Pedido::Ir(g.endereco()));
+            }
+            if opcao_do_menu(ui, Icone::Link, if g.senha.is_empty() { "Copiar o link" } else { "Copiar o link, sem a senha" }) {
+                pedido = Some(Pedido::Copiar(self.cfg.link_de(self.porta, &g.segredo)));
+            }
+            if opcao_do_menu(ui, Icone::Chave, "Copiar só o código") {
+                pedido = Some(Pedido::Copiar(g.segredo.clone()));
+            }
+            ui.separator();
+            if g.minha && opcao_do_menu(ui, Icone::Ajustes, "Mudar nome ou senha") {
+                pedido = Some(editar(None));
+            }
+            if aqui && opcao_do_menu(ui, Icone::Sair, if no_ar { "Sair e parar de transmitir" } else { "Sair da sala" }) {
+                pedido = Some(Pedido::Sair);
+            }
+            if opcao_do_menu(ui, Icone::Lixeira, if g.minha { "Apagar a sala…" } else { "Tirar da lista…" }) {
+                pedido = Some(editar(Some(Certeza::Apagar)));
+            }
+        });
+        pedido
+    }
+
+    fn atender(&mut self, ctx: &egui::Context, pedido: Option<Pedido>) {
         match pedido {
+            Some(Pedido::Copiar(t)) => ctx.copy_text(t),
+            Some(Pedido::Abrir(e)) => {
+                self.edicao = Some(e);
+                self.pagina = Pagina::Salas;
+            }
             Some(Pedido::Ir(l)) => {
                 self.ir_para(&l);
             }
@@ -291,7 +329,10 @@ impl App {
         for g in self.cfg.salas.clone() {
             let aqui = p.sala.as_ref().is_some_and(|o| o.segredo == g.segredo);
             let titulo = g.titulo();
-            faixa(ui, if aqui { LILAS } else { CARVAO }, |ui| {
+            let cartao = ui.scope_builder(egui::UiBuilder::new().id_salt(&g.segredo).sense(Sense::click()), |ui| {
+                // Texto que se pode selecionar ficaria com o botão direito.
+                ui.style_mut().interaction.selectable_labels = false;
+                faixa(ui, if aqui { LILAS } else { CARVAO }, |ui| {
                 ui.allocate_ui_with_layout(vec2(ui.available_width(), 42.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if g.minha {
                         let aberta = self.edicao.as_ref().is_some_and(|e| e.segredo == g.segredo);
@@ -325,9 +366,11 @@ impl App {
                 if self.edicao.as_ref().is_some_and(|e| e.segredo == g.segredo) {
                     self.editar(ui, &g, aqui);
                 }
+                });
             });
+            pedido = self.menu_da_sala(&cartao.response, &g, aqui, p.no_ar.is_some()).or(pedido);
         }
-        self.atender(pedido);
+        self.atender(ui.ctx(), pedido);
     }
 
     fn criar(&mut self, ui: &mut Ui) {

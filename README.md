@@ -71,6 +71,12 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
   criou a sala, ou quem já o ouviu (`certa`), prova que a senha confere.
 - **Presença:** cada abertura do app ganha um id. O campo `c` das mensagens diz que
   dois ids são a mesma cópia, e o antigo sai na hora.
+- **Rostos:** cada um anuncia o resumo (SHA-256) da foto e a cor. Quem não tem a
+  foto a pede uma vez, e só aceita um JPEG de 256×256, de até 64 KB, que bata com o
+  resumo (`src/retrato.rs`). Quem transmite conta às páginas quem o assiste.
+- **Rede que bloqueia:** quem assiste insiste até conectar ou cancelar, com portas
+  novas a cada 15 s no máximo. O registro dos dois lados diz como terminou:
+  "conectou com 4 tentativas, em 38 s" ou "cancelada pela pessoa depois de…".
 - **Latência:** quem transmite conta a demora da captura e a ida e volta; quem
   assiste compara os relógios pelos relatórios RTCP (`src/latencia.rs`). A imagem
   de teste traz a hora desenhada, e com ela os testes conferem a conta.

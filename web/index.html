@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <!-- Só o script desta página roda. O teste `pagina_so_roda_o_proprio_script` diz o hash novo quando ele muda. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-d3VsOD5a894KUV/aTDkA4gboeWK8+k0keqi1dlTaFx4='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Tf5hSYmG87r05tW0Ghr6vXD0Em8kgMOOkOjQosbTD2w='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
 <title>cyberstand.</title>
 <meta name="theme-color" content="#702090">
 <meta name="description" content="Entre na sala e assista ao vivo pelo navegador, sem instalar nada.">
@@ -50,8 +50,40 @@ form{display:flex;gap:.6rem;flex-wrap:wrap}
 input:not([type=range]){background:var(--carvao);border:1px solid #766e82;border-radius:2px;padding:.6rem .85rem;width:15rem;max-width:100%}
 input::placeholder{color:var(--cinza)}
 #gente{display:flex;align-items:center;gap:.8rem;color:var(--cinza)}
-#laminas{display:flex;gap:5px}
-#laminas i{width:20px;height:14px;background:var(--branco);clip-path:polygon(30% 0,100% 0,70% 100%,0 100%)}
+/* Cada pessoa é um círculo: a foto, ou a inicial do nome, com a cor dela na borda. */
+.rosto{--t:28px;position:relative;display:inline-grid;place-items:center;flex:none;width:var(--t);height:var(--t);border-radius:50%;overflow:hidden;border:0 solid;color:#fff;font:700 calc(var(--t)*.52)/1 Saira,system-ui,sans-serif;user-select:none}
+.rosto.comcor{border-width:max(1.5px,calc(var(--t)*.065))}
+.rosto img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.rosto.vazio{background:var(--grafite)}
+.plateia{display:inline-flex;align-items:center;flex:none;padding:2px}
+.plateia .rosto{box-shadow:0 0 0 2px var(--fundo,#0a080d)}.plateia .rosto+.rosto{margin-left:calc(var(--t)*-.25)}
+.plateia small{margin-left:.35rem;color:#d2cdd9;font-weight:700}
+.lista .plateia{--fundo:var(--grafite)}
+#eu,#meu{padding:0;background:none;clip-path:none;border-radius:50%;line-height:0;flex:none}
+#eu:hover,#meu:hover{background:none;box-shadow:0 0 0 3px var(--lilas)}#eu:focus-visible,#meu:focus-visible{box-shadow:0 0 0 3px #fff}
+#eu .rosto{--t:46px}
+#menu{position:fixed;z-index:9;min-width:12rem;max-width:calc(100vw - 1rem);padding:.35rem;background:var(--grafite);border-radius:6px;box-shadow:0 6px 24px #000a;display:flex;flex-direction:column}
+#menu button{background:none;clip-path:none;border-radius:4px;text-align:left;font-weight:500;padding:.55rem .8rem}
+#menu button:hover,#menu button:focus{background:var(--roxo);outline:0;box-shadow:none}
+dialog{width:min(26rem,calc(100vw - 2rem));max-height:calc(100dvh - 2rem);overflow:auto;padding:1.4rem;border:0;border-radius:6px;background:var(--carvao);color:var(--branco)}
+dialog::backdrop{background:#000b}
+dialog h2{margin:0 0 1rem;font-size:1.35rem}dialog p{margin:.7rem 0;color:var(--cinza)}dialog .erro{color:#ff9aa0}
+.linha{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin-top:1rem}.linha .rosto{--t:72px}.linha b{font-size:1.15rem;overflow-wrap:anywhere}
+.outro{background:#3a3344}.outro:hover{background:#4a4256}
+#cores{display:flex;flex-wrap:wrap;gap:.5rem}
+#cores button{width:32px;height:32px;padding:0;border-radius:50%;clip-path:none}#cores button[aria-checked=true]{box-shadow:0 0 0 3px var(--carvao),0 0 0 6px #fff}
+#cores button:focus-visible{outline:3px solid var(--lilas);outline-offset:3px}
+#cores .nenhuma{background:linear-gradient(135deg,transparent 46%,#ff7f86 46% 54%,transparent 54%),var(--grafite)}
+#outracor{display:flex;align-items:center;gap:.6rem;margin-top:1rem}#outracor input{width:3.4rem;height:2.2rem;padding:2px}
+/* A folga em volta deixa pegar os cantos quando encostam na borda da foto. */
+#area{position:relative;margin:0 auto;padding:14px;background:var(--preto);overflow:hidden;touch-action:none;width:max-content;line-height:0;user-select:none}
+#quadrado{position:absolute;margin:14px;box-shadow:0 0 0 9999px #000a;outline:2px solid #fff;cursor:move;touch-action:none}
+#quadrado:focus-visible{outline:3px solid var(--lilas)}
+#quadrado::before{content:'';position:absolute;inset:0;border-radius:50%;border:1px dashed #fffb}
+#quadrado i{position:absolute;width:28px;height:28px;margin:-14px;touch-action:none}#quadrado i::after{content:'';position:absolute;inset:7px;background:#fff;border-radius:2px}
+#quadrado i:nth-child(1){left:0;top:0;cursor:nwse-resize}#quadrado i:nth-child(2){left:100%;top:0;cursor:nesw-resize}
+#quadrado i:nth-child(3){left:0;top:100%;cursor:nesw-resize}#quadrado i:nth-child(4){left:100%;top:100%;cursor:nwse-resize}
+#recorte label{display:flex;align-items:center;gap:.8rem;margin-top:1rem}#recorte input{flex:1}
 #rodape{position:relative;color:var(--cinza);font-size:.9rem;margin:0}
 #transmitir{margin-top:1rem}#tela:not([hidden])~#minha{width:min(15rem,60vw)}
 #minha{position:fixed;z-index:4;right:.6rem;top:.6rem;width:min(20rem,calc(100vw - 1.2rem));padding:.5rem;background:var(--carvao);border-radius:4px;font-size:.85rem}
@@ -64,13 +96,14 @@ input::placeholder{color:var(--cinza)}
 .fonte.destaque{inset:0!important;width:100%!important;height:100%!important;z-index:2}
 .livre .fonte{touch-action:none}.fonte.arrastada{opacity:.45}.fonte.alvo::after{content:'';position:absolute;inset:0;border:3px solid var(--lilas)}
 .mini{cursor:pointer}.mini:hover::after,.mini:focus-visible::after{content:'';position:absolute;inset:0;border:2px solid var(--lilas)}
-.mini .barra{padding:1rem .6rem .4rem;opacity:1!important;font-size:.85rem}.mini .barra>:not(.titulo),.mini .numeros{display:none}
+.mini .barra{padding:1rem .6rem .4rem;opacity:1!important;font-size:.85rem}.mini .barra>:not(.titulo):not(.plateia):not(.dono),.mini .numeros{display:none}
 .divisoria{position:absolute;z-index:1;touch-action:none}.divisoria::before{content:'';position:absolute;inset:-4px}.divisoria:hover,.divisoria.pega{background:var(--lilas)}
 #arranjos{position:absolute;z-index:3;top:.6rem;right:.6rem;display:flex;gap:.3rem;padding:.3rem;border-radius:4px;background:#000c;transition:opacity .25s}
 #arranjos button{background:none;padding:.35rem .7rem;font-size:.85rem}#arranjos button:hover,#arranjos button[aria-pressed=true]{background:var(--roxo)}
 .quieto #arranjos:not(:focus-within){opacity:0}
 video{width:100%;height:100%;object-fit:contain;display:block}
 .pausada{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);margin:0;padding:.5rem 1rem;border-radius:6px;background:rgba(0,0,0,.8);font-weight:700;pointer-events:none}
+.recado p{margin:0 0 1rem;white-space:pre-line}.recado button{justify-self:center}.mini .recado button{display:none}
 .recado{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:var(--cinza);padding:1rem}
 .barra{position:absolute;inset:auto 0 0;display:flex;gap:.8rem;align-items:center;padding:3rem 1rem .8rem;background:linear-gradient(transparent,#000d);transition:opacity .25s}
 .quieto .barra{opacity:0}.quieto{cursor:none}.fonte:focus-within .barra{opacity:1}
@@ -89,6 +122,7 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
 .lista button:hover{background:var(--roxo)}
 .lista span{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.3;font-weight:450}
 .lista span>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lista .rosto{flex:none;display:inline-grid;line-height:1;font-weight:700}.dono{display:flex}
 .lista small{color:#d2cdd9}
 #mais{display:flex;gap:.6rem;align-items:center;padding:.5rem 1rem;background:var(--carvao);overflow-x:auto}
 #mais .lista{flex-direction:row;margin:0;max-height:none;overflow:visible}
@@ -101,7 +135,7 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
 @media(max-height:520px){#mago{opacity:.35}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .estreita .numeros,.estreita .nivel{display:none}.estreita input[type=range]{width:4.5rem}.estreita .barra{gap:.4rem}.estreita .barra button{padding:.35rem .6rem;font-size:.85rem}
-@media(max-width:480px){.fonte:not(.mini) .barra{flex-wrap:wrap}.fonte:not(.mini) .titulo{width:100%}.estreita .barra button{flex:1;padding:.55rem .4rem}}
+@media(max-width:480px){.fonte:not(.mini) .barra{flex-wrap:wrap}.fonte:not(.mini) .titulo{flex:1}.estreita .barra button{flex:1;padding:.55rem .4rem}}
 </style>
 </head>
 <body>
@@ -112,6 +146,7 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
     <h1 id="titulo">Quem está chegando?</h1>
     <p id="detalhe">Digite seu nome para entrar na sala.</p>
     <form id="entrar">
+      <button type="button" id="eu" title="Sua foto e cor" aria-label="Sua foto e cor"></button>
       <input id="nome" maxlength="24" autocomplete="nickname" autocorrect="off" spellcheck="false" placeholder="Seu nome" aria-label="Seu nome" required>
       <input id="senha" type="password" maxlength="64" autocomplete="off" placeholder="Senha da sala" aria-label="Senha da sala" hidden>
       <button>Entrar</button>
@@ -124,7 +159,7 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
     </div>
     <div id="escolha" class="lista" hidden></div>
     <button id="transmitir" hidden>Transmitir câmera</button>
-    <div id="gente" hidden><span id="laminas" aria-hidden="true"></span><span id="quantos"></span></div>
+    <div id="gente" hidden><button id="meu" title="Sua foto e cor" aria-label="Sua foto e cor"></button><span id="rostos" class="plateia"></span><span id="quantos"></span></div>
   </div>
   <p id="rodape">Um projeto da cyberhex.</p>
 </main>
@@ -140,17 +175,37 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
 </div>
 <div id="minha" hidden>
   <video playsinline autoplay muted></video>
-  <p role="status"></p>
+  <p role="status"></p><span class="plateia"></span>
   <div><button id="virar">Virar</button><button id="microfone" aria-pressed="false">Ligar microfone</button><button id="parar">Parar</button></div>
 </div>
+<dialog id="perfil" aria-labelledby="perfiltitulo">
+  <h2 id="perfiltitulo">Sua foto e cor</h2>
+  <div id="escolhas">
+    <div class="linha" id="previa"></div>
+    <div class="linha"><button id="escolher">Escolher uma foto</button><button id="tirar" class="outro">Tirar a foto</button></div>
+    <p>Cor do seu nome e da borda</p>
+    <div id="cores" role="radiogroup" aria-label="Cor do nome e da borda"></div>
+    <label id="outracor"><input type="color" id="cor" value="#c18ae0">Outra cor</label>
+    <div class="linha"><button id="pronto">Pronto</button></div>
+  </div>
+  <div id="recorte" hidden>
+    <div id="area"><canvas></canvas><div id="quadrado" tabindex="0" role="group" aria-label="Parte da foto que aparece. Mova com as setas"><i></i><i></i><i></i><i></i></div></div>
+    <label>Tamanho<input type="range" id="tamanho" min="0" max="100" aria-label="Tamanho do recorte"></label>
+    <div class="linha"><button id="usar">Usar esta foto</button><button id="desistir" class="outro">Cancelar</button></div>
+  </div>
+  <p id="perfilerro" class="erro" role="alert" hidden></p>
+  <input type="file" id="arquivo" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
+</dialog>
 <datalist id="marcas"><option value="100"></option></datalist>
 <template id="molde">
   <div class="fonte">
     <video playsinline autoplay></video>
-    <p class="recado">Conectando</p>
+    <div class="recado"><p>Conectando</p><button class="outro">Cancelar</button></div>
     <p class="pausada" hidden>Pausada</p>
     <div class="barra">
+      <span class="dono"></span>
       <div class="titulo"><b></b><span class="numeros"></span></div>
+      <span class="plateia"></span>
       <button class="mudo" aria-pressed="false">Silenciar</button>
       <label class="controle"><span class="nivel">100%</span><input type="range" min="0" max="300" step="5" value="100" list="marcas"></label>
       <button class="ampliar" aria-pressed="false">Ampliar</button>
@@ -214,11 +269,102 @@ const brokers = partes.slice(1).filter(p => p.startsWith('b=')).map(p => p.slice
 const guardaSenha = 'senha:' + segredo;
 let senha = '', nomeSala = '', entendi = false, dono = false, estranho = 0;
 
+const guardado = (k, v) => { try { if (v === undefined) return localStorage[k]; localStorage[k] = v; } catch {} };
+
+/* Rostos: foto e cor de cada pessoa, com as mesmas regras do app (src/retrato.rs
+   e src/ui/rosto.rs). A sala anuncia só o resumo da foto; ela se pede uma vez. */
+const LADO = 256, FOTO_MAX = 65536, PLATEIA_MAX = 64;
+const FUNDOS = ['702090', '3d4f9e', '1f6b75', '8a2f5c', '8a4b1f', '3f6b35'];
+const CORES = {c18ae0: 'Lilás', '8aa8ff': 'Azul', '5cd0d6': 'Turquesa', '7fd88a': 'Verde', f2d05c: 'Amarelo', ffa05c: 'Laranja', ff7f86: 'Vermelho', ff8fc8: 'Rosa'};
+const umHash = h => /^[0-9a-f]{32}$/.test(h) ? h : '', umaCor = c => /^[0-9a-f]{6}$/.test(c) ? c : '', texto = (t, n) => String(t ?? '').slice(0, n);
+const luz = c => c.map(x => (x /= 255) <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4).reduce((s, x, i) => s + x * [.2126, .7152, .0722][i], 0);
+/* Clareia só o que falta para o nome se ler. */
+function legivel(cor) {
+  const c = cor.match(/../g).map(x => parseInt(x, 16)), fundo = luz([0x2b, 0x26, 0x33]) + .05;
+  for (let n = 0; n <= 20; n++) { const m = c.map(x => x + Math.floor((255 - x) * n / 20)); if ((luz(m) + .05) / fundo >= 4.5) return `rgb(${m})`; }
+  return '#fff';
+}
+const minha = {av: '', img: '', cor: umaCor(guardado('cor'))}, fotos = new Map(), pedidas = new Map(), mandadas = new Map();
+const foto = h => !h ? '' : h === minha.av ? minha.img : fotos.get(h) || '';
+const bytesDe = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+async function resumo(b) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', b)).slice(0, 16)].map(x => x.toString(16).padStart(2, '0')).join(''); }
+/* Lê as medidas sem decodificar: um arquivo pequeno pode pedir uma imagem enorme. */
+function medidas(b) {
+  if (b[0] !== 255 || b[1] !== 216) return null;
+  for (let i = 2; i + 8 < b.length && b[i] === 255; i += 2 + (b[i + 2] << 8 | b[i + 3])) {
+    const m = b[i + 1];
+    if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) return [b[i + 7] << 8 | b[i + 8], b[i + 5] << 8 | b[i + 6]];
+  }
+  return null;
+}
+async function conferir(img) {
+  if (typeof img !== 'string' || img.length > FOTO_MAX * 4 / 3 + 4) return '';
+  const b = bytesDe(img), m = medidas(b);
+  return b.length <= FOTO_MAX && m?.[0] === LADO && m[1] === LADO ? resumo(b) : '';
+}
+const carregada = (async () => { try { const i = guardado('avatar') || '', h = i && await conferir(i); if (h) Object.assign(minha, {av: h, img: i}); } catch {} })();
+/* Os que a sala anuncia, e a quem pedir cada um. */
+function anunciadas() {
+  const r = new Map();
+  for (const [id, p] of camera.plateia) if (p.av) r.set(p.av, () => camera.falar(id, {t: 'avatar?', av: p.av}));
+  for (const f of fontes.values()) if (f.id !== UNICA) for (const h of [f.av, ...f.vendo.map(q => q.av)]) if (h) r.set(h, () => enviar({t: 'avatar?', a: f.id, av: h}));
+  return r;
+}
+function pedirFotos() {
+  const usadas = anunciadas(), agora = Date.now(); let n = 0;
+  for (const h of fotos.keys()) if (!usadas.has(h)) fotos.delete(h);
+  for (const [h, t] of pedidas) if (agora - t > 6000) pedidas.delete(h);
+  for (const [h, pedir] of usadas) if (!foto(h) && !pedidas.has(h) && n++ < 8) { pedidas.set(h, agora); pedir(); }
+}
+/* A resposta vai para a sala toda, então não se repete a cada pedido. */
+function mandarFoto(m, canal, falar) {
+  const h = umHash(m.av), img = foto(h), q = canal + h;
+  if (!img || Date.now() - (mandadas.get(q) || 0) < 4000) return;
+  mandadas.set(q, Date.now()); if (mandadas.size > 200) mandadas.clear();
+  return falar({t: 'avatar', av: h, img});
+}
+async function receberFoto(m) {
+  const h = umHash(m.av);
+  if (!h || foto(h) || !anunciadas().has(h) || await conferir(m.img).catch(() => '') !== h) return;
+  fotos.set(h, m.img); desenhar(); if (camera.video) camera.mostrar();
+}
+function rosto(quem, av, cor, tamanho) {
+  const e = document.createElement('span'), n = texto(quem, 40).trim(), letras = [...n], img = foto(av);
+  e.className = 'rosto'; if (tamanho) e.style.setProperty('--t', tamanho + 'px');
+  if (cor) { e.classList.add('comcor'); e.style.borderColor = legivel(cor); }
+  e.style.backgroundColor = '#' + FUNDOS[letras.reduce((s, c) => s + c.codePointAt(0), 0) % FUNDOS.length];
+  if (img) { const i = new Image(); i.alt = ''; i.draggable = false; i.src = 'data:image/jpeg;base64,' + img; e.append(i); }
+  else e.textContent = (letras[0] || '?').toUpperCase();
+  e.setAttribute('aria-hidden', 'true');
+  return e;
+}
+const meuRosto = tamanho => rosto(nome || $('nome').value, minha.av, minha.cor, tamanho);
+const juntar = l => l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1];
+/* Quem assiste, em círculos sobrepostos; os nomes aparecem ao parar o ponteiro. */
+function plateia(alvo, quem, tamanho, cabem = 5) {
+  const outros = quem.filter(q => q.id !== eu), todos = outros.length < quem.length ? [...outros, {n: nome, av: minha.av, cor: minha.cor, eu: true}] : outros;
+  const chave = JSON.stringify([tamanho, cabem, todos.map(q => [q.n, q.av, q.cor, !!foto(q.av)])]);
+  if (alvo.dataset.chave === chave) return;
+  alvo.dataset.chave = chave;
+  alvo.replaceChildren(...todos.slice(0, cabem).map(q => rosto(q.n, q.av, q.cor, tamanho)));
+  if (todos.length > cabem) alvo.append(Object.assign(document.createElement('small'), {textContent: '+' + (todos.length - cabem)}));
+  alvo.hidden = !todos.length;
+  if (todos.length) { alvo.title = 'Assistindo: ' + juntar(todos.map(q => q.eu ? 'você' : q.n)); alvo.setAttribute('role', 'img'); alvo.setAttribute('aria-label', alvo.title); }
+}
+const umaPlateia = l => (Array.isArray(l) ? l : []).slice(0, PLATEIA_MAX).map(q => ({id: texto(q?.id, 64), n: texto(q?.n, 24) || 'Alguém', av: umHash(q?.av), cor: umaCor(q?.cor)}));
+
 /* O mago apaga quando não há sala para entrar. */
 function dizer(t, d, apagado = false) { $('titulo').textContent = t; $('detalhe').textContent = d; $('espera').classList.toggle('apagado', apagado); if (apagado) lugares(0); }
 function lugares(n) {
   $('gente').hidden = !n;
-  $('laminas').innerHTML = '<i></i>'.repeat(Math.min(n, 12));
+  $('meu').replaceChildren(meuRosto(34));
+  // Da página só se conhece quem transmite e quem assiste; os demais são só contados.
+  const gente = new Map();
+  for (const f of fontes.values()) { if (f.quem) gente.set(f.id, [f.quem, f.av, f.cor]); for (const q of f.vendo) gente.set(q.id, [q.n, q.av, q.cor]); }
+  gente.delete(eu);
+  const nomes = [...gente.values()].slice(0, 11), vazios = Math.max(0, Math.min(n - 1, 11) - nomes.length);
+  $('rostos').replaceChildren(...nomes.map(q => rosto(...q, 34)), ...Array.from({length: vazios}, () => { const e = document.createElement('span'); e.className = 'rosto vazio'; e.style.setProperty('--t', '34px'); return e; }));
+  $('rostos').hidden = !nomes.length && !vazios; $('rostos').title = juntar(nomes.map(q => q[0]));
   $('quantos').textContent = n === 1 ? 'Só você na sala' : `${n} pessoas na sala`;
 }
 
@@ -233,7 +379,7 @@ async function preparar() {
   const s = !senha ? b : new Uint8Array(await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt: new Uint8Array([...enc.encode('cyberstand senha 1'), ...b]), iterations: 600000}, await crypto.subtle.importKey('raw', enc.encode(senha), 'PBKDF2', false, ['deriveBits']), 256));
   chave = await crypto.subtle.importKey('raw', await h('chave:', s), 'AES-GCM', false, ['encrypt', 'decrypt']);
   const sala = [...(await h('topico:', b)).slice(0, 16)].map(x => x.toString(16).padStart(2, '0')).join('');
-  await lembrarCopia(); await novoEu();
+  await lembrarCopia(); await novoEu(); await carregada;
   canais = [`arq1/${sala}/e`, `arq1/${sala}/h`];
   linhas = (brokers.length ? brokers : PADRAO).map(u => new Mqtt(u, ...canais, b => ler(b, tratar), () => oi()));
   $('transmitir').hidden = !noAndroid;
@@ -296,12 +442,10 @@ function ler(b, tratar) {
 
 /* Cada pessoa transmitindo na sala é uma Fonte, com conexão, imagem e volume
    próprios. Só abrimos conexão com as que a pessoa escolheu ver. */
-const fontes = new Map(), SUMIU = 35000;
+const fontes = new Map(), SUMIU = 35000, PRAZO = 15000;
 /* Antes da 0.3 só havia uma transmissão por sala, sem identificação. */
 const UNICA = 'unica';
-const oi = () => enviar({t: 'oi', nome, c: copia, ver: [...fontes.values()].filter(f => f.quero).map(f => f.id)});
-const guardado = (k, v) => { try { if (v === undefined) return localStorage[k]; localStorage[k] = v; } catch {} };
-
+const oi = () => enviar({t: 'oi', nome, c: copia, av: minha.av, cor: minha.cor, ver: [...fontes.values()].filter(f => f.quero).map(f => f.id)});
 /* O <video> só vai até 100%. Acima disso o som passa por um amplificador do
    Web Audio, com um limitador no fim para não estourar nos picos do jogo. */
 let ctx = null;
@@ -318,15 +462,17 @@ function amplificador(ctx, origem) {
 
 class Fonte {
   constructor(id) {
-    Object.assign(this, {id, quem: '', app: null, quero: undefined, visto: 0, chegada: performance.now(), andou: 0, pc: null, sessao: 0, espera: [], ice: [], som: null, mudo: false, antes: {}, demoras: [], voltas: [], captura: null, latencia: null});
+    Object.assign(this, {id, quem: '', av: '', cor: '', vendo: [], app: null, quero: undefined, visto: 0, chegada: performance.now(), andou: 0, pc: null, sessao: 0, espera: [], ice: [], som: null, mudo: false, antes: {}, demoras: [], voltas: [], captura: null, latencia: null, tentativas: 0, falhou: false, pedido: Date.now()});
     const e = this.el = document.importNode($('molde').content.firstElementChild, true), q = c => e.querySelector(c);
     this.v = q('video'); this.faixa = q('input');
     this.faixa.oninput = () => { this.mudo = false; this.aplicarVolume(); guardado('volume:' + this.quem, this.faixa.value); };
     q('.controle').ondblclick = () => { this.faixa.value = 100; this.faixa.oninput(); };
     q('.mudo').onclick = () => { this.mudo = !this.mudo; this.aplicarVolume(); };
+    q('.recado button').onclick = () => this.ver(false);
     q('.fechar').onclick = () => { this.ver(false); };
     q('.ampliar').onclick = () => this.ampliar();
     q('.cheia').onclick = () => alternar(e);
+    e.oncontextmenu = c => abrirMenu(c, this.opcoes());
     this.v.ondblclick = () => { if (!e.classList.contains('mini')) alternar(e); };
     mexer(this);
   }
@@ -335,18 +481,46 @@ class Fonte {
     this.visto = Date.now();
     if (m.t !== 'sala') return;
     if (this.quem !== (m.quem || '')) { this.quem = m.quem || ''; this.faixa.value = guardado('volume:' + this.quem) || 100; this.aplicarVolume(); }
+    if (!this.app) this.pedido = Date.now();
     this.app = m.no_ar || null;
+    this.av = umHash(m.av); this.cor = umaCor(m.cor); this.vendo = umaPlateia(m.vendo);
     this.el.querySelector('.pausada').hidden = !m.pausa;
     this.ice = m.stun ? [{urls: 'stun:' + m.stun}] : [];
     const t = /^(turns?):\/\/([^:]*):([^@]*)@(.+)$/.exec(m.turn || '');
     if (t) this.ice.push({urls: `${t[1]}:${t[4]}`, username: decodeURIComponent(t[2]), credential: decodeURIComponent(t[3])});
-    this.el.querySelector('b').textContent = this.nome;
     this.faixa.setAttribute('aria-label', 'Volume de ' + this.nome);
   }
   get nome() { return this.quem ? `${this.quem}: ${this.app || ''}` : this.app || ''; }
-  recado(t) { const r = this.el.querySelector('.recado'); r.textContent = t; r.hidden = !t; }
+  /* Só refaz o que mudou, para não perder o ponteiro parado em cima. */
+  pintar() {
+    const b = this.el.querySelector('b'), d = this.el.querySelector('.dono'), chave = JSON.stringify([this.quem, this.app, this.av, this.cor, !!foto(this.av)]);
+    if (d.dataset.chave !== chave) {
+      d.dataset.chave = chave; d.replaceChildren(...(this.quem ? [rosto(this.quem, this.av, this.cor, 34)] : []));
+      const q = document.createElement('span'); q.textContent = this.quem; if (this.cor) q.style.color = legivel(this.cor);
+      b.replaceChildren(...(this.quem ? [q, ': ' + (this.app || '')] : [this.app || '']));
+    }
+    plateia(this.el.querySelector('.plateia'), this.vendo, 26, 5);
+  }
+  opcoes() {
+    const v = this.v, mini = this.el.classList.contains('mini');
+    return [[this.mudo ? 'Ouvir' : 'Silenciar', () => this.el.querySelector('.mudo').click()],
+      this.faixa.value !== '100' && ['Volume em 100%', () => { this.faixa.value = 100; this.faixa.oninput(); }],
+      mini ? ['Destacar', () => this.el.click()] : [this.el.classList.contains('destaque') ? 'Voltar ao tamanho normal' : 'Ampliar', () => this.ampliar()],
+      [document.fullscreenElement ? 'Sair da tela cheia' : 'Tela cheia', () => alternar(this.el)],
+      document.pictureInPictureEnabled && this.ligada && ['Janela flutuante', () => v.requestPictureInPicture().catch(() => {})],
+      ['Parar de ver', () => this.ver(false)], ['Sua foto e cor', abrirPerfil]];
+  }
+  recado(t) { const r = this.el.querySelector('.recado'); r.firstElementChild.textContent = t; r.hidden = !t; }
+  /* Insiste até conectar ou a pessoa cancelar: cada tentativa abre portas novas, e
+     uma rede que bloqueou a anterior muitas vezes deixa passar a seguinte. */
+  conectando() { this.recado(this.tentativas < 2 ? 'Conectando' : `Tentando conectar, ${this.tentativas}ª tentativa\nA rede de um de vocês bloqueou a conexão direta. Insistir costuma resolver.`); }
+  insistir() {
+    if (!chave || !this.quero || !this.app || this.ligada || Date.now() - this.pedido < (this.pc ? PRAZO : this.falhou ? 1500 : PRAZO)) return;
+    if (!this.pc && !this.falhou && this.id !== UNICA) { this.pedido = Date.now(); return enviar({t: 'refazer', a: this.id}); }
+    this.recomecar();
+  }
   ver(sim) {
-    this.quero = sim; this.recado('Conectando');
+    this.quero = sim; this.tentativas = 0; this.falhou = false; this.pedido = Date.now(); this.recado('Conectando');
     if (!sim) { this.desligar(); this.el.classList.remove('destaque'); }
     oi(); desenhar();
   }
@@ -357,7 +531,7 @@ class Fonte {
   }
   desligar() { this.demoras = []; this.voltas = []; this.captura = this.latencia = null; if (this.pc) { this.pc.onconnectionstatechange = null; this.pc.close(); this.pc = null; } this.espera = []; this.antes = {}; }
   recomecar() {
-    this.desligar(); this.recado('Conectando');
+    this.desligar(); this.conectando(); this.falhou = false; this.pedido = Date.now();
     if (this.id === UNICA) novoEu().then(oi); else enviar({t: 'refazer', a: this.id, s: this.sessao});
   }
   responder(m) { return enviar(this.id === UNICA ? m : {...m, a: this.id, s: this.sessao}); }
@@ -368,7 +542,7 @@ class Fonte {
   }
   async atender(m) {
     if (!this.quero) return;
-    const espera = m.s === undefined ? this.espera : []; this.desligar(); this.sessao = m.s; this.andou = Date.now();
+    const espera = m.s === undefined ? this.espera : []; this.desligar(); this.sessao = m.s; this.andou = this.pedido = Date.now(); this.falhou = false; this.tentativas++; this.conectando();
     const p = this.pc = new RTCPeerConnection({iceServers: this.ice, bundlePolicy: 'max-bundle'});
     const midia = new MediaStream(); this.v.srcObject = midia;
     p.ontrack = e => {
@@ -382,11 +556,9 @@ class Fonte {
     p.onicecandidate = e => e.candidate && e.candidate.candidate && this.responder({t: 'ice', m: e.candidate.sdpMLineIndex, c: e.candidate.candidate});
     p.onconnectionstatechange = () => {
       if (p !== this.pc) return;
-      if (p.connectionState === 'connected') { this.recado(''); desenhar(); this.tocar(); }
+      if (p.connectionState === 'connected') { this.tentativas = 0; this.recado(''); desenhar(); this.tocar(); }
       if (p.connectionState === 'failed') {
-        this.desligar();
-        this.recado('Não deu para conectar direto: a sua rede ou a de quem transmite bloqueia conexões P2P. Nova tentativa em instantes.');
-        setTimeout(() => { if (this.quero && !this.pc) this.recomecar(); }, 5000);
+        this.desligar(); this.falhou = true; this.pedido = Date.now();
       }
     };
     await p.setRemoteDescription({type: 'offer', sdp: m.sdp});
@@ -491,13 +663,15 @@ async function tratar(m) {
     else if (!f.app && f.quero !== undefined) { f.quero = undefined; f.desligar(); f.el.classList.remove('destaque'); oi(); }
     else if (f.quero && f.app && !f.pc) oi();
   }
+  else if (m.t === 'avatar?') return mandarFoto(m, 'h', enviar);
+  else if (m.t === 'avatar') return receberFoto(m);
   else if (m.t === 'abriu') { if (id === UNICA && f && !f.ligada) f.recomecar(); else oi(); }
   else if (m.t === 'cheia') {
     if (f) { f.quero = false; lotadas.add(id); }
     else dizer('Sala cheia', 'Todos os lugares estão ocupados. Você entra assim que alguém sair.', true);
   }
   else if (m.t === 'fechou') { if (id !== UNICA) partiram.add(id); if (f) fechar(f); }
-  else if (m.t === 'caiu') { if (f) { f.desligar(); if (id === UNICA) f.recomecar(); else if (f.quero) { f.recado('Conectando'); oi(); } } }
+  else if (m.t === 'caiu') { if (f) { f.desligar(); if (id === UNICA) f.recomecar(); else if (f.quero) { f.conectando(); f.pedido = Date.now(); oi(); } } }
   else if (m.t === 'rede') { if (f?.pc && m.captura >= 0) f.captura = m.captura; return; }
   else if (m.t === 'oferta') { if (f) await f.atender(m); return; }
   else if (m.t === 'ice') { if (f) await f.gelo(m); return; }
@@ -509,8 +683,10 @@ let pessoas = 0;
 function botoes(alvo, lista) {
   alvo.replaceChildren(...lista.map(f => {
     const b = document.createElement('button'), s = document.createElement('span'), n = document.createElement('b'), a = document.createElement('small');
-    n.textContent = f.quem || f.app; a.textContent = lotadas.has(f.id) ? 'lugares ocupados' : f.quem ? f.app : '';
-    s.append(n, a); b.append(s, 'Assistir'); b.onclick = () => { lotadas.delete(f.id); f.ver(true); };
+    const p = document.createElement('i'); p.className = 'plateia'; plateia(p, f.vendo, 24, 4);
+    n.textContent = f.quem || f.app; if (f.quem && f.cor) n.style.color = legivel(f.cor); a.textContent = lotadas.has(f.id) ? 'lugares ocupados' : f.quem ? f.app : '';
+    s.append(n, a); b.append(...(f.quem ? [rosto(f.quem, f.av, f.cor, 34)] : []), s, p, 'Assistir'); b.onclick = () => { lotadas.delete(f.id); f.ver(true); };
+    b.oncontextmenu = c => abrirMenu(c, [['Assistir', b.onclick], ['Sua foto e cor', abrirPerfil]]);
     return b;
   }));
   alvo.hidden = !lista.length;
@@ -521,8 +697,9 @@ function desenhar() {
   const vendo = noAr.filter(f => f.quero), resto = noAr.filter(f => !f.quero);
   for (const f of fontes.values()) if (!vendo.includes(f)) f.el.remove();
   for (const f of vendo) if (!f.el.isConnected) { $('grade').append(f.el); if (f.v.srcObject) f.tocar(); }
+  for (const f of vendo) f.pintar();
   // Só mexe nos botões quando mudam, para não roubar o foco do teclado.
-  const agora = JSON.stringify([vendo.length > 0, resto.map(f => [f.id, f.nome, lotadas.has(f.id)])]);
+  const agora = JSON.stringify([vendo.length > 0, resto.map(f => [f.id, f.nome, lotadas.has(f.id), f.cor, f.av, !!foto(f.av), f.vendo.map(q => [q, !!foto(q.av)])]), minha.av, minha.cor]);
   if (agora !== desenhado) { desenhado = agora; botoes($('outras'), resto); botoes($('escolha'), resto); }
   $('mais').hidden = !resto.length; $('tela').hidden = !vendo.length;
   // Assistindo, o botão acompanha a barra de baixo.
@@ -532,7 +709,126 @@ function desenhar() {
     if (resto.length) dizer('O que você quer ver?', resto.length === 1 ? 'Há uma transmissão na sala.' : 'Escolha uma ou mais transmissões.');
     else dizer(nomeSala || 'Você está na sala', camera.video ? 'Sua câmera está no ar para todos da sala.' : 'A transmissão aparece aqui assim que começar.');
   } else if (!fontes.size && ultimoSinal) dizer('A sala fechou', 'Deixe esta página aberta: ela volta sozinha quando a sala reabrir.', true);
-  arrumar();
+  pedirFotos(); arrumar();
+}
+/* Menu do botão direito, ou do toque longo. */
+let largarMenu = () => {};
+function abrirMenu(e, opcoes) {
+  e.preventDefault(); e.stopPropagation(); largarMenu();
+  const m = document.createElement('div'), antes = document.activeElement, fora = p => { if (!m.contains(p.target)) largarMenu(); };
+  m.id = 'menu'; m.setAttribute('role', 'menu');
+  largarMenu = () => { largarMenu = () => {}; removeEventListener('pointerdown', fora, true); removeEventListener('blur', largar); removeEventListener('resize', largar); m.remove(); if (document.activeElement === document.body) antes?.focus?.({preventScroll: true}); };
+  const largar = () => largarMenu();
+  for (const [t, f] of opcoes.filter(Boolean)) { const b = document.createElement('button'); b.textContent = t; b.setAttribute('role', 'menuitem'); b.onclick = () => { largarMenu(); f(); }; m.append(b); }
+  m.oncontextmenu = c => c.preventDefault();
+  m.onkeydown = k => {
+    const bs = [...m.children], i = bs.indexOf(document.activeElement), passo = {ArrowDown: 1, ArrowUp: -1}[k.key];
+    if (passo) { k.preventDefault(); bs[(i + passo + bs.length) % bs.length].focus(); }
+    else if (k.key === 'Escape' || k.key === 'Tab') { k.preventDefault(); largarMenu(); }
+  };
+  // Em tela cheia só aparece o que estiver dentro dela.
+  (document.fullscreenElement || document.body).append(m);
+  const a = e.target.getBoundingClientRect(), [x, y] = e.clientX || e.clientY ? [e.clientX, e.clientY] : [a.left + 8, a.top + 8];
+  m.style.left = Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8)) + 'px'; m.style.top = Math.max(8, Math.min(y, innerHeight - m.offsetHeight - 8)) + 'px';
+  addEventListener('pointerdown', fora, true); addEventListener('blur', largar); addEventListener('resize', largar);
+  m.firstChild.focus({preventScroll: true});
+}
+
+/* A foto e a cor de quem está nesta página. Ficam guardadas neste navegador. */
+function mostrarPerfil() {
+  const b = document.createElement('b'); b.textContent = nome || $('nome').value.trim() || 'Seu nome'; if (minha.cor) b.style.color = legivel(minha.cor);
+  $('eu').replaceChildren(meuRosto(46)); $('meu').replaceChildren(meuRosto(34)); $('previa').replaceChildren(meuRosto(72), b);
+  $('escolher').textContent = minha.av ? 'Trocar a foto' : 'Escolher uma foto'; $('tirar').hidden = !minha.av;
+  for (const c of $('cores').children) c.setAttribute('aria-checked', c.dataset.cor === minha.cor);
+  if (minha.cor) $('cor').value = '#' + minha.cor;
+}
+function mudarRosto(novo) {
+  Object.assign(minha, novo); guardado('avatar', minha.img); guardado('cor', minha.cor); mostrarPerfil();
+  if (!chave) return;
+  // Arrastar no seletor de cores passa por muitas: a sala só precisa da última.
+  clearTimeout(mudarRosto.espera); mudarRosto.espera = setTimeout(() => { if (!chave) return; oi(); if (camera.video) camera.anunciar(); desenhar(); }, 300);
+}
+function erroDoPerfil(t) { $('perfilerro').textContent = t; $('perfilerro').hidden = !t; }
+function abrirPerfil() { erroDoPerfil(''); recorte.fechar(); mostrarPerfil(); $('perfil').showModal(); }
+/* O quadrado escolhido, em pontos da foto original. */
+const recorte = {
+  foto: null, x: 0, y: 0, lado: 0,
+  get maior() { return Math.min(this.foto.width, this.foto.height); },
+  get menor() { return Math.min(this.maior, Math.max(16, this.maior * .05)); },
+  async abrir(arquivo) {
+    erroDoPerfil('');
+    try {
+      if (arquivo.size > 64 << 20) throw 0;
+      this.foto = await createImageBitmap(arquivo);
+    } catch { return erroDoPerfil('Não deu para abrir esta imagem. Tente uma foto JPG, PNG ou WebP.'); }
+    this.lado = this.maior; this.x = (this.foto.width - this.lado) / 2; this.y = (this.foto.height - this.lado) / 2;
+    $('escolhas').hidden = true; $('recorte').hidden = false;
+    this.escala = Math.min(($('recorte').clientWidth - 28) / this.foto.width, Math.max(160, innerHeight * .5) / this.foto.height);
+    const c = $('area').querySelector('canvas'), d = devicePixelRatio || 1, l = Math.max(1, this.foto.width * this.escala), a = Math.max(1, this.foto.height * this.escala);
+    c.width = Math.ceil(l * d); c.height = Math.ceil(a * d); c.style.width = l + 'px'; c.style.height = a + 'px';
+    const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(this.foto, 0, 0, c.width, c.height);
+    this.mover(0, 0); $('quadrado').focus();
+  },
+  fechar() { this.foto?.close(); this.foto = null; $('escolhas').hidden = false; $('recorte').hidden = true; $('arquivo').value = ''; },
+  mover(dx, dy) {
+    this.x = Math.max(0, Math.min(this.foto.width - this.lado, this.x + dx)); this.y = Math.max(0, Math.min(this.foto.height - this.lado, this.y + dy));
+    const e = this.escala; Object.assign($('quadrado').style, {left: this.x * e + 'px', top: this.y * e + 'px', width: this.lado * e + 'px', height: this.lado * e + 'px'});
+    $('tamanho').value = this.maior > this.menor ? (this.lado - this.menor) / (this.maior - this.menor) * 100 : 100;
+  },
+  tamanho(l) { l = Math.max(this.menor, Math.min(this.maior, l)); const d = (this.lado - l) / 2; this.lado = l; this.mover(d, d); },
+  /* Arrasta um canto até o ponto; o oposto fica parado. */
+  esticar(direita, baixo, px, py) {
+    const x = direita ? this.x : this.x + this.lado, y = baixo ? this.y : this.y + this.lado;
+    const cabe = Math.min(direita ? this.foto.width - x : x, baixo ? this.foto.height - y : y);
+    this.lado = Math.min(cabe, Math.max(this.menor, direita ? px - x : x - px, baixo ? py - y : y - py));
+    this.x = direita ? x : x - this.lado; this.y = baixo ? y : y - this.lado; this.mover(0, 0);
+  },
+  async usar() {
+    const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = c.height = LADO;
+    g.fillStyle = '#2b2633'; g.fillRect(0, 0, LADO, LADO); g.imageSmoothingQuality = 'high';
+    // Reduzir muito de uma vez só deixaria a foto serrilhada.
+    let f = this.foto, x = this.x, y = this.y, l = this.lado;
+    while (l > LADO * 2) {
+      const m = document.createElement('canvas'), n = m.width = m.height = Math.max(LADO, Math.round(Math.min(l, 4096) / 2)), h = m.getContext('2d');
+      h.imageSmoothingQuality = 'high'; h.drawImage(f, x, y, l, l, 0, 0, n, n); f = m; x = y = 0; l = n;
+    }
+    g.drawImage(f, x, y, l, l, 0, 0, LADO, LADO);
+    for (const q of [.88, .7, .5, .3, .1]) {
+      const b = await new Promise(r => c.toBlob(r, 'image/jpeg', q));
+      if (!b || b.size > FOTO_MAX) continue;
+      const img = btoa(String.fromCharCode(...new Uint8Array(await b.arrayBuffer()))), av = await conferir(img);
+      if (av) { this.fechar(); return mudarRosto({av, img}); }
+    }
+    erroDoPerfil('Não deu para usar esta imagem.');
+  },
+};
+for (const [c, n] of [['', 'Sem cor'], ...Object.entries(CORES)]) {
+  const b = document.createElement('button'); b.dataset.cor = c; b.title = n; b.setAttribute('role', 'radio'); b.setAttribute('aria-label', n);
+  if (c) b.style.background = '#' + c; else b.className = 'nenhuma';
+  b.onclick = () => mudarRosto({cor: c}); $('cores').append(b);
+}
+$('cor').oninput = () => mudarRosto({cor: umaCor($('cor').value.slice(1).toLowerCase())});
+$('eu').onclick = $('meu').onclick = abrirPerfil; $('pronto').onclick = () => $('perfil').close();
+$('nome').addEventListener('input', () => mostrarPerfil());
+$('escolher').onclick = () => $('arquivo').click(); $('tirar').onclick = () => mudarRosto({av: '', img: ''});
+$('arquivo').onchange = () => { if ($('arquivo').files[0]) recorte.abrir($('arquivo').files[0]); };
+$('perfil').ondragover = e => e.preventDefault();
+$('perfil').ondrop = e => { e.preventDefault(); if (e.dataTransfer.files[0]) recorte.abrir(e.dataTransfer.files[0]); };
+$('perfil').onclose = () => recorte.fechar();
+$('usar').onclick = () => recorte.usar(); $('desistir').onclick = () => recorte.fechar();
+$('tamanho').oninput = () => recorte.tamanho(recorte.menor + (recorte.maior - recorte.menor) * $('tamanho').value / 100);
+$('area').addEventListener('wheel', e => { e.preventDefault(); recorte.tamanho(recorte.lado * (e.deltaY > 0 ? 1.08 : 1 / 1.08)); }, {passive: false});
+{
+  const q = $('quadrado'); let pega = null;
+  q.onpointerdown = e => { if (e.button) return; pega = {canto: [...q.children].indexOf(e.target), x: e.clientX, y: e.clientY}; q.setPointerCapture(e.pointerId); };
+  q.onpointermove = e => {
+    if (!pega || !recorte.foto) return;
+    const s = recorte.escala, r = $('area').getBoundingClientRect();
+    if (pega.canto < 0) { recorte.mover((e.clientX - pega.x) / s, (e.clientY - pega.y) / s); pega.x = e.clientX; pega.y = e.clientY; }
+    else recorte.esticar(pega.canto % 2 === 1, pega.canto > 1, (e.clientX - r.left - 14) / s, (e.clientY - r.top - 14) / s);
+  };
+  q.onpointerup = q.onpointercancel = () => { pega = null; };
+  q.onkeydown = k => { const d = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[k.key]; if (d) { k.preventDefault(); recorte.mover(...d.map(v => v * recorte.maior * .02)); } };
 }
 /* Arranjos de tela, iguais aos do app. Áreas são [x, y, largura, altura]. */
 const VAO = 6;
@@ -669,7 +965,7 @@ function trocarQuemVoltou() {
     fechar(v); if (n.quero === undefined && n.app) { n.quero = v.quero; n.mudo = v.mudo; n.aplicarVolume(); } oi(); desenhar(); return;
   }
 }
-setInterval(() => { for (const f of fontes.values()) f.contar().catch(() => {}); trocarQuemVoltou(); }, 1000);
+setInterval(() => { for (const f of fontes.values()) { f.contar().catch(() => {}); f.insistir(); } trocarQuemVoltou(); }, 1000);
 let voltas = 0;
 setInterval(() => {
   if (!chave) return;
@@ -679,7 +975,7 @@ setInterval(() => {
   if (!calmo || (!unica && ++voltas % 2 === 0)) oi();
   let saiu = false;
   for (const f of [...fontes.values()]) if (!f.ligada && Date.now() - f.visto > SUMIU) { if (f.quero) saudades.add(f.id); fechar(f); saiu = true; }
-  if (saiu) desenhar();
+  if (saiu) desenhar(); else pedirFotos();
   if (!fontes.size && Date.now() - ultimoSinal > 12000) dizer('Sala fechada', 'Ninguém está com a sala aberta agora. Deixe esta página aberta: ela entra sozinha.', true);
 }, 4000);
 
@@ -688,10 +984,11 @@ setInterval(() => {
 const noAndroid = /cyberstand-android/.test(navigator.userAgent), LUGARES = 4;
 let turn = '';
 const camera = {
-  linhas: [], plateia: new Map(), video: null, frente: false, som: null, microfone: null, sessoes: 0, fim: null, abrindo: false,
+  linhas: [], plateia: new Map(), video: null, frente: false, som: null, microfone: null, sessoes: 0, fim: null, abrindo: false, dita: '[]',
   async falar(para, m) { const u = await cifrar({...m, p: para}, 'de'); this.linhas.forEach(l => l.publicar(u)); },
+  vendo() { return [...this.plateia].filter(([, p]) => p.pc?.connectionState === 'connected').map(([id, p]) => ({id, n: p.n, av: p.av, cor: p.cor})).sort((a, b) => a.n.localeCompare(b.n)); },
   anunciar(para = '') {
-    return this.falar(para, {t: 'sala', v: 3, c: copia, quem: nome, no_ar: this.video ? 'Câmera' : null, pausa: !!this.video?.muted, gente: this.plateia.size, nome_sala: nomeSala, certa: dono, stun: 'stun.l.google.com:19302', turn});
+    return this.falar(para, {t: 'sala', v: 3, c: copia, quem: nome, av: minha.av, cor: minha.cor, vendo: this.vendo(), no_ar: this.video ? 'Câmera' : null, pausa: !!this.video?.muted, gente: this.plateia.size, nome_sala: nomeSala, certa: dono, stun: 'stun.l.google.com:19302', turn});
   },
   async abrirVideo() {
     // Muitos celulares só abrem uma câmera por vez: a outra fecha antes.
@@ -765,6 +1062,9 @@ const camera = {
   mostrar(aviso) {
     if (chave) desenhar();
     const n = [...this.plateia.values()].filter(p => p.pc?.connectionState === 'connected').length, b = $('microfone');
+    // A sala vê quem assiste: quando muda, todos precisam saber.
+    const vendo = this.vendo(), dita = JSON.stringify(vendo); plateia($('minha').querySelector('.plateia'), vendo, 26, 8);
+    if (dita !== this.dita) { this.dita = dita; if (this.linhas.length && this.video) this.anunciar(); }
     $('minha').hidden = !this.video; $('transmitir').hidden = !noAndroid || !!this.video;
     $('minha').querySelector('p').textContent = aviso || (n ? n === 1 ? '1 pessoa assistindo' : `${n} pessoas assistindo` : 'No ar. Ninguém assistindo ainda.');
     b.textContent = this.microfone ? 'Microfone ligado' : 'Ligar microfone'; b.setAttribute('aria-pressed', !!this.microfone);
@@ -779,6 +1079,8 @@ const camera = {
     const id = m.d;
     if (!id || id === eu || (m.a && m.a !== eu)) return;
     let p = this.plateia.get(id);
+    if (m.t === 'avatar?') return mandarFoto(m, 'e', x => this.falar('', x));
+    if (m.t === 'avatar') return receberFoto(m);
     if (m.t === 'oi') {
       const novo = !p;
       if (novo) {
@@ -786,11 +1088,14 @@ const camera = {
         this.plateia.set(id, p = {c: m.c, pc: null});
       }
       p.visto = Date.now(); p.quer = !!m.ver?.includes(eu);
-      if (!p.quer && p.pc) this.soltar(id, p);
+      Object.assign(p, {n: texto(m.nome, 24) || 'Alguém', av: umHash(m.av), cor: umaCor(m.cor)});
+      if (!p.quer && p.pc) this.soltar(id, p); else if (p.pc) this.mostrar();
+      pedirFotos();
       this.anunciar(novo ? '' : id);
       return this.oferecer(id, p);
     }
     if (m.t === 'tchau') { if (p) { this.soltar(id, p); this.plateia.delete(id); this.anunciar(); } return; }
+    if (m.t === 'refazer' && p && !p.pc) return this.oferecer(id, p);
     if (!p?.pc || (m.s !== undefined && m.s !== p.s)) return;
     if (m.t === 'resposta') { await p.pc.setRemoteDescription({type: 'answer', sdp: m.sdp}); for (const c of p.espera.splice(0)) await p.pc.addIceCandidate(c).catch(() => {}); this.repartir(); }
     else if (m.t === 'ice') { const c = {candidate: m.c, sdpMLineIndex: m.m}; if (p.pc.remoteDescription) await p.pc.addIceCandidate(c).catch(() => {}); else p.espera.push(c); }
@@ -860,6 +1165,7 @@ $('entrar').onsubmit = e => { e.preventDefault(); const n = $('nome').value.trim
 try { senha = sessionStorage[guardaSenha] || ''; } catch {}
 if (partes.includes('senha')) { $('senha').hidden = false; $('senha').value = senha; $('detalhe').textContent = 'Digite seu nome e a senha da sala.'; }
 try { $('nome').value = localStorage.nome || ''; } catch {}
+mostrarPerfil(); carregada.then(mostrarPerfil);
 if (!segredo) { if (noAndroid) { $('entrar').hidden = true; dizer('Falta o link da sala', 'Abra esta página pelo link que seu amigo mandou.', true); } else mostrarDownload(); }
 else if (!crypto.subtle) { $('entrar').hidden = true; dizer('Página sem HTTPS', 'O navegador só libera a sala em endereços https ou no próprio computador.', true); }
 // Onde não há app, ou dentro do próprio, não há o que oferecer.

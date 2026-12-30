@@ -18,6 +18,7 @@ mod mesa;
 mod palco;
 mod plataforma;
 mod registro;
+mod retrato;
 mod sala;
 mod sinal;
 mod ui;
@@ -252,6 +253,9 @@ fn executar() -> Result<()> {
                     clipe = Some(c.quando);
                     println!("clipe: {:?}", c.salvo);
                 }
+                if !p.avatares.is_empty() {
+                    println!("avatares: {:?}", p.avatares.values().collect::<Vec<_>>());
+                }
                 println!("{:.0} fps, {} kbps, sinal {}, áudio {}, {:?}", p.fps, p.kbps, p.sinal_ok, p.com_audio, p.pessoas);
                 if let Some(a) = p.aviso {
                     return Err(anyhow!(a));
@@ -301,6 +305,9 @@ fn executar() -> Result<()> {
                 }
                 if let Some(o) = p.sala.as_ref().filter(|o| o.senha_errada || !o.nome.is_empty()) {
                     println!("sala: {:?}, senha errada {}", o.nome, o.senha_errada);
+                }
+                if !p.avatares.is_empty() {
+                    println!("avatares: {:?}", p.avatares.values().collect::<Vec<_>>());
                 }
                 println!("na sala: {:?}", p.pessoas.iter().map(|p| (&p.nome, p.assistindo)).collect::<Vec<_>>());
             }

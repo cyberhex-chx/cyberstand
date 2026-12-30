@@ -22,6 +22,10 @@ pub struct Config {
     pub copia: String,
     /// Como a pessoa aparece na sala.
     pub nome: String,
+    /// O avatar em base64 (veja `retrato`); vazio mostra a inicial do nome.
+    pub avatar: String,
+    /// Do nome e da borda do avatar.
+    pub cor: Option<crate::retrato::Cor>,
     /// Onde `web/index.html` está publicado. Vazio usa `PAGINA`; `local` usa a
     /// cópia servida pelo próprio app, que só abre neste computador.
     pub pagina: String,
@@ -170,6 +174,8 @@ impl Default for Config {
             segredo: novo_segredo(),
             copia: novo_codigo_interno(),
             nome: String::new(),
+            avatar: String::new(),
+            cor: None,
             pagina: String::new(),
             altura_max: 1080,
             fps: 60,

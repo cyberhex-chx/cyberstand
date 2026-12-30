@@ -9,9 +9,14 @@
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
 **Novidades**
-- **Jogos em tela cheia que se minimizam**, como o Valorant, já podem ser transmitidos. Escolha o jogo, clique em "Transmitir" e volte para ele: a transmissão começa sozinha.
+- **Foto e cor de cada pessoa.** Clique no seu círculo, na lateral, para escolher uma foto, recortar a parte que quiser e dar cor ao seu nome e à borda. Quem não tem foto aparece com a inicial do nome. Na página também dá.
+- **Quem está assistindo** aparece ao lado de cada transmissão. Pare o ponteiro em cima para ver os nomes.
+- **Conexão bloqueada pela rede:** o app e a página continuam tentando sozinhos, mostram em que tentativa estão e só param se você cancelar. O registro conta quantas foram precisas.
+- **Botão direito** nas salas e nas transmissões abre um menu com o que dá para fazer.
+- O aviso de atualização agora flutua no topo, sem empurrar o resto da tela.
 
 **Da 1.3**
+- **Jogos em tela cheia que se minimizam**, como o Valorant, já podem ser transmitidos. Escolha o jogo, clique em "Transmitir" e volte para ele: a transmissão começa sozinha.
 - **Baixar em um clique.** A página reconhece o sistema de quem a abre e oferece o arquivo certo para Windows, Linux ou Android. Quem mostra a atividade no Discord ganha também o botão "Baixar o cyberstand.", que leva a ela.
 - **Você escolhe a quem assistir.** Quando alguém começa a transmitir, o app e a página só avisam. Antes, a única transmissão da sala abria sozinha.
 - **Transmissão em placas AMD.** Em algumas, como a RX 7900 XTX, ela caía no mesmo segundo em que começava, com "falha na captura".

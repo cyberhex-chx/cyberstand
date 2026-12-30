@@ -14,6 +14,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -39,6 +40,7 @@ public class Principal extends Activity {
     View cheia;
     WebChromeClient.CustomViewCallback aoSair;
     PermissionRequest pedido;
+    ValueCallback<Uri[]> foto;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -81,6 +83,7 @@ public class Principal extends Activity {
         sairDaCheia();
         if (pagina != null) pagina.destroy();
         pagina = null;
+        foto = null;
         pedido = null;
         raiz.removeAllViews();
         raiz.addView(v);
@@ -156,10 +159,33 @@ public class Principal extends Activity {
             public void onPermissionRequestCanceled(PermissionRequest p) { if (pedido == p) pedido = null; }
 
             @Override
+            @SuppressWarnings("deprecation")
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> c, FileChooserParams p) {
+                escolhida(null);
+                foto = c;
+                // Só o arquivo escolhido chega à página; não pede acesso às fotos.
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+                try { startActivityForResult(i, 2); } catch (ActivityNotFoundException e) { escolhida(null); }
+                return true;
+            }
+
+            @Override
             public void onHideCustomView() { sairDaCheia(); }
         });
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         w.loadUrl(PAGINA + "#" + sala);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int codigo, int resultado, Intent i) {
+        if (codigo == 2) escolhida(resultado == RESULT_OK && i != null ? i.getData() : null);
+    }
+
+    /** Sem resposta, a página nunca mais abriria o seletor. */
+    void escolhida(Uri u) {
+        if (foto != null) foto.onReceiveValue(u == null ? null : new Uri[] {u});
+        foto = null;
     }
 
     /** A página pede a câmera ou o microfone; quem decide é a pessoa, na janela do Android. */

@@ -14,6 +14,7 @@ use crate::{
     clipe::{self, Gravador},
     anotar,
     registro::{curto, rota},
+    retrato::{Cor, Retrato, Rosto},
     assistir::{Espelho, Imagem, Recepcao},
     config::{Config, Destino},
     latencia::Medidor,
@@ -65,6 +66,8 @@ pub enum Evento {
     Renomear(String),
     SairDaSala,
     Nome(String),
+    /// O nosso avatar e a nossa cor.
+    Rosto(Option<Arc<Retrato>>, Option<Cor>),
     Entrar(Destino),
     Assistir(String, bool),
     /// Ver ou não a nossa própria transmissão.
@@ -81,7 +84,12 @@ pub enum Evento {
 pub struct Pessoa {
     pub id: String,
     pub nome: String,
+    /// A imagem do avatar está em `Painel::avatares`.
+    pub rosto: Rosto,
+    /// Assiste à nossa transmissão.
     pub assistindo: bool,
+    /// Ids de quem transmite para ela.
+    pub vendo: Vec<String>,
     pub medicao: Medicao,
 }
 
@@ -90,6 +98,7 @@ pub struct Pessoa {
 pub struct Transmissao {
     pub id: String,
     pub quem: String,
+    pub rosto: Rosto,
     pub app: String,
     /// Quem transmite pausou.
     pub pausada: bool,
@@ -100,6 +109,8 @@ pub struct Transmissao {
     pub volume: f64,
     pub mudo: bool,
     pub problema: Option<String>,
+    /// Quantas vezes já se tentou conectar, enquanto não conecta.
+    pub tentativa: u32,
 }
 
 /// O que aconteceu com o último pedido de clipe.
@@ -136,6 +147,8 @@ pub struct Painel {
     pub pausada: bool,
     pub clipe: Option<Clipe>,
     pub pessoas: Vec<Pessoa>,
+    /// Os que já chegaram, pelo hash.
+    pub avatares: HashMap<String, Arc<Retrato>>,
     pub kbps: u32,
     pub fps: f32,
     pub sinal_ok: bool,
@@ -146,6 +159,8 @@ struct Presente {
     /// De quando é o último pedido dele; veja `passou`.
     hora: u64,
     nome: String,
+    rosto: Rosto,
+    vendo: Vec<String>,
     /// A mesma cópia do app volta com outro id, mas com este igual. Vazio antes da 1.0.
     copia: String,
     visto: Instant,
@@ -153,10 +168,49 @@ struct Presente {
     sessao: u64,
     desde: Instant,
     ligado: bool,
+    insistencia: Insistencia,
     /// Pediu para ver a nossa transmissão.
     quer: bool,
     /// Versões anteriores à 0.3 não escolhem: assistem a quem os atender.
     antigo: bool,
+}
+
+/// Tentativas seguidas de ligar duas pessoas, até conectar ou alguém desistir.
+/// O registro conta como terminou: é o que diz se insistir resolve um bloqueio.
+struct Insistencia {
+    quem: String,
+    comeco: Instant,
+    vezes: u32,
+}
+
+impl Insistencia {
+    fn nova(quem: String) -> Self {
+        Self { quem, comeco: Instant::now(), vezes: 0 }
+    }
+
+    fn tentou(&mut self) {
+        if self.vezes == 0 {
+            self.comeco = Instant::now();
+        }
+        self.vezes += 1;
+        if self.vezes > 1 {
+            anotar!("{}: tentativa {}", self.quem, self.vezes);
+        }
+    }
+
+    fn terminou(&mut self, como: &str) -> Option<String> {
+        let n = std::mem::take(&mut self.vezes);
+        let t = (n > 0).then(|| format!("{}: {como} {n} tentativa{}, em {:.0} s", self.quem, if n == 1 { "" } else { "s" }, self.comeco.elapsed().as_secs_f32()))?;
+        anotar!("{t}");
+        Some(t)
+    }
+}
+
+/// Saiu da sala, a transmissão acabou ou a pessoa sumiu no meio.
+impl Drop for Insistencia {
+    fn drop(&mut self) {
+        self.terminou("interrompida, sem conectar, depois de");
+    }
 }
 
 /// Outro app na sala, transmitindo ou não.
@@ -164,6 +218,7 @@ struct Outro {
     /// De quando é o último anúncio dele; veja `passou`.
     hora: u64,
     nome: String,
+    rosto: Rosto,
     copia: String,
     no_ar: Option<String>,
     pausada: bool,
@@ -180,6 +235,9 @@ struct Outro {
     volume: f64,
     mudo: bool,
     problema: Option<String>,
+    insistencia: Insistencia,
+    /// Falhou depressa demais: o próximo pedido espera o segundo virar.
+    pedir_ja: bool,
     /// Número do último quadro e quando ele chegou.
     quadro: (u64, Instant),
     /// Quadros já contados no registro.
@@ -223,6 +281,17 @@ const PRESENTES_MAX: usize = 64;
 pub const MINHA: &str = "minha";
 /// Como aparece quem não escreveu o nome.
 const SEM_NOME: &str = "Alguém";
+
+/// Tempo entre pedidos do mesmo avatar, e entre envios dele: a resposta vai para a
+/// sala toda, então uma serve a todos que o pediram juntos.
+const BLOQUEIO: &str = "a rede de um de vocês bloqueou a conexão direta";
+/// Uma conexão direta que dá certo leva poucos segundos. Passado isto, vale mais
+/// recomeçar com portas novas do que esperar a rede desistir.
+const PRAZO: Duration = Duration::from_secs(15);
+const PEDIR_AVATAR: Duration = Duration::from_secs(6);
+const ENVIAR_AVATAR: Duration = Duration::from_secs(4);
+/// Uma sala cheia não se pede de uma vez.
+const PEDIDOS_MAX: usize = 8;
 
 type Plateia = Arc<RwLock<Vec<Arc<Espectador>>>>;
 type Reflexo = Arc<RwLock<Option<Arc<Espelho>>>>;
@@ -566,15 +635,28 @@ struct Motor {
     /// Quem saiu há pouco. Uma mensagem atrasada por outro broker não o traz de volta.
     partiram: HashMap<String, Instant>,
     copia: String,
+    meu_avatar: Option<Arc<Retrato>>,
+    /// Os de quem está na sala, pelo hash.
+    avatares: HashMap<String, Arc<Retrato>>,
+    avatares_pedidos: HashMap<String, Instant>,
+    avatares_enviados: HashMap<String, Instant>,
+    /// Quem a nossa transmissão disse por último que assiste a ela.
+    plateia_dita: Value,
 }
 
 impl Motor {
     fn novo(cfg: Config, sinal: Sinal, tx: Sender<Evento>, painel: Arc<Mutex<Painel>>, mesa: Arc<Mesa>, avisar: Arc<dyn Fn() + Send + Sync>) -> Self {
         let relogio = gst::SystemClock::obtain();
         let base = relogio.time();
+        let meu_avatar = Some(&cfg.avatar).filter(|a| !a.is_empty()).and_then(|a| Retrato::de_base64(a).ok()).map(Arc::new);
         Self {
             regulador: Regulador::novo(cfg.kbps),
             cfg,
+            meu_avatar,
+            avatares: HashMap::new(),
+            avatares_pedidos: HashMap::new(),
+            avatares_enviados: HashMap::new(),
+            plateia_dita: json!([]),
             eu: novo_id(),
             partiram: HashMap::new(),
             ecos: 0,
@@ -651,6 +733,7 @@ impl Motor {
                 match estado {
                     Pc::Connected => {
                         p.ligado = true;
+                        p.insistencia.terminou("conectou com");
                         self.quer_chave = true;
                     }
                     Pc::Failed | Pc::Closed => self.soltar(&id),
@@ -664,8 +747,9 @@ impl Motor {
                     Pc::Connected => {
                         o.ligada = true;
                         o.problema = None;
+                        o.insistencia.terminou("conectou com");
                     }
-                    Pc::Failed => self.receber_de_novo(&de, "a rede de um de vocês bloqueia a conexão direta".into()),
+                    Pc::Failed => self.receber_de_novo(&de, BLOQUEIO.into()),
                     _ => {}
                 }
                 self.mostrar_transmissoes();
@@ -680,6 +764,11 @@ impl Motor {
                 self.oi();
                 self.anunciar("");
             }
+            Evento::Rosto(a, cor) => {
+                (self.meu_avatar, self.cfg.cor) = (a, cor);
+                self.oi();
+                self.anunciar("");
+            }
             Evento::Entrar(d) => {
                 if let Err(e) = self.entrar(d) {
                     self.painel.lock().unwrap().aviso = Some(format!("{e:#}"));
@@ -690,7 +779,10 @@ impl Motor {
                 if let Some(o) = self.outros.get_mut(&de) {
                     o.escolha = Some(sim);
                     o.problema = None;
+                    o.pedido = Instant::now();
                     if !sim {
+                        o.insistencia.terminou("cancelada pela pessoa depois de");
+                        o.pedir_ja = false;
                         o.recepcao = None;
                         o.ligada = false;
                     }
@@ -978,14 +1070,75 @@ impl Motor {
             let p = self.painel.lock().unwrap();
             (p.no_ar.as_ref().map(|j| j.nome().to_string()), p.pausada, p.sala.clone().unwrap_or_default())
         };
+        let eu = self.meu_rosto();
         self.falar(
             para,
-            json!({"t": "sala", "v": 3, "c": self.copia, "quem": self.nome(), "no_ar": app, "pausa": pausa, "nome_sala": sala.nome, "dono": sala.minha, "certa": sala.minha || self.ouvidos.dono, "gente": self.presentes.len(), "stun": crate::endereco::stun(&self.cfg.stun), "turn": self.cfg.turn}),
+            json!({"t": "sala", "v": 3, "c": self.copia, "quem": self.nome(), "av": eu.avatar, "cor": eu.cor_em_texto(), "vendo": self.quem_me_ve(), "no_ar": app, "pausa": pausa, "nome_sala": sala.nome, "dono": sala.minha, "certa": sala.minha || self.ouvidos.dono, "gente": self.presentes.len(), "stun": crate::endereco::stun(&self.cfg.stun), "turn": self.cfg.turn}),
         );
     }
 
     fn nome(&self) -> &str {
         if self.cfg.nome.trim().is_empty() { SEM_NOME } else { self.cfg.nome.trim() }
+    }
+
+    fn meu_rosto(&self) -> Rosto {
+        Rosto { avatar: self.meu_avatar.as_ref().map(|a| a.hash.clone()).unwrap_or_default(), cor: self.cfg.cor }
+    }
+
+    /// Para a página, que não ouve os pedidos dos outros. O app sabe por eles.
+    fn quem_me_ve(&self) -> Value {
+        let mut v: Vec<_> = self.presentes.iter().filter(|(_, p)| p.ligado && self.captura.is_some()).collect();
+        v.sort_by_key(|(i, p)| (&p.nome, *i));
+        v.into_iter().map(|(i, p)| json!({"id": i, "n": p.nome, "av": p.rosto.avatar, "cor": p.rosto.cor_em_texto()})).collect()
+    }
+
+    fn mandar_avatar(&mut self, v: &Value) {
+        let h = Rosto::da_sala(v).avatar;
+        let Some(a) = self.meu_avatar.as_ref().filter(|a| a.hash == h).or_else(|| self.avatares.get(&h)) else { return };
+        if self.avatares_enviados.get(&h).is_some_and(|t| t.elapsed() < ENVIAR_AVATAR) {
+            return;
+        }
+        self.falar("", json!({"t": "avatar", "av": h, "img": a.em_base64()}));
+        self.avatares_enviados.insert(h, Instant::now());
+    }
+
+    fn avatar_em_uso(&self, h: &str) -> bool {
+        self.presentes.values().map(|p| &p.rosto.avatar).chain(self.outros.values().map(|o| &o.rosto.avatar)).any(|a| a == h)
+    }
+
+    /// Só guarda o de quem está na sala, e só se a imagem for a que o hash diz.
+    fn receber_avatar(&mut self, v: &Value) {
+        let h = Rosto::da_sala(v).avatar;
+        if h.is_empty() || self.avatares.contains_key(&h) || !self.avatar_em_uso(&h) {
+            return;
+        }
+        match Retrato::de_base64(v["img"].as_str().unwrap_or_default()) {
+            Ok(a) if a.hash == h => {
+                self.avatares.insert(h, Arc::new(a));
+                self.painel.lock().unwrap().avatares = self.avatares.clone();
+                (self.avisar)();
+            }
+            Ok(_) => anotar!("avatar recusado: não é o anunciado"),
+            Err(e) => anotar!("avatar recusado: {e:#}"),
+        }
+    }
+
+    /// Pede os que faltam e esquece os de quem saiu.
+    fn cuidar_dos_avatares(&mut self) {
+        let antes = self.avatares.len();
+        let usados: HashSet<String> = self.avatares.keys().filter(|h| self.avatar_em_uso(h)).cloned().collect();
+        self.avatares.retain(|h, _| usados.contains(h));
+        if self.avatares.len() != antes {
+            self.painel.lock().unwrap().avatares = self.avatares.clone();
+        }
+        self.avatares_pedidos.retain(|_, t| t.elapsed() < PEDIR_AVATAR);
+        self.avatares_enviados.retain(|_, t| t.elapsed() < ENVIAR_AVATAR);
+        let todos = self.presentes.iter().map(|(i, p)| (i, &p.rosto.avatar)).chain(self.outros.iter().map(|(i, o)| (i, &o.rosto.avatar)));
+        let faltam: HashMap<String, String> = todos.filter(|(_, h)| !h.is_empty() && !self.avatares.contains_key(*h) && !self.avatares_pedidos.contains_key(*h)).map(|(i, h)| (h.clone(), i.clone())).take(PEDIDOS_MAX).collect();
+        for (h, dono) in faltam {
+            self.falar(&dono, json!({"t": "avatar?", "av": h}));
+            self.avatares_pedidos.insert(h, Instant::now());
+        }
     }
 
     fn falar(&self, para: &str, mut v: Value) {
@@ -1006,7 +1159,8 @@ impl Motor {
     fn oi(&mut self) {
         self.ultimo_oi = Instant::now();
         let ver: Vec<&String> = self.outros.iter().filter(|(_, o)| o.escolha == Some(true)).map(|(i, _)| i).collect();
-        self.pedir("", json!({"t": "oi", "nome": self.nome(), "ver": ver, "c": self.copia}));
+        let eu = self.meu_rosto();
+        self.pedir("", json!({"t": "oi", "nome": self.nome(), "av": eu.avatar, "cor": eu.cor_em_texto(), "ver": ver, "c": self.copia}));
     }
 
     fn despedir(&self) {
@@ -1042,10 +1196,14 @@ impl Motor {
         self.ouvidos = Default::default();
         self.na_sala = None;
         self.saudades.clear();
+        self.avatares.clear();
+        self.avatares_pedidos.clear();
+        self.avatares_enviados.clear();
         self.atualizar_plateia();
         let mut p = self.painel.lock().unwrap();
         p.sala = onde;
         p.pessoas.clear();
+        p.avatares.clear();
         p.aviso = None;
         p.sinal_ok = false;
         drop(p);
@@ -1091,6 +1249,7 @@ impl Motor {
                     return;
                 }
                 let agora = Instant::now();
+                let vendo = v["ver"].as_array().map(|l| l.iter().take(PRESENTES_MAX).map(|x| limpo(x, 64)).collect()).unwrap_or_default();
                 let quer = v["ver"].as_array().is_none_or(|l| l.iter().any(|x| x.as_str() == Some(&self.eu)));
                 let nome = Some(limpo(&v["nome"], 24)).filter(|n| !n.is_empty()).unwrap_or_else(|| "Convidado".into());
                 let copia = limpo(&v["c"], 32);
@@ -1118,16 +1277,23 @@ impl Motor {
                 let p = self.presentes.entry(id.clone()).or_insert_with(|| Presente {
                     hora: 0,
                     nome: String::new(),
+                    rosto: Rosto::default(),
+                    vendo: vec![],
                     copia: copia.clone(),
                     visto: agora,
                     conexao: None,
                     sessao: 0,
                     desde: agora,
                     ligado: false,
+                    insistencia: Insistencia::nova(format!("enviando a {}", curto(&id))),
                     quer,
                     antigo: v["ver"].is_null(),
                 });
                 (p.nome, p.visto, p.quer, p.hora) = (nome, agora, quer, v["h"].as_u64().unwrap_or(0));
+                (p.rosto, p.vendo) = (Rosto::da_sala(&v), vendo);
+                if !quer {
+                    p.insistencia.terminou("cancelada por quem assistia depois de");
+                }
                 if !quer && p.conexao.take().is_some() {
                     p.ligado = false;
                     self.atualizar_plateia();
@@ -1156,6 +1322,8 @@ impl Motor {
                     self.atender(&id);
                 }
             }
+            "avatar?" => self.mandar_avatar(&v),
+            "avatar" => self.receber_avatar(&v),
             "tchau" => {
                 self.remover(&id);
                 self.partiram.insert(id, Instant::now());
@@ -1214,6 +1382,7 @@ impl Motor {
                 let o = self.outros.entry(id.clone()).or_insert_with(|| Outro {
                     hora: 0,
                     nome: String::new(),
+                    rosto: Rosto::default(),
                     copia: copia.clone(),
                     no_ar: None,
                     pausada: false,
@@ -1229,6 +1398,8 @@ impl Motor {
                     volume: 1.0,
                     mudo: false,
                     problema: None,
+                    insistencia: Insistencia::nova(format!("recebendo de {}", curto(&id))),
+                    pedir_ja: false,
                     quadro: (0, agora),
                     resumido: 0,
                 });
@@ -1243,6 +1414,7 @@ impl Motor {
                 }
                 o.nome = Some(limpo(&v["quem"], 24)).filter(|n| !n.is_empty()).unwrap_or_else(|| SEM_NOME.into());
                 o.hora = v["h"].as_u64().unwrap_or(0);
+                o.rosto = Rosto::da_sala(&v);
                 o.pausada = v["pausa"].as_bool().unwrap_or(false);
                 o.no_ar = v["no_ar"].as_str().map(|_| limpo(&v["no_ar"], 60));
                 o.stun = limpo(&v["stun"], 200);
@@ -1257,6 +1429,8 @@ impl Motor {
                 let voltou = self.saudades.remove(&id) && no_ar && o.escolha.is_none();
                 if acabou {
                     (o.escolha, o.recepcao, o.ligada, o.problema) = (None, None, false, None);
+                    o.insistencia.terminou("a transmissão acabou, sem conectar, depois de");
+                    o.pedir_ja = false;
                 } else if voltou {
                     o.escolha = Some(true);
                 }
@@ -1264,6 +1438,8 @@ impl Motor {
                     self.oi();
                 }
             }
+            "avatar?" => return self.mandar_avatar(&v),
+            "avatar" => return self.receber_avatar(&v),
             "rede" => {
                 if let Some(r) = self.outros.get(&id).and_then(|o| o.recepcao.as_ref()) {
                     r.medidor.remoto(v["volta"].as_f64().unwrap_or(-1.0), v["captura"].as_f64().unwrap_or(-1.0));
@@ -1274,12 +1450,18 @@ impl Motor {
                 if let Some(o) = self.outros.get_mut(&id) {
                     o.escolha = Some(false);
                     o.problema = Some("os lugares desta transmissão estão ocupados".into());
+                    o.insistencia.terminou("sem lugar depois de");
+                    o.pedir_ja = false;
                 }
             }
             "caiu" => {
                 if let Some(o) = self.outros.get_mut(&id) {
-                    o.recepcao = None;
+                    // Quem transmite notou antes de nós que não conectaria.
+                    if o.recepcao.take().is_some() && !o.ligada {
+                        o.problema = Some(BLOQUEIO.into());
+                    }
                     o.ligada = false;
+                    o.pedido = Instant::now();
                     self.oi();
                 }
             }
@@ -1291,6 +1473,8 @@ impl Motor {
                 o.sessao = sessao;
                 o.ligada = false;
                 o.pedido = Instant::now();
+                o.pedir_ja = false;
+                o.insistencia.tentou();
                 match Recepcao::nova(&id, sessao, &o.stun, &o.turn, v["sdp"].as_str().unwrap_or_default(), o.ganho(), tx, avisar) {
                     Ok(r) => {
                         o.recepcao = Some(r);
@@ -1339,10 +1523,45 @@ impl Motor {
         o.recepcao = None;
         o.ligada = false;
         o.problema = Some(motivo);
+        o.pedir_ja = o.pedido.elapsed() < Duration::from_secs(2);
+        if !o.pedir_ja {
+            self.refazer(de);
+        }
+        self.mostrar_transmissoes();
+    }
+
+    fn refazer(&mut self, de: &str) {
+        let Some(o) = self.outros.get_mut(de) else { return };
+        o.pedir_ja = false;
         o.pedido = Instant::now();
         let s = o.sessao;
         self.pedir(de, json!({"t": "refazer", "s": s}));
-        self.mostrar_transmissoes();
+    }
+
+    /// Insiste até conectar ou a pessoa cancelar: cada tentativa abre portas novas,
+    /// e uma rede que bloqueou a anterior muitas vezes deixa passar a seguinte.
+    fn insistir(&mut self) {
+        let faltam = |o: &&mut Outro| o.escolha == Some(true) && o.no_ar.is_some() && !o.ligada;
+        let (mut vencidas, mut pedir, mut perdidas) = (vec![], vec![], vec![]);
+        for (id, o) in self.outros.iter_mut().filter(|(_, o)| faltam(o)) {
+            if o.pedir_ja {
+                pedir.push(id.clone());
+            } else if o.pedido.elapsed() > PRAZO {
+                if o.recepcao.is_some() { &mut vencidas } else { &mut perdidas }.push(id.clone());
+            }
+        }
+        for id in pedir {
+            self.refazer(&id);
+        }
+        for id in vencidas {
+            self.receber_de_novo(&id, BLOQUEIO.into());
+        }
+        // Nem a oferta chegou. Sem dizer a sessão, porque a perdida seria outra.
+        for id in perdidas {
+            anotar!("recebendo de {}: sem resposta; pedindo de novo", curto(&id));
+            self.outros.get_mut(&id).unwrap().pedido = Instant::now();
+            self.pedir(&id, json!({"t": "refazer"}));
+        }
     }
 
     fn mostrar_transmissoes(&self) {
@@ -1353,6 +1572,7 @@ impl Motor {
                 Some(Transmissao {
                     id: id.clone(),
                     quem: o.nome.clone(),
+                    rosto: o.rosto.clone(),
                     app: o.no_ar.clone()?,
                     pausada: o.pausada,
                     vendo: o.escolha == Some(true),
@@ -1362,6 +1582,7 @@ impl Motor {
                     volume: o.volume,
                     mudo: o.mudo,
                     problema: o.problema.clone(),
+                    tentativa: o.insistencia.vezes,
                 })
             })
             .collect();
@@ -1388,6 +1609,7 @@ impl Motor {
                 p.conexao = Some(e);
                 p.sessao = self.sessoes;
                 p.ligado = false;
+                p.insistencia.tentou();
                 p.desde = Instant::now();
                 self.quer_chave = true;
             }
@@ -1512,6 +1734,7 @@ impl Motor {
         if self.ultimo_resumo.elapsed() > Duration::from_secs(30) {
             self.resumir();
         }
+        self.insistir();
         let antes = self.outros.len();
         for o in self.outros.values_mut() {
             let n = o.recepcao.as_ref().map_or(0, |r| r.imagem.numero.load(Ordering::Relaxed));
@@ -1541,7 +1764,7 @@ impl Motor {
                 pior = pior.max(m.perda);
                 c.medir();
             }
-            pessoas.push(Pessoa { id: id.clone(), nome: p.nome.clone(), assistindo: p.ligado, medicao: m });
+            pessoas.push(Pessoa { id: id.clone(), nome: p.nome.clone(), rosto: p.rosto.clone(), assistindo: p.ligado, vendo: p.vendo.clone(), medicao: m });
         }
         pessoas.sort_by(|a, b| a.nome.cmp(&b.nome));
         // Poucos bytes, e sem isto quem assiste não teria como saber a parte de cá.
@@ -1553,6 +1776,12 @@ impl Motor {
             }
         }
         self.avisar_plateia();
+        self.cuidar_dos_avatares();
+        let plateia = self.quem_me_ve();
+        if plateia != self.plateia_dita {
+            self.plateia_dita = plateia;
+            self.anunciar("");
+        }
         let mut painel = self.painel.lock().unwrap();
         painel.pessoas = pessoas;
         painel.sinal_ok = self.sinal.conectados() > 0;
@@ -1847,6 +2076,47 @@ mod testes {
     }
 
     #[test]
+    fn conexao_bloqueada_se_tenta_ate_dar_certo_ou_cancelar() {
+        let (mut m, _rx) = motor();
+        m.de_quem_transmite(json!({"t": "sala", "de": "bia", "quem": "Bia", "no_ar": "Jogo"}));
+        m.tratar(Evento::Assistir("bia".into(), true));
+        let vencer = |m: &mut Motor| {
+            m.outros.get_mut("bia").unwrap().pedido -= PRAZO + Duration::from_secs(1);
+            m.cada_segundo(1.0);
+            m.outros["bia"].pedido.elapsed() < Duration::from_secs(1)
+        };
+        assert!(vencer(&mut m), "a oferta se perdeu: pede outra");
+        let oferta = |m: &mut Motor, s: u64| m.de_quem_transmite(json!({"t": "oferta", "de": "bia", "s": s, "sdp": "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n"}));
+        for s in 1..=3 {
+            oferta(&mut m, s);
+            assert!(m.outros["bia"].recepcao.is_some());
+            assert!(vencer(&mut m) && m.outros["bia"].recepcao.is_none(), "passou do prazo: larga esta e pede outra");
+        }
+        let t = m.painel.lock().unwrap().transmissoes[0].clone();
+        assert_eq!((t.tentativa, t.problema.as_deref()), (3, Some(BLOQUEIO)));
+        // Falhar na hora não vira uma rajada de pedidos.
+        oferta(&mut m, 4);
+        m.tratar(Evento::Recebendo("bia".into(), 4, Pc::Failed));
+        assert!(m.outros["bia"].pedir_ja);
+        m.cada_segundo(1.0);
+        assert!(!m.outros["bia"].pedir_ja);
+        oferta(&mut m, 5);
+        m.tratar(Evento::Recebendo("bia".into(), 5, Pc::Connected));
+        assert!(m.outros["bia"].ligada && m.outros["bia"].problema.is_none() && m.outros["bia"].insistencia.vezes == 0);
+        // Caiu, voltou a tentar, e a pessoa desistiu.
+        m.tratar(Evento::Recebendo("bia".into(), 5, Pc::Failed));
+        oferta(&mut m, 6);
+        m.tratar(Evento::Assistir("bia".into(), false));
+        assert_eq!((m.outros["bia"].insistencia.vezes, m.outros["bia"].recepcao.is_none()), (0, true));
+        assert!(!vencer(&mut m), "cancelada, não insiste mais");
+
+        let mut i = Insistencia::nova("recebendo de bia".into());
+        assert_eq!(i.terminou("conectou com"), None);
+        (0..3).for_each(|_| i.tentou());
+        assert_eq!(i.terminou("conectou com").unwrap(), "recebendo de bia: conectou com 3 tentativas, em 0 s");
+    }
+
+    #[test]
     fn mensagem_atrasada_nao_desfaz_a_mais_nova() {
         let (mut m, _rx) = motor();
         let sala = |m: &mut Motor, pausa: bool, h: u64| m.de_quem_transmite(json!({"t": "sala", "de": "bia", "quem": "Bia", "no_ar": "Jogo", "pausa": pausa, "h": h}));
@@ -1863,6 +2133,36 @@ mod testes {
         assert!(m.presentes["leo"].quer, "o pedido antigo não desliga quem já assiste");
         oi(&mut m, json!([]), 30);
         assert!(!m.presentes["leo"].quer);
+    }
+
+    #[test]
+    fn avatar_se_pede_uma_vez_e_so_vale_o_anunciado() {
+        let (mut m, _rx) = motor();
+        let (ana, falso) = (crate::retrato::de_teste([200, 40, 40]), crate::retrato::de_teste([40, 40, 200]));
+        let oi = |m: &mut Motor, av: &str| m.de_quem_assiste(json!({"t": "oi", "d": "ana", "nome": "Ana", "ver": ["bia"], "av": av, "cor": "c18ae0"}));
+        let chega = |m: &mut Motor, av: &str, r: &Retrato| m.de_quem_transmite(json!({"t": "avatar", "de": "x", "av": av, "img": r.em_base64()}));
+        let tem = |m: &Motor| m.painel.lock().unwrap().avatares.contains_key(&ana.hash);
+        chega(&mut m, &ana.hash, &ana);
+        assert!(!tem(&m), "de quem não está na sala não se guarda");
+        oi(&mut m, &ana.hash);
+        m.cada_segundo(1.0);
+        assert!(m.avatares_pedidos.contains_key(&ana.hash));
+        chega(&mut m, &ana.hash, &falso);
+        assert!(!tem(&m));
+        // Pode vir por qualquer pessoa que o tenha, em qualquer das direções.
+        m.de_quem_assiste(json!({"t": "avatar", "d": "y", "av": ana.hash, "img": ana.em_base64()}));
+        assert!(tem(&m));
+        m.cada_segundo(1.0);
+        let p = m.painel.lock().unwrap().pessoas[0].clone();
+        assert_eq!((p.rosto, p.vendo), (Rosto { avatar: ana.hash.clone(), cor: Some([0xc1, 0x8a, 0xe0]) }, vec!["bia".to_string()]));
+        // Quem o tem repassa, mas não a cada um que pede junto.
+        m.de_quem_assiste(json!({"t": "avatar?", "d": "z", "av": ana.hash}));
+        let t = m.avatares_enviados[&ana.hash];
+        m.de_quem_transmite(json!({"t": "avatar?", "de": "w", "av": ana.hash}));
+        assert_eq!(m.avatares_enviados[&ana.hash], t);
+        oi(&mut m, "../nada");
+        m.cada_segundo(1.0);
+        assert!(!tem(&m) && m.avatares_pedidos.len() == 1 && m.presentes["ana"].rosto.avatar.is_empty(), "trocou por nenhum: o antigo se esquece");
     }
 
     #[test]
