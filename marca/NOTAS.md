@@ -9,6 +9,9 @@
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
 **Novidades**
+- **A cor escolhida é a cor aplicada:** botões e chaves usavam uma versão escurecida dela. Agora é a exata, no app e nas salas, e o texto por cima fica branco ou preto, o que se ler melhor.
+
+**Da 1.5.1**
 - **Avisos sonoros mais altos:** em 100% eles mal se ouviam; agora têm três vezes a força, com o mesmo começo suave. Se você tinha aumentado o volume deles, vale baixar em Ajustes.
 - **"Deixar rabiscarem na minha tela"** saiu dos Ajustes e fica onde se escolhe o que transmitir, com o tempo para os rabiscos sumirem.
 

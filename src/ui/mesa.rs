@@ -343,7 +343,7 @@ impl App {
             let faixa = 120.0;
             medidor(ui, l.as_ref().map(|l| l.nivel), (ui.available_width() - faixa - 70.0).max(40.0));
             ui.spacing_mut().slider_width = faixa;
-            let s = ui.add(egui::Slider::new(&mut v, 0.0..=200.0).step_by(5.0).trailing_fill(true).show_value(false));
+            let s = deslizante(ui, egui::Slider::new(&mut v, 0.0..=200.0).step_by(5.0).show_value(false));
             s.widget_info(|| egui::WidgetInfo::slider(true, v as f64, format!("Volume de {nome}")));
             if s.double_clicked() {
                 v = 100.0;
@@ -399,7 +399,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label("Tamanho");
             ui.spacing_mut().slider_width = (ui.available_width() - 70.0).clamp(80.0, 260.0);
-            let s = ui.add(egui::Slider::new(&mut lugar.tamanho, TAMANHOS).trailing_fill(true).show_value(false));
+            let s = deslizante(ui, egui::Slider::new(&mut lugar.tamanho, TAMANHOS).show_value(false));
             s.widget_info(|| egui::WidgetInfo::slider(true, lugar.tamanho as f64, "Tamanho da câmera"));
         });
         if lugar != antes {
@@ -445,7 +445,7 @@ impl App {
             let quadro = Rect::from_min_size(canto, t);
             if aqui {
                 ui.painter().rect_filled(quadro, 3, tema().cheio);
-                super::icones::no_centro(ui.painter(), quadro.center(), (altura * 0.6).min(24.0), Icone::Camera, BRANCO);
+                super::icones::no_centro(ui.painter(), quadro.center(), (altura * 0.6).min(24.0), Icone::Camera, tema().sobre);
             } else if resp.hovered() || resp.has_focus() {
                 ui.painter().rect_stroke(quadro, 3, Stroke::new(1.5, tema().claro), StrokeKind::Inside);
             }

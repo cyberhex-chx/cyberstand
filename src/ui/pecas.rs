@@ -1,7 +1,7 @@
 //! Cores e peças comuns a todas as telas.
 
 use super::icones::{self, Icone};
-use crate::retrato::{tons, Cor, TEMA_PADRAO};
+use crate::retrato::{apagada, tons, Cor, TEMA_PADRAO};
 use eframe::egui::{self, vec2, Align2, Color32, CornerRadius, Frame, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui};
 use std::{cell::Cell, sync::Arc};
 
@@ -28,19 +28,23 @@ pub const PERIGO_TEXTO: Color32 = Color32::from_rgb(0xff, 0x7f, 0x86);
 pub const AO_VIVO_TEXTO: Color32 = Color32::from_rgb(0xff, 0x7f, 0x86);
 pub const LIGADO: Color32 = Color32::from_rgb(0x7f, 0xd8, 0x8a);
 
-/// Os três tons da cor do app: o de fundo de botão, o dele sob o ponteiro e o de
-/// linhas, ícones e texto.
+/// Os tons da cor do app: o de fundo de botão, o dele sob o ponteiro, o de linhas,
+/// ícones e texto, o que se escreve por cima dela, e um escuro que aceita branco.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Tema {
     pub cheio: Color32,
     pub vivo: Color32,
     pub claro: Color32,
+    pub sobre: Color32,
+    pub apagado: Color32,
 }
 
 impl From<Option<Cor>> for Tema {
     fn from(c: Option<Cor>) -> Self {
-        let [cheio, vivo, claro] = tons(c.unwrap_or(TEMA_PADRAO)).map(|[r, g, b]| Color32::from_rgb(r, g, b));
-        Self { cheio, vivo, claro }
+        let c = c.unwrap_or(TEMA_PADRAO);
+        let [cheio, vivo, claro, sobre] = tons(c).map(|[r, g, b]| Color32::from_rgb(r, g, b));
+        let [r, g, b] = apagada(c);
+        Self { cheio, vivo, claro, sobre: if sobre == Color32::WHITE { BRANCO } else { sobre }, apagado: Color32::from_rgb(r, g, b) }
     }
 }
 
@@ -63,10 +67,25 @@ pub fn usar_tema(ctx: &egui::Context, cor: Option<Cor>) {
 
 fn tingir(v: &mut egui::Visuals) {
     let t = tema();
-    v.selection.bg_fill = t.cheio;
+    // Em texto e listas, onde o egui escreve por cima em branco ou em `claro`.
+    v.selection.bg_fill = t.apagado;
     v.selection.stroke = Stroke::new(1.5, t.claro);
     v.hyperlink_color = t.claro;
-    (v.widgets.active.bg_fill, v.widgets.active.weak_bg_fill) = (t.cheio, t.cheio);
+    (v.widgets.active.bg_fill, v.widgets.active.weak_bg_fill) = (t.apagado, t.apagado);
+}
+
+/// O que se lê por cima deste fundo.
+fn sobre(fundo: Color32) -> Color32 {
+    let t = tema();
+    if fundo == t.cheio || fundo == t.vivo { t.sobre } else { BRANCO }
+}
+
+/// Controle deslizante com o trecho preenchido na cor exata do app.
+pub fn deslizante(ui: &mut Ui, s: egui::Slider) -> Response {
+    let antes = std::mem::replace(&mut ui.visuals_mut().selection.bg_fill, tema().cheio);
+    let r = ui.add(s.trailing_fill(true));
+    ui.visuals_mut().selection.bg_fill = antes;
+    r
 }
 
 pub const FORTE: &str = "forte";
@@ -140,19 +159,20 @@ pub fn foco(ui: &Ui, r: &Response) {
     }
 }
 
-fn botao(ui: &mut Ui, icone: Option<Icone>, t: &str, cor: Color32, sobre: Color32) -> Response {
-    let texto = ui.painter().layout_no_wrap(t.into(), fonte_forte(15.0), BRANCO);
+fn botao(ui: &mut Ui, icone: Option<Icone>, t: &str, cor: Color32, apontado: Color32) -> Response {
+    let letra = sobre(cor);
+    let texto = ui.painter().layout_no_wrap(t.into(), fonte_forte(15.0), letra);
     let extra = if icone.is_some() { 26.0 } else { 0.0 };
     let (r, resp) = ui.allocate_exact_size(vec2(texto.size().x + extra + 28.0, 38.0), Sense::click());
     let ativo = ui.is_enabled();
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ativo, t));
-    ui.painter().rect_filled(r, CANTO, if resp.hovered() && ativo { sobre } else { cor });
+    ui.painter().rect_filled(r, CANTO, if resp.hovered() && ativo { apontado } else { cor });
     let mut x = r.left() + 14.0;
     if let Some(i) = icone {
-        icones::no_centro(ui.painter(), egui::pos2(x + 9.0, r.center().y), 18.0, i, BRANCO);
+        icones::no_centro(ui.painter(), egui::pos2(x + 9.0, r.center().y), 18.0, i, letra);
         x += extra;
     }
-    ui.painter().galley(egui::pos2(x, r.center().y - texto.size().y / 2.0), texto, BRANCO);
+    ui.painter().galley(egui::pos2(x, r.center().y - texto.size().y / 2.0), texto, letra);
     foco(ui, &resp);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -176,12 +196,13 @@ pub fn largo(ui: &mut Ui, icone: Icone, t: &str, destaque: bool) -> Response {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
     let ativo = ui.is_enabled();
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ativo, t));
-    let (cor, sobre) = if destaque && ativo { (tema().cheio, tema().vivo) } else { (GRAFITE, CHUMBO) };
-    ui.painter().rect_filled(r, CANTO, if resp.hovered() && ativo { sobre } else { cor });
-    let texto = ui.painter().layout_no_wrap(t.into(), fonte_forte(15.0), BRANCO);
+    let (cor, apontado) = if destaque && ativo { (tema().cheio, tema().vivo) } else { (GRAFITE, CHUMBO) };
+    ui.painter().rect_filled(r, CANTO, if resp.hovered() && ativo { apontado } else { cor });
+    let letra = sobre(cor);
+    let texto = ui.painter().layout_no_wrap(t.into(), fonte_forte(15.0), letra);
     let x = r.center().x - (texto.size().x + 26.0) / 2.0;
-    icones::no_centro(ui.painter(), egui::pos2(x + 9.0, r.center().y), 18.0, icone, BRANCO);
-    ui.painter().galley(egui::pos2(x + 26.0, r.center().y - texto.size().y / 2.0), texto, BRANCO);
+    icones::no_centro(ui.painter(), egui::pos2(x + 9.0, r.center().y), 18.0, icone, letra);
+    ui.painter().galley(egui::pos2(x + 26.0, r.center().y - texto.size().y / 2.0), texto, letra);
     foco(ui, &resp);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -191,9 +212,9 @@ pub fn quadrado(ui: &mut Ui, icone: Icone, nome: &str, destaque: bool) -> Respon
     let (r, resp) = ui.allocate_exact_size(vec2(40.0, 36.0), Sense::click());
     let ativo = ui.is_enabled();
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ativo, nome));
-    let (cor, sobre) = if destaque { (tema().cheio, tema().vivo) } else { (GRAFITE, CHUMBO) };
-    ui.painter().rect_filled(r, CANTO, if resp.hovered() && ativo { sobre } else { cor });
-    icones::no_centro(ui.painter(), r.center(), 19.0, icone, BRANCO);
+    let (cor, apontado) = if destaque { (tema().cheio, tema().vivo) } else { (GRAFITE, CHUMBO) };
+    ui.painter().rect_filled(r, CANTO, if resp.hovered() && ativo { apontado } else { cor });
+    icones::no_centro(ui.painter(), r.center(), 19.0, icone, sobre(cor));
     foco(ui, &resp);
     resp.on_hover_text(nome).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -217,7 +238,7 @@ fn icone_solto(ui: &mut Ui, icone: Icone, nome: &str, ligado: bool, perigo: bool
         _ => Color32::TRANSPARENT,
     };
     ui.painter().rect_filled(r, CANTO, fundo);
-    let cor = if perigo && fundo == Color32::TRANSPARENT { PERIGO_TEXTO } else { BRANCO };
+    let cor = if perigo && fundo == Color32::TRANSPARENT { PERIGO_TEXTO } else { sobre(fundo) };
     icones::no_centro(ui.painter(), r.center(), 20.0, icone, cor);
     foco(ui, &resp);
     resp.on_hover_text(nome).on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -231,8 +252,9 @@ pub fn chave(ui: &mut Ui, ligada: &mut bool, nome: &str) -> Response {
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *ligada, nome));
     let t = ui.ctx().animate_bool(resp.id, *ligada);
-    ui.painter().rect_filled(r, 12, if *ligada { tema().vivo } else { CHUMBO });
-    ui.painter().circle_filled(egui::pos2(egui::lerp(r.left() + 12.0..=r.right() - 12.0, t), r.center().y), 8.5, BRANCO);
+    let fundo = if *ligada { tema().cheio } else { CHUMBO };
+    ui.painter().rect_filled(r, 12, fundo);
+    ui.painter().circle_filled(egui::pos2(egui::lerp(r.left() + 12.0..=r.right() - 12.0, t), r.center().y), 8.5, sobre(fundo));
     if resp.has_focus() {
         ui.painter().rect_stroke(r.expand(2.0), 13, Stroke::new(2.0, BRANCO), StrokeKind::Outside);
     }
@@ -275,14 +297,14 @@ pub fn opcao_perigosa(ui: &mut Ui, icone: Icone, t: &str) -> bool {
     linha_do_menu(ui, icone, t, PERIGO_TEXTO, PERIGO)
 }
 
-fn linha_do_menu(ui: &mut Ui, icone: Icone, t: &str, cor: Color32, sobre: Color32) -> bool {
+fn linha_do_menu(ui: &mut Ui, icone: Icone, t: &str, cor: Color32, fundo: Color32) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, t));
     let apontada = resp.hovered() || resp.has_focus();
     if apontada {
-        ui.painter().rect_filled(r, CANTO, sobre);
+        ui.painter().rect_filled(r, CANTO, fundo);
     }
-    let cor = if apontada { BRANCO } else { cor };
+    let cor = if apontada { sobre(fundo) } else { cor };
     icones::no_centro(ui.painter(), egui::pos2(r.left() + 18.0, r.center().y), 17.0, icone, cor);
     ui.painter().text(egui::pos2(r.left() + 36.0, r.center().y), Align2::LEFT_CENTER, t, egui::FontId::proportional(15.0), cor);
     let sim = resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();

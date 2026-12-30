@@ -95,7 +95,7 @@ const minha = await js('window.minhaFoto = minha.img, minha.av');
 await js(`$('pronto').click()`);
 assert.equal(await js(`legivel('000000')`) !== 'rgb(0,0,0)' && await js(`legivel('7fd88a')`), 'rgb(127,216,138)', 'só clareia o que não se leria');
 // As mesmas contas de src/retrato.rs (`qualquer_tema_se_le` as imprime).
-assert.deepEqual(await js(`[tons(''), tons('7fd88a'), tons('000000')]`), [['#702090', '#8630aa', '#c18ae0'], ['rgb(67,114,73)', 'rgb(81,124,86)', 'rgb(127,216,138)'], ['rgb(63,63,63)', 'rgb(77,77,77)', 'rgb(153,153,153)']]);
+assert.deepEqual(await js(`[tons(''), tons('7fd88a'), tons('000000')]`), [['#702090', '#8630aa', '#c18ae0', '#fff'], ['rgb(127,216,138)', 'rgb(139,219,149)', 'rgb(127,216,138)', '#000'], ['rgb(63,63,63)', 'rgb(82,82,82)', 'rgb(153,153,153)', '#fff']]);
 
 // A sala é da Ana, com foto e cor próprias; a foto é a que era da Bia, com outra beirada.
 await escolher('#7030a0', '#7030a0'); await js(`recorte.usar()`); const daSala = await js('({av: minha.av, img: minha.img})');
@@ -111,7 +111,7 @@ await js(`window.RTCReal = RTCPeerConnection; window.quantas = 0; window.RTCPeer
 await js(`$('nome').value='Leo';$('entrar').requestSubmit()`);
 await ate('transmissão com a foto e a plateia', () => js(`!!document.querySelector('#escolha button > .rosto img') && /Bia/.test(document.querySelector('#escolha .plateia').title)`));
 await ate('foto da sala na página', () => js(`!$('cara').hidden && !!$('cara').querySelector('img') && $('cara').title === 'Cinema'`));
-assert.deepEqual(await js(`['--roxo', '--vivo', '--lilas'].map(v => document.documentElement.style.getPropertyValue(v))`), await js(`tons('7fd88a')`), 'a página veste a cor da sala');
+assert.deepEqual(await js(`['--roxo', '--vivo', '--lilas', '--sobre'].map(v => document.documentElement.style.getPropertyValue(v))`), await js(`tons('7fd88a')`), 'a página veste a cor da sala');
 await js(`ouvirCara({dono: false, cara: {av: '', cor: '', v: 3}})`);
 assert.equal(await js('cara.v'), 5, 'uma lembrança velha não desfaz a nova');
 await retrato('escolha');

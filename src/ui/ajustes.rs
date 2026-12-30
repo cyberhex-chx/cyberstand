@@ -305,7 +305,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label("Volume");
                     ui.spacing_mut().slider_width = 160.0;
-                    let r = ui.add(egui::Slider::new(&mut self.cfg.sons_volume, 10..=200).step_by(10.0).suffix("%").trailing_fill(true));
+                    let r = deslizante(ui, egui::Slider::new(&mut self.cfg.sons_volume, 10..=200).step_by(10.0).suffix("%"));
                     r.widget_info(|| egui::WidgetInfo::slider(true, self.cfg.sons_volume as f64, "Volume dos avisos"));
                     if r.changed() {
                         crate::avisos::VOLUME.store(self.cfg.sons_volume, Ordering::Relaxed);

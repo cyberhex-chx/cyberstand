@@ -138,7 +138,8 @@ fn cor_do_app_se_troca_e_se_restaura() {
     h.run_steps(4);
     let verde = Some([0x7f, 0xd8, 0x8a]);
     assert!(h.state().cfg.tema == verde && h.state().tema_salvo == verde && tema() == verde.into());
-    assert_eq!(h.ctx.global_style().visuals.selection.bg_fill, tema().cheio);
+    assert_eq!(h.ctx.global_style().visuals.selection.bg_fill, tema().apagado);
+    assert_eq!(tema().cheio, egui::Color32::from_rgb(0x7f, 0xd8, 0x8a), "a cor aplicada é a escolhida");
     clicar(&mut h, "Restaurar a cor padrão");
     assert!(h.state().cfg.tema.is_none() && tema() == padrao);
     // Numa sala com cor, vale a dela, a menos que a pessoa não queira.
@@ -1110,6 +1111,8 @@ fn imagens() {
         ("salas-com-cara", visita.clone(), Salas, false, [1120.0, 900.0]),
         ("menu-sala-minha", visita.clone(), Salas, false, [1120.0, 900.0]),
         ("perfil-da-sala", visita.clone(), Sala, false, g),
+        ("tema-azul", ao_vivo.clone(), Ajustes, false, [1120.0, 1000.0]),
+        ("tema-azul-janelas", parado.clone(), Sala, true, g),
         ("tema-verde", ao_vivo.clone(), Ajustes, false, [1120.0, 1000.0]),
         ("plateia-controles", com_plateia(), Sala, false, g),
         ("p-plateia-controles", com_plateia(), Sala, false, p),
@@ -1157,6 +1160,7 @@ fn imagens() {
                 g.avatar = avatar([20, 90, 150]).em_base64().into();
                 a.cfg.salas[1].cor = Some([0xff, 0xa0, 0x5c]);
             }
+            "tema-azul" | "tema-azul-janelas" => a.cfg.tema = Some([0, 0xc3, 0xff]),
             "tema-verde" => a.cfg.tema = Some([0x7f, 0xd8, 0x8a]),
             "sem-sala" => {
                 a.painel.lock().unwrap().sala = None;

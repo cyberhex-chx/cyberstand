@@ -180,7 +180,7 @@ impl App {
                 }
             });
             ui.spacing_mut().slider_width = (onde.width() - 312.0).clamp(40.0, 130.0);
-            let s = ui.add(egui::Slider::new(&mut self.cfg.caneta_tamanho, TAMANHOS).show_value(false).trailing_fill(true));
+            let s = deslizante(ui, egui::Slider::new(&mut self.cfg.caneta_tamanho, TAMANHOS).show_value(false));
             s.widget_info(|| egui::WidgetInfo::slider(true, self.cfg.caneta_tamanho as f64, "Tamanho da caneta"));
             if s.drag_stopped() || s.lost_focus() {
                 self.salvar();

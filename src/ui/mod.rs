@@ -1022,8 +1022,8 @@ impl App {
             let canto = egui::CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 };
             ui.painter().add(egui::Shadow { offset: [0, 3], blur: 14, spread: 0, color: Color32::from_black_alpha(150) }.as_shape(r, canto));
             ui.painter().rect_filled(r, canto, if resp.hovered() { tema().vivo } else { tema().cheio });
-            cortado(ui, r.min + vec2(16.0, 6.0), r.width() - 64.0, t, fonte_forte(16.0), BRANCO);
-            cortado(ui, r.min + vec2(16.0, 28.0), r.width() - 64.0, &detalhe, egui::FontId::proportional(13.5), Color32::from_rgb(0xe6, 0xd6, 0xee));
+            cortado(ui, r.min + vec2(16.0, 6.0), r.width() - 64.0, t, fonte_forte(16.0), tema().sobre);
+            cortado(ui, r.min + vec2(16.0, 28.0), r.width() - 64.0, &detalhe, egui::FontId::proportional(13.5), tema().sobre);
             foco(ui, &resp);
             let x = Rect::from_center_size(egui::pos2(r.right() - 28.0, r.center().y), vec2(36.0, 34.0));
             let mut lado = ui.new_child(egui::UiBuilder::new().max_rect(x).id_salt("dispensar"));
@@ -1397,7 +1397,7 @@ impl App {
         let texto = if t.mudo { "mudo".into() } else { format!("{v:.0}%") };
         ui.add_sized([42.0, 18.0], egui::Label::new(egui::RichText::new(texto).small().color(if v > 100.0 && !t.mudo { tema().claro } else { BRANCO })));
         ui.spacing_mut().slider_width = largura;
-        let s = ui.add(egui::Slider::new(&mut v, 0.0..=300.0).step_by(5.0).trailing_fill(true).show_value(false));
+        let s = deslizante(ui, egui::Slider::new(&mut v, 0.0..=300.0).step_by(5.0).show_value(false));
         s.widget_info(|| egui::WidgetInfo::slider(true, v as f64, format!("Volume de {}", t.quem)));
         if s.double_clicked() {
             v = 100.0;

@@ -65,23 +65,33 @@ pub const TEMA_PADRAO: Cor = [0x70, 0x20, 0x90];
 /// Fundo dos painéis.
 const PAINEL: Cor = [0x17, 0x14, 0x1c];
 
-/// Da cor escolhida para o app ou para a sala, os três tons em que ela aparece:
-/// fundo de botão, ele sob o ponteiro, e linhas e texto. Muda só o que falta para o
-/// branco se ler no botão e o botão se ver no painel. A página faz a mesma conta.
-pub fn tons(c: Cor) -> [Cor; 3] {
+fn contraste(a: Cor, b: Cor) -> f32 {
+    (luz(a).max(luz(b)) + 0.05) / (luz(a).min(luz(b)) + 0.05)
+}
+
+fn escurecida(c: Cor, n: u32) -> Cor {
+    c.map(|x| (x as u32 - x as u32 * n / 40) as u8)
+}
+
+/// Da cor escolhida para o app ou para a sala, os tons em que ela aparece: fundo de
+/// botão, ele sob o ponteiro, linhas e texto, e o que se escreve por cima dela. O
+/// botão tem a cor exata, a menos que ela sumisse no painel: quem muda para se ler é
+/// o texto, branco ou preto. A página faz a mesma conta.
+pub fn tons(c: Cor) -> [Cor; 4] {
     if c == TEMA_PADRAO {
-        return [c, [0x86, 0x30, 0xaa], [0xc1, 0x8a, 0xe0]];
+        return [c, [0x86, 0x30, 0xaa], [0xc1, 0x8a, 0xe0], [255; 3]];
     }
-    let contraste = |a: Cor, b: Cor| (luz(a).max(luz(b)) + 0.05) / (luz(a).min(luz(b)) + 0.05);
-    let escuro = |n: u32| c.map(|x| (x as u32 - x as u32 * n / 40) as u8);
     let claro = |c: Cor, n: u32| c.map(|x| (x as u32 + (255 - x as u32) * n / 40) as u8);
-    let cheio = if contraste(c, PAINEL) < 1.6 && luz(c) < 0.1 {
-        (0..=40).map(|n| claro(c, n)).find(|m| contraste(*m, PAINEL) >= 1.6)
-    } else {
-        (0..=40).map(escuro).find(|m| contraste(*m, [255; 3]) >= 5.5)
-    }
-    .unwrap_or(TEMA_PADRAO);
-    [cheio, claro(cheio, 3), legivel(c)]
+    let cheio = (0..=40).map(|n| claro(c, n)).find(|m| contraste(*m, PAINEL) >= 1.6).unwrap_or(TEMA_PADRAO);
+    let preto = luz(cheio) > 0.17;
+    // Sob o ponteiro ele clareia, a menos que isso o confundisse com o texto ou não se visse.
+    let vivo = if luz(cheio) > if preto { 0.7 } else { 0.1 } { escurecida(cheio, 4) } else { claro(cheio, 4) };
+    [cheio, vivo, legivel(c), if preto { [0; 3] } else { [255; 3] }]
+}
+
+/// O tom escuro da cor, para o que se marca com texto branco por cima.
+pub fn apagada(c: Cor) -> Cor {
+    (0..=40).map(|n| escurecida(c, n)).find(|m| contraste(*m, [255; 3]) >= 5.5).unwrap_or(TEMA_PADRAO)
 }
 
 #[derive(PartialEq)]
@@ -213,13 +223,14 @@ mod testes {
 
     #[test]
     fn qualquer_tema_se_le() {
-        let contraste = |a: Cor, b: Cor| (luz(a).max(luz(b)) + 0.05) / (luz(a).min(luz(b)) + 0.05);
         let passos = [0u8, 40, 90, 128, 170, 220, 255];
         for r in passos {
             for g in passos {
                 for b in passos {
-                    let [cheio, vivo, claro] = tons([r, g, b]);
-                    assert!(contraste(cheio, [255; 3]) >= 5.4 && contraste(vivo, [255; 3]) >= 4.5, "{r} {g} {b}: {cheio:?} {vivo:?}");
+                    let [cheio, vivo, claro, sobre] = tons([r, g, b]);
+                    assert!(contraste(cheio, sobre) >= 4.4 && contraste(vivo, sobre) >= 4.4, "{r} {g} {b}: {cheio:?} {vivo:?} {sobre:?}");
+                    assert!(cheio == [r, g, b] || contraste([r, g, b], PAINEL) < 1.6, "{r} {g} {b}: a cor aplicada é a escolhida");
+                    assert!(contraste(apagada([r, g, b]), [255; 3]) >= 5.4);
                     assert!(contraste(cheio, PAINEL) >= 1.55 && contraste(claro, FUNDO) >= 4.5 && vivo != cheio, "{r} {g} {b}: {cheio:?}");
                 }
             }
