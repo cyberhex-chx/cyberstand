@@ -531,6 +531,7 @@ impl Sala {
         let painel = Arc::new(Mutex::new(Painel::default()));
         plataforma::CURSOR.store(cfg.cursor, Ordering::Relaxed);
         crate::aba::LIGADO.store(cfg.som_da_aba, Ordering::Relaxed);
+        crate::nivelador::LIGADO.store(cfg.nivelar, Ordering::Relaxed);
         clipe::LIGADO.store(cfg.clipes, Ordering::Relaxed);
         crate::endereco::vigiar(&cfg.stun);
         if let Some(d) = primeira {

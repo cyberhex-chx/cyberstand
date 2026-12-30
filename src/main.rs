@@ -15,6 +15,7 @@ mod endereco;
 mod espectador;
 mod latencia;
 mod mesa;
+mod nivelador;
 mod palco;
 mod plataforma;
 mod registro;

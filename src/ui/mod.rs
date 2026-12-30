@@ -584,6 +584,11 @@ impl App {
                     ui.add_space(8.0);
                     self.regua_do_volume(ui, t, 160.0);
                 });
+                if opcao_do_menu(ui, Icone::Nivel, if self.cfg.nivelar { "Parar de nivelar o volume" } else { "Nivelar o volume" }) {
+                    self.cfg.nivelar = !self.cfg.nivelar;
+                    crate::nivelador::LIGADO.store(self.cfg.nivelar, Ordering::Relaxed);
+                    self.salvar();
+                }
                 ui.separator();
             }
             let varias = p.transmissoes.iter().filter(|t| t.vendo).chain(&p.minha).count() > 1;

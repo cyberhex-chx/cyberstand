@@ -9,7 +9,7 @@ import {abrirNavegador} from './abrir-navegador.mjs';
 
 const [,, navegador, pasta] = process.argv;
 const perfil = fs.mkdtempSync(path.join(os.tmpdir(), 'arq-'));
-const api = abrirNavegador(navegador, perfil, ['--window-size=1280,800']);
+const api = abrirNavegador(navegador, perfil, ['--window-size=1280,800', '--mute-audio', '--autoplay-policy=no-user-gesture-required']);
 const dorme = ms => new Promise(r => setTimeout(r, ms));
 let alvo;
 for (let i = 0; i < 80 && !alvo; i++) { await dorme(250); try { alvo = (await api('/json')).find(t => t.type === 'page'); } catch {} }
@@ -56,5 +56,23 @@ assert.deepEqual(await lugares(), mexido, 'o arranjo fica guardado');
 // Um "oi" só um pouco atrasado também não vale; o resto tem 30 s de folga.
 assert.deepEqual(await js(`[{d:'a1',h:1000000},{d:'a1',h:990000},{t:'ice',d:'a1',h:990000},{d:'a1',h:900000},{d:'a2',h:1100000},{d:'a1',h:1000000},{d:'a2'},{d:'b',c:'bia',h:5},{d:'c',c:'caio'},{t:'tchau',d:'a2',h:1}].map(m=>repetida({t:'oi',c:'ana',...m}))`),
   [false, true, false, true, false, true, true, false, false, false]);
+
+// O nivelador, com os mesmos casos do nivelador.rs: baixo e alto chegam juntos, uma
+// cena calma continua calma, e o silêncio não levanta o chiado.
+const nivel = passos => js(`(()=>{const n={media:0,ouvido:0,ganho:0},r=[];for(const [db,s] of ${JSON.stringify(passos)}){for(let i=0;i<s*10;i++)nivelar(n,10**((db+.691)/10),.1,true);r.push(Math.round(n.ganho*10)/10)}return r})()`);
+assert.deepEqual(await nivel([[-37, 10]]), [17]);
+assert.deepEqual(await nivel([[-7, 10]]), [-12]);
+assert.deepEqual(await nivel([[-37, 10], [-80, 20]]), [17, 17]);
+r = await nivel([[-17, 10], [-45, 3], [-45, 100]]);
+assert(r[1] - r[0] < 1.5 && r[2] - r[0] > 15, 'pausa e mudança: ' + r);
+// Com som de verdade: um tom fraco sobe pelo amplificador, sem mexer na régua.
+await js(`(()=>{const c=new AudioContext(),o=c.createOscillator(),g=c.createGain(),d=c.createMediaStreamDestination();o.frequency.value=997;g.gain.value=.01;o.connect(g).connect(d);o.start();const f=fontes.get('x');f.v.srcObject=d.stream;$('som').hidden=true;return f.v.play().then(()=>1)})()`);
+for (let i = 0; i < 60 && !(await js(`fontes.get('x').som?.ganho.gain.value > 3`)); i++) await dorme(100);
+r = await js(`(()=>{const f=fontes.get('x');return [f.som?.ganho.gain.value, f.faixa.value, f.el.classList.contains('reforco')]})()`);
+assert(r[0] > 3 && r[1] === '100' && !r[2], 'tom fraco: ' + r);
+await js(`fontes.get('x').el.querySelector('.nivelar').click()`);
+for (let i = 0; i < 40 && !(await js(`fontes.get('x').nivel.ganho === 0`)); i++) await dorme(100);
+assert.deepEqual(await js(`[fontes.get('x').nivel.ganho, localStorage.nivelar, document.querySelectorAll('.nivelar[aria-pressed=false]').length]`), [0, 'nao', 3]);
+await foto('nivelar');
 console.log('arranjos da página: OK');
 process.exit(0);

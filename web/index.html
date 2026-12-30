@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <!-- Só o script desta página roda. O teste `pagina_so_roda_o_proprio_script` diz o hash novo quando ele muda. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-evkZE8JN2a78bv/k+ODYlAlWJIcjVFzNw+IR18i9CXs='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/gd8qGrTl2Rs5PPFZh9M47LC7dMtXuec3gelX+2Yjp4='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
 <title>cyberstand.</title>
 <meta name="theme-color" content="#702090">
 <meta name="description" content="Entre na sala e assista ao vivo pelo navegador, sem instalar nada.">
@@ -223,6 +223,7 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
       <div class="titulo"><span class="plateia"></span><b></b><span class="numeros"></span></div>
       <button class="mudo" aria-pressed="false">Silenciar</button>
       <label class="controle"><span class="nivel">100%</span><input type="range" min="0" max="300" step="5" value="100" list="marcas"></label>
+      <button class="nivelar" title="Aumenta sozinho o som de quem transmite baixo e segura o de quem transmite alto">Nivelar</button>
       <button class="ampliar" aria-pressed="false">Ampliar</button>
       <button class="fechar">Parar de ver</button>
       <button class="cheia">Tela cheia</button>
@@ -507,21 +508,51 @@ function amplificador(ctx, origem) {
   return {ctx, ganho, saida, origem};
 }
 
+/* Deixa todas com um volume parecido, como o `nivelador.rs` do app: mede como o
+   ouvido percebe (BS.1770) e anda devagar. Os números são os mesmos de lá. */
+let nivelando = guardado('nivelar') !== 'nao';
+function medidorDeSom(ctx, origem) {
+  const agudos = ctx.createBiquadFilter(), graves = ctx.createBiquadFilter(), leitura = ctx.createAnalyser();
+  agudos.type = 'highshelf'; agudos.frequency.value = 1682; agudos.gain.value = 4;
+  graves.type = 'highpass'; graves.frequency.value = 38; graves.Q.value = -6;
+  leitura.fftSize = 8192; origem.connect(agudos).connect(graves).connect(leitura);
+  const v = new Float32Array(leitura.fftSize);
+  // A leitura junta os dois canais em um; a norma os soma.
+  return {origem, ler() { leitura.getFloatTimeDomainData(v); let s = 0; for (const x of v) s += x * x; return 2 * s / v.length; }};
+}
+const emDb = e => 10 * Math.log10(Math.max(e, 1e-12)) - 0.691;
+function nivelar(n, e, dt, ligado) {
+  if (!ligado) { n.media = n.ouvido = 0; n.ganho -= Math.sign(n.ganho) * Math.min(Math.abs(n.ganho), 20 * dt); return; }
+  if (emDb(e) <= -65) return;
+  const memoria = n.ouvido > 1 && emDb(e) < emDb(n.media) - 20 ? 24 : 3;
+  n.ouvido += dt; n.media += (e - n.media) * Math.min(dt / Math.min(memoria, n.ouvido), 1);
+  if (n.ouvido <= 0.5) return;
+  const quer = Math.min(Math.max(-20 - emDb(n.media), -12), 30);
+  n.ganho += Math.min(Math.max(quer - n.ganho, -20 * dt), 6 * dt);
+}
+const mostrarNivelar = (onde = document) => { for (const b of onde.querySelectorAll('.nivelar')) b.setAttribute('aria-pressed', nivelando); };
+let nivelado = performance.now();
+setInterval(() => {
+  const agora = performance.now(), dt = Math.min((agora - nivelado) / 1000, 1); nivelado = agora;
+  for (const f of fontes.values()) f.nivelar(dt);
+}, 100);
+
 class Fonte {
   constructor(id) {
-    Object.assign(this, {id, quem: '', av: '', cor: '', vendo: [], app: null, quero: undefined, visto: 0, chegada: performance.now(), andou: 0, pc: null, sessao: 0, espera: [], ice: [], som: null, mudo: false, antes: {}, demoras: [], voltas: [], captura: null, latencia: null, tentativas: 0, falhou: false, pedido: Date.now()});
+    Object.assign(this, {id, quem: '', av: '', cor: '', vendo: [], app: null, quero: undefined, visto: 0, chegada: performance.now(), andou: 0, pc: null, sessao: 0, espera: [], ice: [], som: null, mudo: false, medida: null, nivel: {media: 0, ouvido: 0, ganho: 0}, antes: {}, demoras: [], voltas: [], captura: null, latencia: null, tentativas: 0, falhou: false, pedido: Date.now()});
     const e = this.el = document.importNode($('molde').content.firstElementChild, true), q = c => e.querySelector(c);
     this.v = q('video'); this.faixa = q('input');
     this.faixa.oninput = () => { this.mudo = false; this.aplicarVolume(); guardado('volume:' + this.quem, this.faixa.value); };
     q('.controle').ondblclick = () => { this.faixa.value = 100; this.faixa.oninput(); };
     q('.mudo').onclick = () => { this.mudo = !this.mudo; this.aplicarVolume(); };
+    q('.nivelar').onclick = () => { nivelando = !nivelando; guardado('nivelar', nivelando ? 'sim' : 'nao'); mostrarNivelar(); };
     q('.recado button').onclick = () => this.ver(false);
     q('.fechar').onclick = () => { this.ver(false); };
     q('.ampliar').onclick = () => this.ampliar();
     q('.cheia').onclick = () => alternar(e);
     e.oncontextmenu = c => abrirMenu(c, this.opcoes());
     this.v.ondblclick = () => { if (!e.classList.contains('mini')) alternar(e); };
-    mexer(this);
+    mexer(this); mostrarNivelar(e);
   }
   get ligada() { return this.pc?.connectionState === 'connected'; }
   chegou(m) {
@@ -627,11 +658,11 @@ class Fonte {
     }
   }
   aplicarVolume() {
-    const n = +this.faixa.value, real = this.mudo ? 0 : n, v = this.v, b = this.el.querySelector('.mudo');
+    const n = +this.faixa.value, real = this.mudo ? 0 : n * 10 ** (this.nivel.ganho / 20), v = this.v, b = this.el.querySelector('.mudo');
     this.el.querySelector('.nivel').textContent = this.mudo ? 'mudo' : n + '%';
-    this.el.classList.toggle('reforco', real > 100);
+    this.el.classList.toggle('reforco', !this.mudo && n > 100);
     b.setAttribute('aria-pressed', this.mudo); b.textContent = this.mudo ? 'Ouvir' : 'Silenciar';
-    if (n <= 100 && !this.som) { v.volume = real / 100; return; }
+    if (real <= 100 && !this.som) { v.volume = real / 100; return; }
     const midia = v.srcObject;
     if (!midia || !midia.getAudioTracks().length || !$('som').hidden) return;
     // Uma vez ligado, o amplificador continua: trocar de caminho daria estalo.
@@ -642,6 +673,18 @@ class Fonte {
     }
     this.som.ganho.gain.setTargetAtTime(real / 100, ctx.currentTime, 0.02);
     ctx.resume().then(() => { v.muted = true; }).catch(() => {});
+  }
+  /* Só mede; o ganho sai pelo volume de sempre, que passa ao amplificador se precisar. */
+  nivelar(dt) {
+    const midia = this.v.srcObject, antes = this.nivel.ganho;
+    if (nivelando && this.medida?.midia !== midia && midia?.getAudioTracks().length && $('som').hidden && !this.v.paused) {
+      ctx ??= new AudioContext({latencyHint: 'interactive'}); ctx.resume().catch(() => {});
+      this.medida?.origem.disconnect();
+      this.medida = {...medidorDeSom(ctx, ctx.createMediaStreamSource(midia)), midia};
+    }
+    if (!this.medida) return;
+    nivelar(this.nivel, nivelando && this.medida.midia === midia && ctx.state === 'running' ? this.medida.ler() : 0, dt, nivelando);
+    if (this.nivel.ganho !== antes) this.aplicarVolume();
   }
   async medir() {
     if (!this.ligada) return null;

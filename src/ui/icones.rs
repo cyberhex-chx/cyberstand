@@ -37,6 +37,10 @@ pub enum Icone {
     Clipe,
     Cadeado,
     Paleta,
+    /// Barras de alturas diferentes chegando à mesma linha.
+    Nivel,
+    Caneta,
+    Borracha,
 }
 
 pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
@@ -230,6 +234,21 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
             for (x, y) in [(8.0, 14.0), (8.2, 9.4), (12.2, 7.4), (16.0, 9.6)] {
                 p.circle_filled(em(x, y), 1.4 * k, cor);
             }
+        }
+        Icone::Nivel => {
+            linha(&[(3.0, 7.0), (21.0, 7.0)]);
+            for (x, y) in [(6.0, 15.5), (12.0, 10.5), (18.0, 13.0)] {
+                linha(&[(x, 20.0), (x, y)]);
+            }
+        }
+        Icone::Caneta => {
+            linha(&[(4.0, 20.0), (5.2, 15.4), (16.2, 4.4), (19.6, 7.8), (8.6, 18.8), (4.0, 20.0)]);
+            linha(&[(13.6, 7.0), (17.0, 10.4)]);
+        }
+        Icone::Borracha => {
+            linha(&[(9.0, 19.5), (4.0, 14.5), (13.5, 5.0), (20.0, 11.5), (12.0, 19.5), (9.0, 19.5)]);
+            linha(&[(8.6, 9.9), (15.1, 16.4)]);
+            linha(&[(9.0, 19.5), (20.5, 19.5)]);
         }
         Icone::Relogio => {
             arco((12.0, 12.0), 8.5, 0.0, 360.0);

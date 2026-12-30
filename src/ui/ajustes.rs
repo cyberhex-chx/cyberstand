@@ -239,6 +239,12 @@ impl App {
         });
         self.secao_dos_atalhos(ui);
         secao(ui, "Assistir", |ui| {
+            linha(ui, "Nivelar o volume", "Aumenta sozinho o som de quem transmite baixo e segura o de quem transmite alto. O volume de cada um continua valendo por cima.", |ui| {
+                if chave(ui, &mut self.cfg.nivelar, "Nivelar o volume").changed() {
+                    crate::nivelador::LIGADO.store(self.cfg.nivelar, Ordering::Relaxed);
+                    self.salvar();
+                }
+            });
             linha(ui, "Mostrar a latência", "Quanto a imagem demora da tela do amigo até a sua, no canto de cada vídeo.", |ui| {
                 if chave(ui, &mut self.cfg.latencia, "Mostrar a latência").changed() {
                     self.salvar();

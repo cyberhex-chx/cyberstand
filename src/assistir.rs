@@ -184,7 +184,8 @@ fn ligar(p: &gst::Pipeline, webrtc: &gst::Element, pad: &gst::Pad, imagem: &Arc<
     } else {
         gst::parse::bin_from_description(
             &format!(
-                "rtpopusdepay name=leitor ! opusdec plc=true ! audioconvert ! audioresample ! volume name=volume volume={} ! \
+                "rtpopusdepay name=leitor ! opusdec plc=true ! audioconvert ! \
+                 capsfilter name=plano caps=audio/x-raw,format=F32LE,rate=48000,layout=interleaved ! audioresample ! volume name=volume volume={} ! \
                  audioconvert ! rglimiter ! audioconvert ! audioresample ! {}",
                 *ganho.lock().unwrap(),
                 saida_de_som()
@@ -192,6 +193,9 @@ fn ligar(p: &gst::Pipeline, webrtc: &gst::Element, pad: &gst::Pad, imagem: &Arc<
             true,
         )?
     };
+    if let Some(e) = bin.by_name("plano") {
+        crate::nivelador::instalar(&e.static_pad("src").unwrap());
+    }
     guardar(&bin, gravador, tipo == "video");
     p.add(&bin)?;
     bin.sync_state_with_parent()?;

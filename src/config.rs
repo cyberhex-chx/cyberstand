@@ -51,6 +51,8 @@ pub struct Config {
     pub cursor: bool,
     /// Mostrar a latência de cada transmissão que assistimos.
     pub latencia: bool,
+    /// Levar todas as transmissões que ouvimos a um volume parecido.
+    pub nivelar: bool,
     /// Como as transmissões que assistimos dividem a tela.
     pub modo: Modo,
     pub livre: Livre,
@@ -206,6 +208,7 @@ impl Default for Config {
             atualizar: true,
             cursor: true,
             latencia: false,
+            nivelar: true,
             modo: Modo::default(),
             livre: Livre::default(),
             lateral: crate::ui::LATERAL_MIN,
