@@ -40,7 +40,7 @@ impl Rosto {
 }
 
 /// Seis algarismos hexadecimais, como `c18ae0`.
-fn ler_cor(t: &str) -> Option<Cor> {
+pub fn ler_cor(t: &str) -> Option<Cor> {
     if t.len() != 6 || !t.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }

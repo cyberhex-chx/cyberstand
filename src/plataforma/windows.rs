@@ -118,6 +118,32 @@ fn area_do_monitor(m: HMONITOR) -> Option<RECT> {
     unsafe { GetMonitorInfoW(m, &mut i) }.as_bool().then_some(i.rcMonitor)
 }
 
+fn moldura(h: HWND) -> windows::core::Result<RECT> {
+    let mut r = RECT::default();
+    unsafe { DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut RECT as *mut c_void, size_of::<RECT>() as u32)? };
+    Ok(r)
+}
+
+/// Onde está na tela o que se transmite: esquerda, topo, largura e altura. `None`
+/// se não está à vista.
+pub fn lugar_na_tela(j: &Janela) -> Option<[f32; 4]> {
+    let id: usize = j.tela().unwrap_or(&j.id).parse().ok()?;
+    let r = if j.tela().is_some() {
+        area_do_monitor(HMONITOR(id as *mut c_void))?
+    } else {
+        let h = HWND(id as *mut c_void);
+        let mut escondida = 0u32;
+        unsafe {
+            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut escondida as *mut u32 as *mut c_void, size_of::<u32>() as u32);
+            if escondida != 0 || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+                return None;
+            }
+        }
+        moldura(h).ok()?
+    };
+    (r.right > r.left && r.bottom > r.top).then(|| [r.left, r.top, r.right - r.left, r.bottom - r.top].map(|v| v as f32))
+}
+
 /// Todos os processos: o pai e o nome do executável de cada um.
 fn processos() -> std::collections::BTreeMap<u32, (u32, String)> {
     let mut v = std::collections::BTreeMap::new();
@@ -349,14 +375,10 @@ pub fn montar_video(j: &Janela, q: Qualidade, mesa: &Arc<Mesa>, parar: Arc<Atomi
         area_do_monitor(HMONITOR(id as *mut c_void)).unwrap_or_default()
     } else {
         let h = HWND(id as *mut c_void);
-        let mut r = RECT::default();
-        unsafe {
-            if IsIconic(h).as_bool() {
-                bail!("a janela se minimizou; volte para ela e tente de novo");
-            }
-            DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut RECT as *mut c_void, size_of::<RECT>() as u32)?;
+        if unsafe { IsIconic(h) }.as_bool() {
+            bail!("a janela se minimizou; volte para ela e tente de novo");
         }
-        r
+        moldura(h)?
     };
     let (l, a) = tamanho_de_saida((r.right - r.left).max(2) as u32, (r.bottom - r.top).max(2) as u32, q.altura_max);
     // Se a janela mudar de tamanho, a imagem é encaixada com bordas.

@@ -273,6 +273,17 @@ impl Sessao {
         Ok(self.registro.bind(*id, (*v).min(versao_max), &self.fila.handle(), ()))
     }
 
+    /// Pergunta o endereço de cada janela no Hyprland.
+    fn enderecar(&mut self) -> Result<()> {
+        let mapa = self.global::<GerenteMapa>(1)?;
+        let qh = self.fila.handle();
+        for (i, t) in self.e.topos.iter().enumerate() {
+            mapa.get_window_for_toplevel(&t.handle, &qh, i);
+        }
+        self.fila.roundtrip(&mut self.e)?;
+        Ok(())
+    }
+
     fn origem(&self, id: &str) -> Result<ExtImageCaptureSourceV1> {
         let qh = self.fila.handle();
         Ok(if let Some(nome) = id.strip_prefix(TELA) {
@@ -306,8 +317,7 @@ impl Sessao {
     }
 }
 
-/// Endereço da janela no Hyprland → PID do dono.
-fn pids_do_hyprland() -> Result<HashMap<u64, u32>> {
+fn perguntar_ao_hyprland(o_que: &str) -> Result<Vec<serde_json::Value>> {
     let caminho = format!(
         "{}/hypr/{}/.socket.sock",
         std::env::var("XDG_RUNTIME_DIR")?,
@@ -315,16 +325,45 @@ fn pids_do_hyprland() -> Result<HashMap<u64, u32>> {
     );
     let mut s = UnixStream::connect(caminho)?;
     s.set_read_timeout(Some(Duration::from_secs(2)))?;
-    s.write_all(b"j/clients")?;
+    s.write_all(format!("j/{o_que}").as_bytes())?;
     let mut txt = String::new();
     s.read_to_string(&mut txt)?;
-    let v: Vec<serde_json::Value> = serde_json::from_str(&txt)?;
-    Ok(v.iter()
-        .filter_map(|c| {
-            let e = c["address"].as_str()?.trim_start_matches("0x");
-            Some((u64::from_str_radix(e, 16).ok()?, c["pid"].as_u64()? as u32))
-        })
-        .collect())
+    Ok(serde_json::from_str(&txt)?)
+}
+
+fn endereco(c: &serde_json::Value) -> Option<u64> {
+    u64::from_str_radix(c["address"].as_str()?.trim_start_matches("0x"), 16).ok()
+}
+
+/// Endereço da janela no Hyprland → PID do dono.
+fn pids_do_hyprland() -> Result<HashMap<u64, u32>> {
+    Ok(perguntar_ao_hyprland("clients")?.iter().filter_map(|c| Some((endereco(c)?, c["pid"].as_u64()? as u32))).collect())
+}
+
+/// O monitor em que uma janela está à vista, e onde nele: esquerda, topo, largura e
+/// altura. `None` se ela está em outra área, ou se não dá para saber.
+pub fn lugar_da_janela(id: &str) -> Option<(String, [f32; 4])> {
+    // O endereço não muda enquanto a janela existir; achá-lo é que custa.
+    static ACHADAS: std::sync::Mutex<Option<(String, u64)>> = std::sync::Mutex::new(None);
+    let guardado = ACHADAS.lock().unwrap().clone().filter(|(i, _)| i == id).map(|(_, e)| e);
+    let e = guardado.or_else(|| {
+        let mut s = Sessao::abrir().ok()?;
+        s.enderecar().ok()?;
+        s.e.topos.iter().find(|t| t.id == id)?.endereco
+    })?;
+    *ACHADAS.lock().unwrap() = Some((id.into(), e));
+    no_monitor(e, &perguntar_ao_hyprland("clients").ok()?, &perguntar_ao_hyprland("monitors").ok()?)
+}
+
+fn no_monitor(e: u64, janelas: &[serde_json::Value], monitores: &[serde_json::Value]) -> Option<(String, [f32; 4])> {
+    let c = janelas.iter().find(|c| endereco(c) == Some(e))?;
+    let m = monitores.iter().find(|m| m["id"] == c["monitor"])?;
+    let area = &c["workspace"]["id"];
+    if c["hidden"] == true || !(c["pinned"] == true || *area == m["activeWorkspace"]["id"] || *area == m["specialWorkspace"]["id"]) {
+        return None;
+    }
+    let n = |v: &serde_json::Value| v.as_f64().map(|v| v as f32);
+    Some((m["name"].as_str()?.into(), [n(&c["at"][0])? - n(&m["x"])?, n(&c["at"][1])? - n(&m["y"])?, n(&c["size"][0])?, n(&c["size"][1])?]))
 }
 
 /// O Hyprland não minimiza: uma janela em outra área continua dando imagem.
@@ -334,13 +373,7 @@ pub fn minimizada(_: &Janela) -> bool {
 
 pub fn listar() -> Result<Vec<Janela>> {
     let mut s = Sessao::abrir()?;
-    if let Ok(mapa) = s.global::<GerenteMapa>(1) {
-        let qh = s.fila.handle();
-        for (i, t) in s.e.topos.iter().enumerate() {
-            mapa.get_window_for_toplevel(&t.handle, &qh, i);
-        }
-        s.fila.roundtrip(&mut s.e)?;
-    }
+    let _ = s.enderecar();
     let pids = pids_do_hyprland().unwrap_or_default();
     let eu = std::process::id();
     let mut telas: Vec<Janela> =
@@ -371,14 +404,20 @@ pub fn sistema() -> String {
 }
 
 /// Memória comum dividida com o compositor.
-struct Comum {
+pub struct Memoria {
     fd: std::os::fd::OwnedFd,
     dados: *mut u8,
     tam: usize,
 }
 
-impl Comum {
-    fn nova(tam: usize) -> Result<Self> {
+impl AsFd for Memoria {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        self.fd.as_fd()
+    }
+}
+
+impl Memoria {
+    pub fn nova(tam: usize) -> Result<Self> {
         unsafe {
             let fd = libc::memfd_create(c"cyberstand".as_ptr(), libc::MFD_CLOEXEC);
             if fd < 0 {
@@ -388,7 +427,7 @@ impl Comum {
             if libc::ftruncate(fd.as_raw_fd(), tam as _) != 0 {
                 bail!(std::io::Error::last_os_error());
             }
-            let dados = libc::mmap(std::ptr::null_mut(), tam, libc::PROT_READ, libc::MAP_SHARED, fd.as_raw_fd(), 0);
+            let dados = libc::mmap(std::ptr::null_mut(), tam, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd.as_raw_fd(), 0);
             if dados == libc::MAP_FAILED {
                 bail!(std::io::Error::last_os_error());
             }
@@ -399,9 +438,13 @@ impl Comum {
     fn ler(&self) -> &[u8] {
         unsafe { std::slice::from_raw_parts(self.dados, self.tam) }
     }
+
+    pub fn escrever(&mut self) -> &mut [u8] {
+        unsafe { std::slice::from_raw_parts_mut(self.dados, self.tam) }
+    }
 }
 
-impl Drop for Comum {
+impl Drop for Memoria {
     fn drop(&mut self) {
         unsafe { libc::munmap(self.dados as *mut _, self.tam) };
     }
@@ -438,7 +481,7 @@ fn miniatura(s: &mut Sessao, id: &str, largura_max: usize) -> Result<Miniatura> 
             .into_iter()
             .find(|f| r.comuns.contains(f))
             .ok_or_else(|| anyhow!("formatos desconhecidos: {:?}", r.comuns))?;
-        let mem = Comum::nova(l * a * 4)?;
+        let mem = Memoria::nova(l * a * 4)?;
         let pool = shm.create_pool(mem.fd.as_fd(), (l * a * 4) as i32, &qh, ());
         let buffer = pool.create_buffer(0, l as i32, a as i32, (l * 4) as i32, formato, &qh, ());
         pool.destroy();
@@ -801,6 +844,24 @@ mod testes {
 
     /// O trecho de verdade, na GPU: sem câmera a imagem passa intacta; com ela, o
     /// verde aparece só no canto escolhido.
+    #[test]
+    fn janela_so_tem_lugar_quando_esta_a_vista() {
+        use serde_json::json;
+        let janela = |area: i32, resto: serde_json::Value| {
+            let mut v = json!({"address": "0x1f", "monitor": 1, "workspace": {"id": area}, "at": [2100, 50], "size": [800, 600], "hidden": false});
+            v.as_object_mut().unwrap().extend(resto.as_object().unwrap().clone());
+            vec![json!({"address": "0x2"}), v]
+        };
+        let telas = [json!({"id": 0, "name": "HDMI-A-2"}), json!({"id": 1, "name": "DP-2", "x": 2048, "y": 0, "activeWorkspace": {"id": 3}, "specialWorkspace": {"id": -99}})];
+        let la = Some(("DP-2".to_string(), [52.0, 50.0, 800.0, 600.0]));
+        assert_eq!(no_monitor(0x1f, &janela(3, json!({})), &telas), la);
+        assert_eq!(no_monitor(0x1f, &janela(-99, json!({})), &telas), la);
+        assert_eq!(no_monitor(0x1f, &janela(4, json!({"pinned": true})), &telas), la);
+        assert_eq!(no_monitor(0x1f, &janela(4, json!({})), &telas), None);
+        assert_eq!(no_monitor(0x1f, &janela(3, json!({"hidden": true})), &telas), None);
+        assert_eq!(no_monitor(0x3, &janela(3, json!({})), &telas), None);
+    }
+
     #[test]
     fn camera_aparece_no_canto_na_gpu() {
         gst::init().unwrap();

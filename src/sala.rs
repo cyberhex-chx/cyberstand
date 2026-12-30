@@ -18,7 +18,9 @@ use crate::{
     assistir::{Espelho, Imagem, Recepcao},
     config::{Config, Destino},
     latencia::Medidor,
+    camada::{Camada, Tamanho},
     mesa::{Fonte, Mesa},
+    riscos::Lousa,
     espectador::{Espectador, Medicao},
     plataforma::{self, Janela, Qualidade},
     sinal::{copia_na_sala, Direcao, Sinal},
@@ -56,6 +58,9 @@ pub enum Evento {
     Desistir,
     Parar,
     Atalho(Acao),
+    /// Deixar quem assiste rabiscar, e em quantos segundos os rabiscos somem.
+    Rabiscos(Option<u32>),
+    LimparRabiscos,
     /// Salva os últimos segundos, no arquivo dado ou na pasta de vídeos.
     Clipe(Option<PathBuf>),
     /// O mesmo, de alguém que estamos assistindo.
@@ -113,6 +118,9 @@ pub struct Transmissao {
     pub problema: Option<String>,
     /// Quantas vezes já se tentou conectar, enquanto não conecta.
     pub tentativa: u32,
+    /// Quem transmite deixa rabiscar na tela dele.
+    pub rabiscavel: bool,
+    pub riscos: Lousa,
 }
 
 /// O que aconteceu com o último pedido de clipe.
@@ -150,6 +158,8 @@ pub struct Painel {
     pub com_audio: bool,
     /// Imagem parada e sem som, por escolha nossa.
     pub pausada: bool,
+    /// Os rabiscos dos outros na nossa tela.
+    pub riscos: Lousa,
     pub clipe: Option<Clipe>,
     pub pessoas: Vec<Pessoa>,
     /// Os que já chegaram, pelo hash.
@@ -178,6 +188,8 @@ struct Presente {
     quer: bool,
     /// Versões anteriores à 0.3 não escolhem: assistem a quem os atender.
     antigo: bool,
+    /// Quantos rabiscos mandou neste segundo.
+    ritmo: (Instant, u32),
 }
 
 /// Tentativas seguidas de ligar duas pessoas, até conectar ou alguém desistir.
@@ -249,6 +261,8 @@ struct Outro {
     quadro: (u64, Instant),
     /// Quadros já contados no registro.
     resumido: u64,
+    rabiscavel: bool,
+    riscos: Lousa,
 }
 
 impl Outro {
@@ -284,6 +298,9 @@ const CALADO: Duration = Duration::from_secs(20);
 /// Teto de pessoas na sala; o de conexões por transmissão está nos ajustes.
 const PRESENTES_MAX: usize = 64;
 
+/// Quem desenha manda uns dez pedaços por segundo; o resto é abuso.
+const RISCOS_POR_SEGUNDO: u32 = 40;
+
 /// Identifica a nossa própria transmissão na tela.
 pub const MINHA: &str = "minha";
 /// Como aparece quem não escreveu o nome.
@@ -314,6 +331,7 @@ struct Captura {
     gravador: Arc<Gravador>,
     /// Da captura ao envio, em microssegundos.
     demora: Arc<AtomicU64>,
+    tamanho: Arc<Tamanho>,
     q: Qualidade,
     kbps: u32,
 }
@@ -327,6 +345,7 @@ impl Captura {
         let parar = Arc::new(AtomicBool::new(false));
         let quadros = Arc::new(AtomicU64::new(0));
         let demora = Arc::new(AtomicU64::new(0));
+        let tamanho = Arc::new(Tamanho::default());
         let gravador = Arc::new(Gravador::default());
 
         let t = tx.clone();
@@ -345,7 +364,7 @@ impl Captura {
             congelar_na_pausa(&p, mesa);
         }
         let parse = gst::ElementFactory::make("h264parse").build()?;
-        let (dm, rl, gv) = (demora.clone(), relogio.clone(), gravador.clone());
+        let (dm, rl, gv, tm) = (demora.clone(), relogio.clone(), gravador.clone(), tamanho.clone());
         let (pl, rf, qd, t) = (plateia.clone(), reflexo.clone(), quadros.clone(), tx.clone());
         let saida = gst_app::AppSink::builder()
             .sync(false)
@@ -356,6 +375,9 @@ impl Captura {
                         let s = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
                         let Some(s) = em_tempo_corrido(s) else { return Ok(gst::FlowSuccess::Ok) };
                         qd.fetch_add(1, Ordering::Relaxed);
+                        if let Some((l, a)) = s.caps().and_then(|c| c.structure(0)).and_then(|s| Some((s.get::<i32>("width").ok()?, s.get::<i32>("height").ok()?))) {
+                            tm.guardar(l as u32, a as u32);
+                        }
                         if let Some(d) = s.buffer().and_then(|b| b.pts()).and_then(|p| rl.time().checked_sub(base + p)) {
                             let antes = dm.load(Ordering::Relaxed);
                             dm.store(if antes == 0 { d.useconds() } else { (antes * 15 + d.useconds()) / 16 }, Ordering::Relaxed);
@@ -412,7 +434,7 @@ impl Captura {
             }
             gst::BusSyncReply::Drop
         });
-        let c = Self { pipeline, encoder, saida, parar, quadros, gravador, demora, q, kbps: q.kbps };
+        let c = Self { pipeline, encoder, saida, parar, quadros, gravador, demora, tamanho, q, kbps: q.kbps };
         c.pipeline.set_state(gst::State::Playing).map_err(|_| anyhow!(if camera { CAMERA_OCUPADA } else { "não foi possível iniciar a captura" }))?;
         Ok(c)
     }
@@ -629,6 +651,9 @@ struct Motor {
     reflexo: Reflexo,
     ver_minha: bool,
     captura: Option<Captura>,
+    /// Só existe com a opção ligada e algo no ar.
+    camada: Option<Camada>,
+    riscos: Lousa,
     regulador: Regulador,
     geracao: u64,
     relogio: gst::Clock,
@@ -660,6 +685,9 @@ impl Motor {
     fn novo(cfg: Config, sinal: Sinal, tx: Sender<Evento>, painel: Arc<Mutex<Painel>>, mesa: Arc<Mesa>, avisar: Arc<dyn Fn() + Send + Sync>) -> Self {
         let relogio = gst::SystemClock::obtain();
         let base = relogio.time();
+        let riscos = Lousa::default();
+        riscos.lock().unwrap().dura = Duration::from_secs(cfg.rabiscos_somem as u64);
+        painel.lock().unwrap().riscos = riscos.clone();
         let meu_avatar = Some(&cfg.avatar).filter(|a| !a.is_empty()).and_then(|a| Retrato::de_base64(a).ok()).map(Arc::new);
         Self {
             regulador: Regulador::novo(cfg.kbps),
@@ -690,6 +718,8 @@ impl Motor {
             reflexo: Default::default(),
             ver_minha: false,
             captura: None,
+            camada: None,
+            riscos,
             geracao: 0,
             relogio,
             base,
@@ -858,6 +888,21 @@ impl Motor {
                 (self.avisar)();
             }
             Evento::Atalho(a) => self.atalho(a),
+            Evento::Rabiscos(quanto) => {
+                self.cfg.rabiscos = quanto.is_some();
+                if let Some(s) = quanto {
+                    self.cfg.rabiscos_somem = s.clamp(1, 60);
+                    self.riscos.lock().unwrap().dura = Duration::from_secs(self.cfg.rabiscos_somem as u64);
+                }
+                self.cuidar_da_camada();
+                self.anunciar_mudanca();
+                (self.avisar)();
+            }
+            Evento::LimparRabiscos => {
+                self.riscos.lock().unwrap().limpar();
+                self.falar("", json!({"t": "apaga"}));
+                (self.avisar)();
+            }
             Evento::Clipe(onde) => self.salvar_clipe(onde),
             Evento::ClipeDe(id) => self.clipe_de(&id, None),
             Evento::Pausar(sim) => {
@@ -1032,6 +1077,7 @@ impl Motor {
             (true, false) => (self.tocar)(Aviso::Encerrei),
             _ => {}
         }
+        self.cuidar_da_camada();
         self.refletir();
         self.anunciar_mudanca();
         for id in self.presentes.keys().cloned().collect::<Vec<_>>() {
@@ -1049,8 +1095,54 @@ impl Motor {
             let mut p = self.painel.lock().unwrap();
             (p.no_ar, p.pausada) = (None, false);
         }
+        self.cuidar_da_camada();
         self.refletir();
         self.anunciar_mudanca();
+    }
+
+    /// A camada por cima da tela existe só enquanto se permite rabiscar e há o que
+    /// transmitir.
+    fn cuidar_da_camada(&mut self) {
+        let alvo = self.painel.lock().unwrap().no_ar.clone().filter(|_| self.cfg.rabiscos);
+        let (Some(j), Some(c)) = (alvo, &self.captura) else {
+            self.camada = None;
+            return self.riscos.lock().unwrap().limpar();
+        };
+        if self.camada.as_ref().is_none_or(|c| c.alvo != j.id) {
+            self.riscos.lock().unwrap().limpar();
+        }
+        // A captura pode ser outra, com outro tamanho de vídeo.
+        self.camada = Camada::abrir(&j, self.riscos.clone(), c.tamanho.clone());
+    }
+
+    /// De quem assiste: confere e repassa aos outros.
+    fn receber_risco(&mut self, id: &str, v: &Value) {
+        let deixa = self.cfg.rabiscos && self.captura.is_some();
+        let Some(p) = self.presentes.get_mut(id).filter(|p| deixa && p.ligado) else { return };
+        if p.ritmo.0.elapsed() > Duration::from_secs(1) {
+            p.ritmo = (Instant::now(), 0);
+        }
+        p.ritmo.1 += 1;
+        if p.ritmo.1 > RISCOS_POR_SEGUNDO {
+            return;
+        }
+        let mut dito = json!({"t": v["t"], "q": id});
+        if v["t"] == "apaga" {
+            self.riscos.lock().unwrap().apagar(id, v);
+            if let Some(r) = v["r"].as_array() {
+                dito["r"] = r.iter().filter(|n| n.is_u64()).take(200).cloned().collect();
+            }
+        } else if self.riscos.lock().unwrap().receber(id, v) {
+            for k in ["r", "k", "c", "g", "p"] {
+                dito[k] = v[k].clone();
+            }
+        } else {
+            return;
+        }
+        if self.presentes.values().filter(|p| p.ligado).count() > 1 {
+            self.falar("", dito);
+        }
+        (self.avisar)();
     }
 
     /// Liga ou desliga a nossa própria imagem na tela, conforme a escolha.
@@ -1062,7 +1154,7 @@ impl Motor {
             let e = Espelho::novo(&self.avisar, move |motivo| {
                 let _ = t.send(Evento::MinhaFalhou(n, motivo));
             });
-            let mut minha = Transmissao { id: MINHA.into(), quem: "Você".into(), app, vendo: true, ligada: true, ..Default::default() };
+            let mut minha = Transmissao { id: MINHA.into(), quem: "Você".into(), app, vendo: true, ligada: true, riscos: self.riscos.clone(), ..Default::default() };
             match e {
                 Ok(e) => {
                     minha.imagem = Some(e.imagem.clone());
@@ -1092,7 +1184,7 @@ impl Motor {
         let eu = self.meu_rosto();
         self.falar(
             para,
-            json!({"t": "sala", "v": 3, "c": self.copia, "quem": self.nome(), "av": eu.avatar, "cor": eu.cor_em_texto(), "vendo": self.quem_me_ve(), "no_ar": app, "pausa": pausa, "nome_sala": sala.nome, "cara": {"av": sala.rosto.avatar, "cor": sala.rosto.cor_em_texto(), "v": sala.cara}, "dono": sala.minha, "certa": sala.minha || self.ouvidos.dono, "gente": self.presentes.len(), "stun": crate::endereco::stun(&self.cfg.stun), "turn": self.cfg.turn}),
+            json!({"t": "sala", "v": 3, "c": self.copia, "quem": self.nome(), "av": eu.avatar, "cor": eu.cor_em_texto(), "vendo": self.quem_me_ve(), "no_ar": app, "pausa": pausa, "nome_sala": sala.nome, "cara": {"av": sala.rosto.avatar, "cor": sala.rosto.cor_em_texto(), "v": sala.cara}, "rab": self.cfg.rabiscos.then_some(self.cfg.rabiscos_somem), "dono": sala.minha, "certa": sala.minha || self.ouvidos.dono, "gente": self.presentes.len(), "stun": crate::endereco::stun(&self.cfg.stun), "turn": self.cfg.turn}),
         );
     }
 
@@ -1325,6 +1417,7 @@ impl Motor {
                     insistencia: Insistencia::nova(format!("enviando a {}", curto(&id))),
                     quer,
                     antigo: v["ver"].is_null(),
+                    ritmo: (agora, 0),
                 });
                 (p.nome, p.visto, p.quer, p.hora) = (nome, agora, quer, v["h"].as_u64().unwrap_or(0));
                 (p.rosto, p.vendo) = (Rosto::da_sala(&v), vendo);
@@ -1359,6 +1452,7 @@ impl Motor {
                     self.atender(&id);
                 }
             }
+            "risco" | "apaga" => self.receber_risco(&id, &v),
             "avatar?" => self.mandar_avatar(&v),
             "avatar" => self.receber_avatar(&v),
             "tchau" => {
@@ -1445,6 +1539,8 @@ impl Motor {
                     pedir_ja: false,
                     quadro: (0, agora),
                     resumido: 0,
+                    rabiscavel: false,
+                    riscos: Lousa::default(),
                 });
                 o.visto = agora;
                 let herdou = anterior.as_ref().is_some_and(|a| o.escolha.is_none() && a.escolha.is_some());
@@ -1461,6 +1557,15 @@ impl Motor {
                 o.cara = Rosto::da_sala(&v["cara"]).avatar;
                 o.pausada = v["pausa"].as_bool().unwrap_or(false);
                 o.no_ar = v["no_ar"].as_str().map(|_| limpo(&v["no_ar"], 60));
+                let dura = v["rab"].as_u64().filter(|_| no_ar);
+                o.rabiscavel = dura.is_some();
+                {
+                    let mut q = o.riscos.lock().unwrap();
+                    match dura {
+                        Some(s) => q.dura = Duration::from_secs(s.clamp(1, 60)),
+                        None => q.limpar(),
+                    }
+                }
                 o.stun = limpo(&v["stun"], 200);
                 o.turn = limpo(&v["turn"], 300);
                 if !no_ar {
@@ -1489,6 +1594,23 @@ impl Motor {
                     r.medidor.remoto(v["volta"].as_f64().unwrap_or(-1.0), v["captura"].as_f64().unwrap_or(-1.0));
                 }
                 return;
+            }
+            "risco" | "apaga" => {
+                let quem = v["q"].as_str().unwrap_or_default();
+                let Some(o) = self.outros.get(&id).filter(|o| o.rabiscavel && o.escolha == Some(true)) else { return };
+                let mut q = o.riscos.lock().unwrap();
+                match v["t"].as_str() {
+                    // Os nossos já estão lá, mais novos.
+                    _ if quem == self.eu || quem.len() > 64 => {}
+                    Some("risco") if !quem.is_empty() => {
+                        q.receber(quem, &v);
+                    }
+                    Some("apaga") if quem.is_empty() => q.limpar(),
+                    Some("apaga") => q.apagar(quem, &v),
+                    _ => {}
+                }
+                drop(q);
+                return (self.avisar)();
             }
             "cheia" => {
                 if let Some(o) = self.outros.get_mut(&id) {
@@ -1627,6 +1749,8 @@ impl Motor {
                     mudo: o.mudo,
                     problema: o.problema.clone(),
                     tentativa: o.insistencia.vezes,
+                    rabiscavel: o.rabiscavel,
+                    riscos: o.riscos.clone(),
                 })
             })
             .collect();
@@ -2213,6 +2337,69 @@ mod testes {
         assert!(m.presentes["leo"].quer, "o pedido antigo não desliga quem já assiste");
         oi(&mut m, json!([]), 30);
         assert!(!m.presentes["leo"].quer);
+    }
+
+    #[test]
+    fn rabisco_so_com_permissao_e_a_todos_que_assistem() {
+        let (mut m, _rx) = motor();
+        m.tocar = |_| ();
+        let risco = |n: u32| {
+            let mut v = crate::riscos::mensagem(n, 0, [255, 0, 0], 74, &[[1, 2], [3, 4]]);
+            (v["d"], v["a"]) = (json!("ana"), json!(null));
+            v
+        };
+        let quantos = |m: &Motor| m.riscos.lock().unwrap().riscos.len();
+        m.de_quem_assiste(json!({"t": "oi", "d": "ana", "nome": "Ana", "ver": [m.eu.clone()]}));
+        m.tratar(Evento::Transmitir(Janela::de_teste(), Qualidade { altura_max: 360, fps: 30, kbps: 1000 }));
+        m.presentes.get_mut("ana").unwrap().ligado = true;
+        m.de_quem_assiste(risco(1));
+        assert_eq!(quantos(&m), 0, "desligado por padrão");
+        assert!(m.camada.is_none());
+        m.tratar(Evento::Rabiscos(Some(10)));
+        m.de_quem_assiste(risco(1));
+        assert_eq!((quantos(&m), m.riscos.lock().unwrap().dura.as_secs()), (1, 10));
+        m.presentes.get_mut("ana").unwrap().ligado = false;
+        m.de_quem_assiste(risco(2));
+        assert_eq!(quantos(&m), 1, "só quem está assistindo");
+        let p = m.presentes.get_mut("ana").unwrap();
+        (p.ligado, p.ritmo) = (true, (Instant::now(), 0));
+        for n in 0..200 {
+            m.de_quem_assiste(risco(n));
+        }
+        assert_eq!(m.riscos.lock().unwrap().riscos.iter().map(|r| r.n).max(), Some(RISCOS_POR_SEGUNDO - 1));
+        m.tratar(Evento::LimparRabiscos);
+        assert_eq!(quantos(&m), 0);
+        m.presentes.get_mut("ana").unwrap().ritmo.1 = 0;
+        m.de_quem_assiste(risco(1));
+        m.tratar(Evento::Rabiscos(None));
+        assert_eq!(quantos(&m), 0, "desligar apaga");
+        m.tratar(Evento::Parar);
+
+        // Do outro lado: os de quem transmite valem, os que voltam para nós não.
+        let sala = |rab: Value| json!({"t": "sala", "de": "bia", "quem": "Bia", "no_ar": "Jogo", "rab": rab});
+        let repassado = |quem: &str| {
+            let mut v = risco(5);
+            (v["de"], v["q"]) = (json!("bia"), json!(quem));
+            v
+        };
+        let vejo = |m: &Motor| m.painel.lock().unwrap().transmissoes[0].riscos.lock().unwrap().riscos.len();
+        m.de_quem_transmite(sala(json!(3)));
+        m.de_quem_transmite(repassado("caio"));
+        assert_eq!(vejo(&m), 0, "ainda não assistimos");
+        m.tratar(Evento::Assistir("bia".into(), true));
+        assert!(m.painel.lock().unwrap().transmissoes[0].rabiscavel);
+        m.de_quem_transmite(repassado("caio"));
+        let eu = m.eu.clone();
+        m.de_quem_transmite(repassado(&eu));
+        assert_eq!(vejo(&m), 1);
+        m.de_quem_transmite(json!({"t": "apaga", "de": "bia", "q": "caio", "r": [4]}));
+        assert_eq!(vejo(&m), 1);
+        m.de_quem_transmite(json!({"t": "apaga", "de": "bia", "q": "caio", "r": [5]}));
+        assert_eq!(vejo(&m), 0);
+        m.de_quem_transmite(repassado("caio"));
+        m.de_quem_transmite(sala(json!(null)));
+        assert_eq!(vejo(&m), 0);
+        assert!(!m.painel.lock().unwrap().transmissoes[0].rabiscavel);
     }
 
     #[test]

@@ -62,6 +62,13 @@ pub struct Config {
     pub sons: bool,
     /// Em porcentagem do volume normal deles.
     pub sons_volume: u32,
+    /// Deixar quem assiste rabiscar por cima da nossa tela. Desligado até a pessoa pedir.
+    pub rabiscos: bool,
+    /// Em quantos segundos os rabiscos somem.
+    pub rabiscos_somem: u32,
+    /// A caneta com que rabiscamos na tela dos outros.
+    pub caneta: crate::retrato::Cor,
+    pub caneta_tamanho: u32,
     /// Navegadores vão só com o som da aba escolhida.
     pub som_da_aba: bool,
     /// Microfone preferido; vazio é o padrão do sistema. Só abre quando a pessoa liga.
@@ -214,6 +221,10 @@ impl Default for Config {
             lateral: crate::ui::LATERAL_MIN,
             sons: true,
             sons_volume: 100,
+            rabiscos: false,
+            rabiscos_somem: 5,
+            caneta: [0xff, 0x3b, 0x4a],
+            caneta_tamanho: 8,
             som_da_aba: false,
             microfone: String::new(),
             microfone_volume: 100,

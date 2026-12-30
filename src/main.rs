@@ -6,6 +6,7 @@ mod atalhos;
 mod atualizar;
 mod avisos;
 mod bandeja;
+mod camada;
 mod canto;
 mod clipe;
 mod config;
@@ -20,6 +21,7 @@ mod palco;
 mod plataforma;
 mod registro;
 mod retrato;
+mod riscos;
 mod sala;
 mod sinal;
 mod ui;
@@ -168,6 +170,8 @@ fn obedecer(linha: &str, sala: &Sala, j: &plataforma::Janela) -> Result<()> {
             }
         }
         "clipe" => sala.tx.send(Evento::Clipe(Some(qual.into())))?,
+        "rabiscos" => sala.tx.send(Evento::Rabiscos(qual.parse().ok()))?,
+        "limpar" => sala.tx.send(Evento::LimparRabiscos)?,
         "sem-camera" => m.canto.desligar(),
         _ => return Err(anyhow!("não conheço \"{ordem}\"")),
     }
@@ -256,6 +260,10 @@ fn executar() -> Result<()> {
                 }
                 if !p.avatares.is_empty() {
                     println!("avatares: {:?}", p.avatares.values().collect::<Vec<_>>());
+                }
+                let riscos: Vec<String> = p.riscos.lock().unwrap().riscos.iter().map(|r| format!("{} {:?} {}", r.pontos().count(), r.cor, r.grossura)).collect();
+                if !riscos.is_empty() {
+                    println!("rabiscos: {}", riscos.join("; "));
                 }
                 println!("{:.0} fps, {} kbps, sinal {}, áudio {}, {:?}", p.fps, p.kbps, p.sinal_ok, p.com_audio, p.pessoas);
                 if let Some(a) = p.aviso {
