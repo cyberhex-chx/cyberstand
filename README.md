@@ -26,7 +26,8 @@ ou título]` entra numa sala e, se pedido, transmite nela. `cyberstand <link>` a
 a janela já na sala. `CYBERSTAND_SOM=fakesink` assiste sem tocar som e
 `CYBERSTAND_SENHA` traz a senha da sala.
 `--fontes` lista o que pode ir no som, e o `--transmitir` aceita ordens pela entrada
-(`microfone`, `mudo`, `programa <nome>`, `aparelho`, `pausar`, `camera`, `clipe <arquivo>`;
+(`microfone`, `mudo`, `programa <nome>`, `aparelho`, `pausar`, `camera`, `clipe <arquivo>`,
+`rabiscos <segundos>`, `limpar`;
 veja `obedecer`). `--atalho <transmitir | pausar | microfone | clipe>` manda a cópia aberta
 agir; é o que os atalhos do Hyprland chamam (`src/atalhos.rs`).
 

@@ -133,6 +133,11 @@ fn achar(alvo: &str) -> Result<plataforma::Janela> {
         .ok_or_else(|| anyhow!("nenhuma janela com \"{alvo}\""))
 }
 
+fn contar_riscos(l: &riscos::Lousa) {
+    let v: Vec<String> = l.lock().unwrap().riscos.iter().map(|r| format!("{} pontos {:?} {}", r.pontos().count(), r.cor, r.grossura)).collect();
+    println!("rabiscos: [{}]", v.join("; "));
+}
+
 /// Muda a mesa de uma transmissão sem interface, uma ordem por linha.
 fn obedecer(linha: &str, sala: &Sala, j: &plataforma::Janela) -> Result<()> {
     use mesa::{Escolhas, Modo};
@@ -261,10 +266,7 @@ fn executar() -> Result<()> {
                 if !p.avatares.is_empty() {
                     println!("avatares: {:?}", p.avatares.values().collect::<Vec<_>>());
                 }
-                let riscos: Vec<String> = p.riscos.lock().unwrap().riscos.iter().map(|r| format!("{} {:?} {}", r.pontos().count(), r.cor, r.grossura)).collect();
-                if !riscos.is_empty() {
-                    println!("rabiscos: {}", riscos.join("; "));
-                }
+                contar_riscos(&p.riscos);
                 println!("{:.0} fps, {} kbps, sinal {}, áudio {}, {:?}", p.fps, p.kbps, p.sinal_ok, p.com_audio, p.pessoas);
                 if let Some(a) = p.aviso {
                     return Err(anyhow!(a));
@@ -284,10 +286,17 @@ fn executar() -> Result<()> {
             }
             latencia::CONFERIR.store(true, std::sync::atomic::Ordering::Relaxed);
             let mut antes = std::collections::HashMap::new();
-            // `clipe <arquivo>` salva o que se está vendo.
-            let tx = sala.tx.clone();
+            // `clipe <arquivo>` salva o que se está vendo; `riscar` desenha nele.
+            let (tx, painel) = (sala.tx.clone(), sala.painel.clone());
             std::thread::spawn(move || {
-                std::io::stdin().lines().map_while(Result::ok).filter_map(|l| Some(std::path::PathBuf::from(l.strip_prefix("clipe ")?))).try_for_each(|p| tx.send(Evento::Clipe(Some(p))))
+                std::io::stdin().lines().map_while(Result::ok).try_for_each(|l| match l.strip_prefix("clipe ") {
+                    Some(p) => tx.send(Evento::Clipe(Some(p.into()))),
+                    None if l == "riscar" => {
+                        let quem: Vec<String> = painel.lock().unwrap().transmissoes.iter().filter(|t| t.rabiscavel).map(|t| t.id.clone()).collect();
+                        quem.into_iter().try_for_each(|t| tx.send(Evento::Pedir(t, riscos::mensagem(1, 0, [0, 255, 0], 90, &[[2000, 2000], [3000, 2500], [4000, 2000]]))))
+                    }
+                    None => Ok(()),
+                })
             });
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(1));
@@ -296,6 +305,7 @@ fn executar() -> Result<()> {
                     return Err(anyhow!(a));
                 }
                 for t in &p.transmissoes {
+                    contar_riscos(&t.riscos);
                     if !t.vendo {
                         sala.tx.send(Evento::Assistir(t.id.clone(), true))?;
                     }

@@ -61,6 +61,13 @@ fn clicar(h: &mut Harness<'static, App>, nome: &str) {
     h.run_steps(4);
 }
 
+/// Um zigue-zague de duas pessoas.
+fn rabiscada() -> crate::riscos::Lousa {
+    let l = crate::riscos::de_teste([0xff, 0x3b, 0x4a]);
+    l.lock().unwrap().riscar("caio", 1, 0, [0x7f, 0xd8, 0x8a], 90, (0..40).map(|i| [2000 + i * 100, 3000 + (i % 8) * 200]).collect());
+    l
+}
+
 fn fonte(id: &str, quem: &str, vendo: bool) -> Transmissao {
     Transmissao { id: id.into(), quem: quem.into(), app: "Elden Ring".into(), vendo, volume: 1.0, ..Default::default() }
 }
@@ -973,6 +980,63 @@ fn foto(ctx: &egui::Context, l: usize, a: usize, n: usize) -> egui::TextureHandl
     ctx.load_texture("t", egui::ColorImage::new([l, a], px.collect()), egui::TextureOptions::LINEAR)
 }
 
+#[test]
+fn caneta_so_com_permissao_e_cada_um_apaga_os_seus() {
+    let t = |rabiscavel| Transmissao { ligada: true, rabiscavel, ..fonte("Bia", "Bia", true) };
+    let (a, rx) = app(Painel { sala: na_do_amigo(), transmissoes: vec![t(false)], ..Default::default() });
+    let mut h = janela([1120.0, 720.0], a);
+    let mudar = |h: &mut Harness<'static, App>, t: Transmissao| {
+        h.state().painel.lock().unwrap().transmissoes = vec![t];
+        h.hover_at(egui::pos2(700.0, 300.0));
+        h.run_steps(3);
+    };
+    mudar(&mut h, t(false));
+    assert!(h.query_by_label("Rabiscar nesta tela").is_none());
+    let deixa = t(true);
+    mudar(&mut h, deixa.clone());
+    clicar(&mut h, "Rabiscar nesta tela");
+    assert!(h.query_by_label("Volume de Bia").is_none(), "o estojo toma o lugar dos controles");
+    while rx.try_recv().is_ok() {}
+    let pedidos = || rx.try_iter().filter_map(|e| match e { Evento::Pedir(a, v) => Some((a, v)), _ => None }).collect::<Vec<_>>();
+    arrastar(&mut h, egui::pos2(500.0, 200.0), egui::pos2(800.0, 300.0));
+    h.run_steps(2);
+    let v = pedidos();
+    assert!(!v.is_empty() && v.iter().all(|(a, v)| a == "Bia" && v["t"] == "risco" && v["r"] == 1), "{v:?}");
+    let mandados: usize = v.iter().map(|(_, v)| v["x"].as_array().unwrap().len() / 2).sum();
+    let meus = |t: &Transmissao| t.riscos.lock().unwrap().riscos.iter().map(|r| (r.quem.clone(), r.pontos().count())).collect::<Vec<_>>();
+    assert_eq!(meus(&deixa), [(String::new(), mandados)], "a sala recebe os mesmos pontos que se veem");
+    // A borracha passa pelo nosso e pelo de outra pessoa: só o nosso sai.
+    deixa.riscos.lock().unwrap().riscar("caio", 1, 0, [0, 255, 0], 90, vec![[0, 0], [9999, 9999]]);
+    clicar(&mut h, "Borracha: apaga os seus rabiscos");
+    arrastar(&mut h, egui::pos2(500.0, 300.0), egui::pos2(700.0, 200.0));
+    assert_eq!(pedidos().iter().map(|(_, v)| v["r"].clone()).collect::<Vec<_>>(), [serde_json::json!([1])]);
+    assert_eq!(meus(&deixa).len(), 1);
+    clicar(&mut h, "Pronto");
+    assert!(h.query_by_label("Rabiscar nesta tela").is_some());
+    // Quem transmite desiste no meio: a caneta se guarda sozinha.
+    clicar(&mut h, "Rabiscar nesta tela");
+    mudar(&mut h, t(false));
+    assert!(h.state().caneta.em.is_none());
+}
+
+#[test]
+fn quem_transmite_deixa_rabiscar_e_limpa() {
+    let no_ar = Painel { no_ar: Some(Janela { id: "1".into(), app: "gamescope".into(), ..Default::default() }), ..Default::default() };
+    let (a, rx) = app(no_ar);
+    assert!(!a.cfg.rabiscos, "desligado por padrão");
+    let mut h = janela([1120.0, 720.0], a);
+    let ultimo = || rx.try_iter().last();
+    clicar(&mut h, "Deixar quem assiste rabiscar na minha tela");
+    assert!(matches!(ultimo(), Some(Evento::Rabiscos(Some(5)))));
+    assert!(h.query_by_label("Limpar os rabiscos").is_none());
+    h.state().painel.lock().unwrap().riscos = crate::riscos::de_teste([255, 0, 0]);
+    h.run_steps(3);
+    clicar(&mut h, "Limpar os rabiscos");
+    assert!(matches!(ultimo(), Some(Evento::LimparRabiscos)));
+    clicar(&mut h, "Não deixar mais rabiscarem na minha tela");
+    assert!(matches!(ultimo(), Some(Evento::Rabiscos(None))));
+}
+
 /// Gera imagens da interface sem abrir janela: ARQ_IMAGENS=/pasta cargo test
 #[test]
 fn imagens() {
@@ -997,6 +1061,10 @@ fn imagens() {
     for (nome, painel, pagina, sel, tam) in [
         ("sala", parado.clone(), Sala, false, g),
         ("no-ar", ao_vivo.clone(), Sala, false, g),
+        ("no-ar-rabiscos", Painel { riscos: rabiscada(), ..ao_vivo.clone() }, Sala, false, g),
+        ("rabisco", Painel { transmissoes: vec![Transmissao { rabiscavel: true, riscos: rabiscada(), ..ligada("Bia") }], ..visita.clone() }, Sala, false, g),
+        ("p-rabisco", Painel { transmissoes: vec![Transmissao { rabiscavel: true, riscos: rabiscada(), ..ligada("Bia") }], ..visita.clone() }, Sala, false, p),
+        ("controles-rabisco", Painel { transmissoes: vec![Transmissao { rabiscavel: true, ..ligada("Bia") }], ..visita.clone() }, Sala, false, g),
         ("escolher", Painel { transmissoes: vec![fonte("Bia", "Bia", false), fonte("Caio", "Caio", false)], ..visita.clone() }, Sala, false, g),
         ("vendo", vendo.clone(), Sala, false, g),
         ("insistindo", insistindo(), Sala, false, g),
@@ -1150,6 +1218,10 @@ fn imagens() {
         if nome == "perfil-cor" {
             h.run_steps(4);
             clicar(&mut h, "Outra cor");
+        }
+        h.state_mut().cfg.rabiscos = nome.contains("rabiscos") || nome == "ajustes";
+        if nome.ends_with("rabisco") && !nome.contains("controles") {
+            h.state_mut().caneta.em = Some("Bia".into());
         }
         if nome.starts_with("menu") {
             botao_direito(&mut h, egui::pos2(700.0, match nome { "menu" => 250.0, "menu-sala-minha" => 395.0, _ => 520.0 }));

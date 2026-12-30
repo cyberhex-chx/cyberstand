@@ -9,6 +9,15 @@
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
 **Novidades**
+- **Nivelador de som:** quem transmite baixo fica mais alto e quem transmite alto demais é contido, sozinho. Vem ligado, funciona com amigos em versões antigas e o volume de cada um continua valendo por cima. Desliga-se em Ajustes, "Assistir", ou no botão direito do vídeo; na página, no botão "Nivelar".
+- **Rabiscos na tela:** se você deixar, quem assiste ganha uma caneta, com cor, tamanho e borracha, e o que desenha aparece por cima da sua tela e na de todos. Somem em 5 segundos, ou no tempo que você escolher. Vem desligado: é o lápis na barra de baixo, ou em Ajustes. Num jogo, prefira o modo janela sem borda, porque em tela cheia exclusiva os rabiscos podem não aparecer para você. Para rabiscar, todos precisam da 1.5.
+- **A cor do app é sua:** escolha outra em Ajustes, "Aparência", e volte à padrão quando quiser.
+- **Foto e cor da sala:** quem a criou escolhe, no botão direito da sala. Quem entra vê o app na cor dela, o que também se desliga.
+- **Qualidade da câmera do celular:** resolução, quadros e qualidade, como no computador, no botão "Qualidade".
+- Letra nova, a JetBrains Mono, e o logo da cyberhex vazado, em branco e menor.
+- O botão da claquete agora se chama "Clipar últimos 30 segundos".
+
+**Da 1.4.3**
 - **A lateral se alarga:** arraste a borda dela. Dois cliques voltam ao tamanho normal.
 - **"Desconectar"** sai da sala por agora, e ela continua na lista. O que não tem volta, como apagar uma sala ou sair dela de vez, agora é vermelho.
 - Salvar um clipe virou uma claquete, e o botão ao lado de "Parar" só aparece quando você transmite. O clipe do que você assiste se salva nos controles do vídeo.

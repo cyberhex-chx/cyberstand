@@ -193,6 +193,25 @@ impl App {
             });
             linha(ui, "Mostrar o cursor", "Quem assiste vê o ponteiro do seu mouse. Vale na hora.", |ui| self.chave_do_cursor(ui));
             linha(ui, "Navegador: só o som de uma aba", "Uma janelinha do próprio navegador pergunta qual. Desligado, vai o som de todas as abas e janelas dele.", |ui| self.chave_da_aba(ui, p));
+            linha(ui, "Deixar rabiscarem na minha tela", "Quem assiste ganha uma caneta, e o que desenha aparece por cima da sua tela e na dos outros. Num jogo, prefira o modo janela sem borda: em tela cheia exclusiva os rabiscos podem não aparecer para você.", |ui| {
+                if chave(ui, &mut self.cfg.rabiscos, "Deixar rabiscarem na minha tela").changed() {
+                    self.mudar_rabiscos();
+                }
+            });
+            if self.cfg.rabiscos {
+                linha(ui, "Os rabiscos somem em", "", |ui| {
+                    let antes = self.cfg.rabiscos_somem;
+                    let r = egui::ComboBox::from_id_salt("somem").width(120.0).selected_text(format!("{antes} segundos")).show_ui(ui, |ui| {
+                        for s in crate::riscos::PRAZOS {
+                            ui.selectable_value(&mut self.cfg.rabiscos_somem, s, format!("{s} segundos"));
+                        }
+                    }).response;
+                    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Os rabiscos somem em"));
+                    if self.cfg.rabiscos_somem != antes {
+                        self.mudar_rabiscos();
+                    }
+                });
+            }
             linha(ui, "Transmissão de teste", "Envia uma imagem animada e um tom baixo, sem capturar nada.", |ui| {
                 if secundario(ui, None, "Testar").clicked() {
                     let _ = self.tx.send(Evento::Transmitir(Janela::de_teste(), self.qualidade()));

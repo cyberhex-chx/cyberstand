@@ -260,7 +260,7 @@ pub fn abas<T: PartialEq + Copy>(ui: &mut Ui, atual: &mut T, opcoes: &[(T, Icone
 /// poder ser arrastado.
 pub fn menu(r: &Response, conteudo: impl FnOnce(&mut Ui)) {
     egui::Popup::context_menu(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        ui.set_width(236.0);
+        ui.set_width(252.0);
         ui.spacing_mut().item_spacing.y = 2.0;
         conteudo(ui);
     });

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <!-- Só o script desta página roda. O teste `pagina_so_roda_o_proprio_script` diz o hash novo quando ele muda. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/gd8qGrTl2Rs5PPFZh9M47LC7dMtXuec3gelX+2Yjp4='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-16m94djS4f3hRsUrhPk8xAN59uWJzOH8ZSDvS0UlYL0='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
 <title>cyberstand.</title>
 <meta name="theme-color" content="#702090">
 <meta name="description" content="Entre na sala e assista ao vivo pelo navegador, sem instalar nada.">
@@ -108,6 +108,11 @@ select{font:inherit;color:inherit;background:var(--grafite);border:1px solid #76
 .quieto #arranjos:not(:focus-within){opacity:0}
 video{width:100%;height:100%;object-fit:contain;display:block}
 .pausada{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);margin:0;padding:.5rem 1rem;border-radius:6px;background:rgba(0,0,0,.8);font-weight:700;pointer-events:none}
+.lousa{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.rabiscando .lousa{pointer-events:auto;touch-action:none;cursor:crosshair}.rabiscando .barra{display:none}
+.estojo{position:absolute;z-index:3;left:50%;bottom:.8rem;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:.4rem;align-items:center;width:max-content;max-width:calc(100% - 1rem);padding:.4rem;border-radius:6px;background:#000d;cursor:default}
+.estojo[hidden]{display:none}.estojo button{background:#3a3344;padding:.45rem .8rem;white-space:nowrap}.estojo button:hover,.estojo button[aria-pressed=true]{background:var(--roxo)}
+.estojo input[type=color]{width:2.4rem;height:2.2rem;padding:.15rem;border:0;border-radius:4px;background:#3a3344;cursor:pointer}
 .recado p{margin:0 0 1rem;white-space:pre-line}.recado button{justify-self:center}.mini .recado button{display:none}
 .recado{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:var(--cinza);padding:1rem}
 .barra{position:absolute;inset:auto 0 0;display:flex;gap:.8rem;align-items:center;padding:3rem 1rem .8rem;background:linear-gradient(transparent,#000d);transition:opacity .25s}
@@ -216,6 +221,7 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
 <template id="molde">
   <div class="fonte">
     <video playsinline autoplay></video>
+    <canvas class="lousa"></canvas>
     <div class="recado"><p>Conectando</p><button class="outro">Cancelar</button></div>
     <p class="pausada" hidden>Pausada</p>
     <div class="barra">
@@ -223,10 +229,18 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
       <div class="titulo"><span class="plateia"></span><b></b><span class="numeros"></span></div>
       <button class="mudo" aria-pressed="false">Silenciar</button>
       <label class="controle"><span class="nivel">100%</span><input type="range" min="0" max="300" step="5" value="100" list="marcas"></label>
+      <button class="rabiscar" title="Desenhar por cima desta tela" hidden>Rabiscar</button>
       <button class="nivelar" title="Aumenta sozinho o som de quem transmite baixo e segura o de quem transmite alto">Nivelar</button>
       <button class="ampliar" aria-pressed="false">Ampliar</button>
       <button class="fechar">Parar de ver</button>
       <button class="cheia">Tela cheia</button>
+    </div>
+    <div class="estojo" role="group" aria-label="Caneta" hidden>
+      <input type="color" class="tinta" title="Cor da caneta" aria-label="Cor da caneta">
+      <input type="range" class="ponta" min="2" max="40" title="Tamanho da caneta" aria-label="Tamanho da caneta">
+      <button class="borracha" aria-pressed="false" title="Apaga os seus rabiscos em que tocar">Borracha</button>
+      <button class="apagar" title="Apagar todos os seus rabiscos">Apagar os meus</button>
+      <button class="guardar">Pronto</button>
     </div>
   </div>
 </template>
@@ -537,6 +551,111 @@ setInterval(() => {
   for (const f of fontes.values()) f.nivelar(dt);
 }, 100);
 
+/* Os rabiscos por cima da imagem, como o `riscos.rs` do app: os pontos vão em
+   décimos de milésimo dela, a quem transmite, que confere e repassa à sala. */
+const CHEIO = 10000, caneta = {cor: '#' + (umaCor(guardado('caneta')) || 'ff3b4a'), ponta: Math.min(Math.max(+guardado('ponta') || 8, 2), 40), borracha: false};
+let feitos = 0;
+class Lousa {
+  constructor(f, e) {
+    const q = c => e.querySelector(c);
+    Object.assign(this, {f, e, tela: q('.lousa'), estojo: q('.estojo'), botao: q('.rabiscar'), riscos: [], dura: 0, traco: null, pedido: 0});
+    q('.tinta').oninput = c => { caneta.cor = c.target.value; caneta.borracha = false; guardado('caneta', caneta.cor.slice(1)); this.arrumar(); };
+    q('.ponta').oninput = c => { caneta.ponta = +c.target.value; guardado('ponta', caneta.ponta); };
+    q('.borracha').onclick = () => { caneta.borracha = !caneta.borracha; this.arrumar(); };
+    q('.apagar').onclick = () => { this.apagar('', {}); this.pedir({t: 'apaga'}); };
+    q('.guardar').onclick = () => this.usar(false);
+    this.botao.onclick = () => this.usar(true);
+    this.estojo.addEventListener('pointerdown', p => p.stopPropagation());
+    const t = this.tela;
+    t.addEventListener('pointerdown', p => { if (p.button || !this.usando) return; p.stopPropagation(); p.preventDefault(); t.setPointerCapture(p.pointerId); this.dedo = p.pointerId; this.passar(p); });
+    t.addEventListener('pointermove', p => { if (p.pointerId === this.dedo) for (const x of p.getCoalescedEvents?.().length ? p.getCoalescedEvents() : [p]) this.passar(x); });
+    for (const fim of ['pointerup', 'pointercancel']) t.addEventListener(fim, p => { if (p.pointerId === this.dedo) this.levantar(); });
+    this.arrumar();
+  }
+  get usando() { return this.e.classList.contains('rabiscando'); }
+  pedir(m) { return enviar({...m, a: this.f.id}); }
+  permitir(s) {
+    this.dura = Number.isSafeInteger(s) ? Math.min(Math.max(s, 1), 60) * 1000 : 0; this.botao.hidden = !this.dura;
+    // A caneta é uma só para todas as telas: quem não transmite não mexe na dos outros.
+    if (!this.dura) { if (this.usando) this.usar(false); this.riscos = []; this.pintar(); }
+  }
+  usar(sim) { this.levantar(); caneta.borracha = false; this.e.classList.toggle('rabiscando', !!(sim && this.dura)); this.arrumar(); }
+  arrumar() {
+    this.estojo.hidden = !this.usando; const q = c => this.estojo.querySelector(c);
+    q('.tinta').value = caneta.cor; q('.ponta').value = caneta.ponta; q('.borracha').setAttribute('aria-pressed', caneta.borracha);
+  }
+  /* Onde a imagem fica, descontadas as faixas pretas. */
+  lugar() {
+    const v = this.f.v, l = this.tela.clientWidth, a = this.tela.clientHeight, p = v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : l / a || 1;
+    const w = Math.min(l, a * p), h = w / p; return [(l - w) / 2, (a - h) / 2, w, h];
+  }
+  passar(p) {
+    const r = this.tela.getBoundingClientRect(), [x, y, w, h] = this.lugar(), em = v => Math.round(Math.min(Math.max(v, 0), 1) * CHEIO);
+    const ponto = [em((p.clientX - r.left - x) / w), em((p.clientY - r.top - y) / h)];
+    if (caneta.borracha) {
+      // Depressa, ela pularia riscos entre dois eventos: confere o caminho todo.
+      const de = this.ultimo || ponto, passos = Math.max(1, Math.ceil(Math.hypot((ponto[0] - de[0]) * w / h, ponto[1] - de[1]) / (7 / h * CHEIO)));
+      const caminho = Array.from({length: passos}, (_, i) => [0, 1].map(j => de[j] + (ponto[j] - de[j]) * (i + 1) / passos)); this.ultimo = ponto;
+      const tocados = this.riscos.filter(k => k.quem === '' && caminho.some(c => this.perto(k, c, 14 / h * CHEIO, w / h))).map(k => k.n);
+      if (tocados.length) { this.apagar('', {r: tocados}); this.pedir({t: 'apaga', r: tocados}); }
+      return;
+    }
+    const novo = !this.traco, t = this.traco ??= {n: ++feitos + primeiro, k: 0, falta: [], ultimo: [p.clientX, p.clientY], envio: 0, c: caneta.cor.slice(1), g: Math.round(caneta.ponta / 1080 * CHEIO)};
+    if (!novo && Math.hypot(p.clientX - t.ultimo[0], p.clientY - t.ultimo[1]) < 2) return;
+    t.ultimo = [p.clientX, p.clientY]; t.falta.push(...ponto); this.riscar('', {r: t.n, k: t.k, c: t.c, g: t.g, x: [...t.falta]});
+    if (t.falta.length >= 400 || performance.now() - t.envio >= 100) this.mandar(); else t.relogio ??= setTimeout(() => { if (this.traco === t) this.mandar(); }, 100);
+  }
+  mandar() {
+    const t = this.traco; clearTimeout(t.relogio); t.relogio = null; t.envio = performance.now();
+    if (t.falta.length) this.pedir({t: 'risco', r: t.n, k: t.k, c: t.c, g: t.g, x: t.falta});
+    t.k += t.falta.length / 2; t.falta = [];
+  }
+  levantar() { if (this.traco) this.mandar(); this.traco = this.dedo = this.ultimo = null; }
+  receber(m) {
+    if (m.q != null && (typeof m.q !== 'string' || m.q.length > 64)) return;
+    if (m.t === 'apaga') { if (!m.q) { this.riscos = []; this.pintar(); } else if (m.q !== eu) this.apagar(m.q, m); return; }
+    const ate = (v, max) => Number.isSafeInteger(v) && v >= 0 && v <= max;
+    if (!m.q || m.q === eu || !this.dura || !ate(m.r, 2 ** 32 - 1) || !ate(m.k, 3000) || !ate(m.g, 1000) || !umaCor(m.c) || !Array.isArray(m.x) || m.x.length % 2 || m.x.length < 2 || m.x.length > 512 || !m.x.every(v => ate(v, CHEIO))) return;
+    this.riscar(m.q, m);
+  }
+  riscar(quem, m) {
+    let r = this.riscos.find(r => r.quem === quem && r.n === m.r);
+    if (!r) {
+      const dele = this.riscos.filter(r => r.quem === quem);
+      if (dele.length >= 40 || this.riscos.length >= 160) this.riscos.splice(this.riscos.indexOf(dele[0] || this.riscos[0]), 1);
+      this.riscos.push(r = {quem, n: m.r, c: m.c, g: Math.max(m.g, 5), partes: new Map()});
+    }
+    if ([...r.partes.values()].reduce((n, p) => n + p.length, m.x.length) > 6000) return;
+    r.partes.set(m.k, m.x); r.visto = performance.now(); this.pintar();
+  }
+  apagar(quem, m) { this.riscos = this.riscos.filter(r => r.quem !== quem || (Array.isArray(m.r) && !m.r.includes(r.n))); this.pintar(); }
+  pontos(r) { const v = [...r.partes].sort((a, b) => a[0] - b[0]).flatMap(p => p[1]), l = []; for (let i = 0; i < v.length; i += 2) l.push([v[i], v[i + 1]]); return l; }
+  perto(r, [x, y], raio, prop) {
+    const v = this.pontos(r).map(p => [p[0] * prop, p[1]]); x *= prop; raio += r.g / 2;
+    return v.some((a, i) => { const b = v[i + 1] || a, dx = b[0] - a[0], dy = b[1] - a[1], n = dx * dx + dy * dy, t = n && Math.min(Math.max(((x - a[0]) * dx + (y - a[1]) * dy) / n, 0), 1); return Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t) < raio; });
+  }
+  /* Numa aba escondida nada se pinta, e eles precisam vencer do mesmo jeito. */
+  caducar() { this.riscos = this.riscos.filter(r => performance.now() - r.visto < this.dura); }
+  /* Só enquanto há riscos; o último quadro deixa a tela limpa. */
+  pintar() { this.pedido ||= requestAnimationFrame(() => {
+    this.pedido = 0;
+    const agora = performance.now(), t = this.tela, d = devicePixelRatio || 1, l = Math.round(t.clientWidth * d), a = Math.round(t.clientHeight * d), g = t.getContext('2d');
+    this.caducar();
+    if (t.width !== l || t.height !== a) { t.width = l; t.height = a; } else g.clearRect(0, 0, l, a);
+    if (!this.riscos.length) return;
+    const [x, y, w, h] = this.lugar().map(v => v * d); g.lineCap = g.lineJoin = 'round';
+    for (const r of this.riscos) {
+      g.globalAlpha = Math.min((this.dura - (agora - r.visto)) / 600, 1); g.strokeStyle = '#' + r.c; g.lineWidth = Math.max(r.g / CHEIO * h, 1.5 * d);
+      g.beginPath(); const v = this.pontos(r).map(p => [x + p[0] / CHEIO * w, y + p[1] / CHEIO * h]);
+      g.moveTo(...v[0]); for (const p of v) g.lineTo(...p); g.stroke();
+    }
+    this.pintar();
+  }); }
+}
+/* A página recarregada volta com outro id, mas quem transmite pode ainda ter os riscos da anterior. */
+addEventListener('keydown', k => { if (k.key === 'Escape') for (const f of fontes.values()) if (f.lousa.usando) f.lousa.usar(false); });
+const primeiro = Math.floor(Math.random() * 1e9);
+
 class Fonte {
   constructor(id) {
     Object.assign(this, {id, quem: '', av: '', cor: '', vendo: [], app: null, quero: undefined, visto: 0, chegada: performance.now(), andou: 0, pc: null, sessao: 0, espera: [], ice: [], som: null, mudo: false, medida: null, nivel: {media: 0, ouvido: 0, ganho: 0}, antes: {}, demoras: [], voltas: [], captura: null, latencia: null, tentativas: 0, falhou: false, pedido: Date.now()});
@@ -552,7 +671,7 @@ class Fonte {
     q('.cheia').onclick = () => alternar(e);
     e.oncontextmenu = c => abrirMenu(c, this.opcoes());
     this.v.ondblclick = () => { if (!e.classList.contains('mini')) alternar(e); };
-    mexer(this); mostrarNivelar(e);
+    this.lousa = new Lousa(this, e); mexer(this); mostrarNivelar(e);
   }
   get ligada() { return this.pc?.connectionState === 'connected'; }
   chegou(m) {
@@ -562,7 +681,7 @@ class Fonte {
     if (!this.app) this.pedido = Date.now();
     this.app = m.no_ar || null;
     this.av = umHash(m.av); this.cor = umaCor(m.cor); this.vendo = umaPlateia(m.vendo);
-    this.el.querySelector('.pausada').hidden = !m.pausa;
+    this.el.querySelector('.pausada').hidden = !m.pausa; this.lousa.permitir(this.app ? m.rab : null);
     this.ice = m.stun ? [{urls: 'stun:' + m.stun}] : [];
     const t = /^(turns?):\/\/([^:]*):([^@]*)@(.+)$/.exec(m.turn || '');
     if (t) this.ice.push({urls: `${t[1]}:${t[4]}`, username: decodeURIComponent(t[2]), credential: decodeURIComponent(t[3])});
@@ -581,7 +700,7 @@ class Fonte {
   }
   opcoes() {
     const v = this.v, mini = this.el.classList.contains('mini');
-    return [[this.mudo ? 'Ouvir' : 'Silenciar', () => this.el.querySelector('.mudo').click()],
+    return [this.lousa.dura && !mini && ['Rabiscar', () => this.lousa.usar(true)], [this.mudo ? 'Ouvir' : 'Silenciar', () => this.el.querySelector('.mudo').click()],
       this.faixa.value !== '100' && ['Volume em 100%', () => { this.faixa.value = 100; this.faixa.oninput(); }],
       mini ? ['Destacar', () => this.el.click()] : [this.el.classList.contains('destaque') ? 'Voltar ao tamanho normal' : 'Ampliar', () => this.ampliar()],
       [document.fullscreenElement ? 'Sair da tela cheia' : 'Tela cheia', () => alternar(this.el)],
@@ -763,6 +882,7 @@ async function tratar(m) {
   }
   else if (m.t === 'fechou') { if (id !== UNICA) partiram.add(id); if (f) fechar(f); }
   else if (m.t === 'caiu') { if (f) { f.desligar(); if (id === UNICA) f.recomecar(); else if (f.quero) { f.conectando(); f.pedido = Date.now(); oi(); } } }
+  else if (m.t === 'risco' || m.t === 'apaga') { if (f?.quero) f.lousa.receber(m); return; }
   else if (m.t === 'rede') { if (f?.pc && m.captura >= 0) f.captura = m.captura; return; }
   else if (m.t === 'oferta') { if (f) await f.atender(m); return; }
   else if (m.t === 'ice') { if (f) await f.gelo(m); return; }
@@ -1056,7 +1176,7 @@ function trocarQuemVoltou() {
     fechar(v); if (n.quero === undefined && n.app) { n.quero = v.quero; n.mudo = v.mudo; n.aplicarVolume(); } oi(); desenhar(); return;
   }
 }
-setInterval(() => { for (const f of fontes.values()) { f.contar().catch(() => {}); f.insistir(); } trocarQuemVoltou(); }, 1000);
+setInterval(() => { for (const f of fontes.values()) { f.contar().catch(() => {}); f.insistir(); f.lousa.caducar(); } trocarQuemVoltou(); }, 1000);
 let voltas = 0;
 setInterval(() => {
   if (!chave) return;

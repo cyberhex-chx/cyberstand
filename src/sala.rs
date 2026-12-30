@@ -1133,7 +1133,7 @@ impl Motor {
                 dito["r"] = r.iter().filter(|n| n.is_u64()).take(200).cloned().collect();
             }
         } else if self.riscos.lock().unwrap().receber(id, v) {
-            for k in ["r", "k", "c", "g", "p"] {
+            for k in ["r", "k", "c", "g", "x"] {
                 dito[k] = v[k].clone();
             }
         } else {
@@ -1861,6 +1861,9 @@ impl Motor {
     fn cada_segundo(&mut self, dt: f32) {
         self.olhar_a_espera();
         self.conferir_senha();
+        for q in self.outros.values().map(|o| &o.riscos).chain([&self.riscos]) {
+            q.lock().unwrap().caducar();
+        }
         if self.ecos > 0 {
             self.ecos -= 1;
             if self.ecos != 1 {

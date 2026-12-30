@@ -5,6 +5,7 @@ pub mod arranjo;
 mod icones;
 mod mesa;
 mod pecas;
+mod rabiscos;
 mod rosto;
 mod salas;
 mod seletor;
@@ -95,6 +96,7 @@ struct App {
     grande: Option<String>,
     painel_oculto: bool,
     rostos: Rostos,
+    caneta: rabiscos::Caneta,
     meu_avatar: Option<Arc<Retrato>>,
     /// A cor que a sala já conhece.
     cor_avisada: Option<Cor>,
@@ -306,6 +308,7 @@ impl App {
             grande: None,
             painel_oculto: false,
             rostos: Default::default(),
+            caneta: Default::default(),
             perfil: None,
             caras: Default::default(),
             cara_mudou: None,
@@ -387,6 +390,7 @@ impl App {
             self.pagina = Pagina::Sala;
             self.cheia(ui, !self.tela_cheia);
         }
+        self.cuidar_da_caneta(ui, &vendo);
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.tela_cheia {
             self.cheia(ui, false);
         }
@@ -607,6 +611,10 @@ impl App {
             if self.cfg.clipes && opcao_do_menu(ui, Icone::Clipe, CLIPE) {
                 let _ = self.tx.send(if minha { Evento::Clipe(None) } else { Evento::ClipeDe(t.id.clone()) });
             }
+            if t.rabiscavel && opcao_do_menu(ui, Icone::Caneta, "Rabiscar nesta tela") {
+                self.pagina = Pagina::Sala;
+                self.pegar_a_caneta(t);
+            }
             ui.separator();
             if opcao_do_menu(ui, Icone::Fechar, "Parar de ver") {
                 let _ = self.tx.send(ver(false));
@@ -818,6 +826,9 @@ impl App {
             if !larga && !estreita && self.cfg.clipes && so_icone(ui, Icone::Clipe, CLIPE, false).clicked() {
                 let _ = self.tx.send(Evento::Clipe(None));
             }
+            if !estreita {
+                self.botoes_dos_rabiscos(ui, p, atual);
+            }
             let vejo = p.minha.is_some();
             // Na janela estreita não cabe tudo; esta também está nos ajustes.
             if !estreita && so_icone(ui, Icone::Olho, if vejo { "Esconder a minha transmissão" } else { "Ver a minha transmissão" }, vejo).clicked() {
@@ -845,6 +856,26 @@ impl App {
                 });
             });
         });
+    }
+
+    /// Deixar os outros rabiscarem, e limpar o que fizeram.
+    fn botoes_dos_rabiscos(&mut self, ui: &mut Ui, p: &Painel, atual: &Janela) {
+        if atual.e_camera() {
+            return;
+        }
+        let deixa = self.cfg.rabiscos;
+        if so_icone(ui, Icone::Caneta, if deixa { "Não deixar mais rabiscarem na minha tela" } else { "Deixar quem assiste rabiscar na minha tela" }, deixa).clicked() {
+            self.cfg.rabiscos = !deixa;
+            self.mudar_rabiscos();
+        }
+        if deixa && !p.riscos.lock().unwrap().riscos.is_empty() && so_icone(ui, Icone::Borracha, "Limpar os rabiscos", false).clicked() {
+            let _ = self.tx.send(Evento::LimparRabiscos);
+        }
+    }
+
+    fn mudar_rabiscos(&mut self) {
+        self.salvar();
+        let _ = self.tx.send(Evento::Rabiscos(self.cfg.rabiscos.then_some(self.cfg.rabiscos_somem)));
     }
 
     fn convidar(&mut self, ui: &mut Ui, p: &Painel) {
@@ -1172,6 +1203,8 @@ impl App {
             if let Some(i) = &t.imagem {
                 palco::desenhar(ui, r, &t.id, i, &self.pintor);
             }
+            let imagem = t.imagem.as_ref().map_or(r, |i| palco::lugar(r, i));
+            rabiscos::mostrar(ui, imagem, &t.riscos);
             if let Some(x) = t.problema.as_deref().or((!t.ligada).then_some("Conectando")) {
                 let x = match t.tentativa {
                     0 | 1 => x.to_string(),
@@ -1211,6 +1244,11 @@ impl App {
                 }
                 // Pequena demais para os controles: eles ficam na grande.
                 cortado(ui, r.left_bottom() + vec2(8.0, -24.0), r.width() - 16.0, &t.quem, fonte_forte(13.5), BRANCO);
+                continue;
+            }
+            if self.rabiscando(t) {
+                self.rabiscar(ui, imagem, t);
+                self.estojo(ui, r, t);
                 continue;
             }
             if fundo.double_clicked() {
@@ -1338,6 +1376,9 @@ impl App {
                 }
                 if self.cfg.clipes && so_icone(ui, Icone::Clipe, CLIPE, false).clicked() {
                     let _ = self.tx.send(if minha { Evento::Clipe(None) } else { Evento::ClipeDe(t.id.clone()) });
+                }
+                if t.rabiscavel && so_icone(ui, Icone::Caneta, "Rabiscar nesta tela", false).clicked() {
+                    self.pegar_a_caneta(t);
                 }
                 if !minha {
                     self.volume(ui, t, estreita);

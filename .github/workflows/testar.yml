@@ -313,6 +313,9 @@ jobs:
       - name: Avatares, plateia e conexão bloqueada
         if: matrix.parte == 'pagina'
         run: node testes/avatar.mjs "$(command -v google-chrome)" squashfs-root/AppRun
+      - name: Rabiscar na tela de quem transmite
+        if: matrix.parte == 'pagina'
+        run: node testes/rabiscos.mjs "$(command -v google-chrome)" squashfs-root/AppRun
       - name: Baixar o app para o sistema de quem vê a página
         if: matrix.parte == 'pagina'
         run: node testes/baixar.mjs "$(command -v google-chrome)"

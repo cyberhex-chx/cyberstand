@@ -66,10 +66,10 @@ fn distancia(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     (q[0] - d[0] * t).hypot(q[1] - d[1] * t)
 }
 
-/// Um pedaço de risco, como vai para a sala.
+/// Um pedaço de risco, como vai para a sala. Em `p` já vai o destinatário.
 pub fn mensagem(n: u32, comeco: u32, cor: Cor, grossura: u16, pontos: &[Ponto]) -> Value {
     let [r, g, b] = cor;
-    json!({"t": "risco", "r": n, "k": comeco, "c": format!("{r:02x}{g:02x}{b:02x}"), "g": grossura, "p": pontos.concat()})
+    json!({"t": "risco", "r": n, "k": comeco, "c": format!("{r:02x}{g:02x}{b:02x}"), "g": grossura, "x": pontos.concat()})
 }
 
 #[derive(Clone, Debug)]
@@ -92,7 +92,7 @@ impl Quadro {
     /// Guarda um pedaço vindo da sala, se fizer sentido.
     pub fn receber(&mut self, quem: &str, v: &Value) -> bool {
         let ate = |k: &str, max: u64| v[k].as_u64().filter(|x| *x <= max);
-        let numeros = v["p"].as_array().filter(|p| p.len() % 2 == 0 && (2..=PONTOS_POR_VEZ * 2).contains(&p.len()));
+        let numeros = v["x"].as_array().filter(|p| p.len() % 2 == 0 && (2..=PONTOS_POR_VEZ * 2).contains(&p.len()));
         let (Some(n), Some(k), Some(g), Some(p), Some(cor)) = (ate("r", u32::MAX as u64), ate("k", PONTOS_POR_RISCO as u64), ate("g", 1000), numeros, v["c"].as_str().and_then(crate::retrato::ler_cor)) else { return false };
         let pontos: Vec<Ponto> = p.chunks(2).filter_map(|p| Some([p[0].as_u64().filter(|x| *x <= CHEIO as u64)? as u16, p[1].as_u64().filter(|x| *x <= CHEIO as u64)? as u16])).collect();
         pontos.len() * 2 == p.len() && self.riscar(quem, n as u32, k as u32, cor, (g as u16).max(5), pontos)
@@ -288,7 +288,7 @@ mod testes {
     fn o_que_vem_errado_ou_demais_nao_entra() {
         let mut q = Quadro::default();
         let certa = mensagem(1, 0, VERMELHO, 74, &[[1, 1]]);
-        for (campo, valor) in [("p", json!([1])), ("p", json!([])), ("p", json!([1, 10_001])), ("p", json!([1, -1])), ("p", json!(vec![1; 514])), ("g", json!(1001)), ("c", json!("red")), ("k", json!(3001)), ("r", json!("x"))] {
+        for (campo, valor) in [("x", json!([1])), ("x", json!([])), ("x", json!([1, 10_001])), ("x", json!([1, -1])), ("x", json!(vec![1; 514])), ("g", json!(1001)), ("c", json!("red")), ("k", json!(3001)), ("r", json!("x"))] {
             let mut v = certa.clone();
             v[campo] = valor;
             assert!(!q.receber("ana", &v), "{v}");

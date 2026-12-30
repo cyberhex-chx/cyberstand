@@ -180,13 +180,18 @@ impl Pintor {
     }
 }
 
+/// Onde a imagem fica em `area`, descontadas as faixas pretas.
+pub fn lugar(area: Rect, imagem: &Imagem) -> Rect {
+    let (l, a) = *imagem.tamanho.lock().unwrap();
+    if l == 0 || a == 0 { area } else { encaixar(area, l as f32 / a as f32) }
+}
+
 /// Desenha o último quadro centralizado em `area`, sem distorcer.
 pub fn desenhar(ui: &egui::Ui, area: Rect, id: &str, imagem: &Arc<Imagem>, pintor: &Arc<Mutex<Pintor>>) {
-    let (l, a) = *imagem.tamanho.lock().unwrap();
-    if l == 0 || a == 0 {
+    if imagem.tamanho.lock().unwrap().0 == 0 {
         return;
     }
-    let r = encaixar(area, l as f32 / a as f32);
+    let r = lugar(area, imagem);
     let (id, imagem, pintor) = (id.to_string(), imagem.clone(), pintor.clone());
     let f = egui_glow::CallbackFn::new(move |_, p| {
         let mut pintor = pintor.lock().unwrap();
