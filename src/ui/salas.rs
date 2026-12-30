@@ -267,10 +267,10 @@ impl App {
             if g.minha && opcao_do_menu(ui, Icone::Ajustes, "Mudar nome ou senha") {
                 pedido = Some(editar(None));
             }
-            if aqui && opcao_do_menu(ui, Icone::Sair, if no_ar { "Sair e parar de transmitir" } else { "Sair da sala" }) {
+            if aqui && opcao_do_menu(ui, Icone::Sair, if no_ar { "Desconectar e parar de transmitir" } else { "Desconectar" }) {
                 pedido = Some(Pedido::Sair);
             }
-            if opcao_do_menu(ui, Icone::Lixeira, if g.minha { "Apagar a sala…" } else { "Tirar da lista…" }) {
+            if opcao_perigosa(ui, Icone::Lixeira, if g.minha { "Apagar a sala…" } else { "Sair da sala…" }) {
                 pedido = Some(editar(Some(Certeza::Apagar)));
             }
         });
@@ -332,12 +332,12 @@ impl App {
                         }
                     } else {
                         let aberta = self.edicao.as_ref().is_some_and(|e| e.segredo == g.segredo);
-                        if so_icone(ui, Icone::Lixeira, &format!("Tirar da lista a sala {titulo}"), aberta).clicked() {
+                        if so_icone_perigoso(ui, Icone::Lixeira, &format!("Sair da sala {titulo}"), aberta).clicked() {
                             pedido = Some(Pedido::Esquecer(g.segredo.clone()));
                         }
                     }
                     if aqui {
-                        if secundario(ui, Some(Icone::Sair), "Sair").on_hover_text("A sala continua na lista").clicked() {
+                        if secundario(ui, Some(Icone::Sair), "Desconectar").on_hover_text("A sala continua na lista").clicked() {
                             pedido = Some(Pedido::Sair);
                         }
                     } else {
@@ -410,13 +410,13 @@ impl App {
         self.salvar();
     }
 
-    /// Sair é até a próxima; isto é de vez, então explica o que se perde.
+    /// Desconectar é até a próxima; isto é de vez, então explica o que se perde.
     fn tirar_da_lista(&mut self, ui: &mut Ui, g: &Guardada, aqui: bool, e: Edicao) {
-        ui.label(forte("Tirar esta sala da sua lista?", 15.5));
+        ui.label(forte("Sair desta sala?", 15.5));
         let volta = if g.senha.is_empty() { "Para voltar, você vai precisar do código ou do link." } else { "Para voltar, você vai precisar do código ou do link, e da senha." };
-        paragrafo(ui, format!("{volta} A sala continua existindo para os outros."));
+        paragrafo(ui, format!("Ela some da sua lista. {volta} A sala continua existindo para os outros."));
         ui.horizontal_wrapped(|ui| {
-            let sim = principal(ui, None, if aqui { "Sair e tirar da lista" } else { "Tirar da lista" }).clicked();
+            let sim = perigoso(ui, None, "Sair da sala").clicked();
             let nao = secundario(ui, None, "Cancelar").clicked();
             if sim {
                 self.esquecer(g, aqui);
@@ -446,7 +446,7 @@ impl App {
                     if secundario(ui, None, "Trocar o código").clicked() {
                         e.certeza = Some(Certeza::Codigo);
                     }
-                    if secundario(ui, Some(Icone::Lixeira), "Apagar a sala").clicked() {
+                    if perigoso(ui, Some(Icone::Lixeira), "Apagar a sala").clicked() {
                         e.certeza = Some(Certeza::Apagar);
                     }
                 });
@@ -461,7 +461,7 @@ impl App {
                 });
                 let (mut sim, mut nao) = (false, false);
                 ui.horizontal_wrapped(|ui| {
-                    sim = principal(ui, None, if codigo { "Trocar e desconectar" } else { "Apagar para sempre" }).clicked();
+                    sim = perigoso(ui, None, if codigo { "Trocar e desconectar" } else { "Apagar para sempre" }).clicked();
                     nao = secundario(ui, None, "Cancelar").clicked();
                 });
                 if nao {

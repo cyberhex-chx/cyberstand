@@ -40,6 +40,11 @@ use std::{
 };
 
 const BARRA: f32 = 68.0;
+pub const LATERAL_MIN: f32 = 252.0;
+const LATERAL_MAX: f32 = 340.0;
+/// O que sobra ao lado da lateral na menor janela em que ela aparece inteira.
+const CONTEUDO_MIN: f32 = 608.0;
+const CLIPE: &str = "Salvar os últimos 30 segundos";
 const PERFIL: &str = "Mudar o nome, a foto e a cor";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -377,14 +382,18 @@ impl App {
             self.palco(ui, area, &vendo, &p);
         } else {
             let larga = area.width() >= 860.0;
-            let x = area.left() + if larga { 252.0 } else { 60.0 };
+            let x = area.left() + if larga { self.largura_da_lateral(area) } else { 60.0 };
             // Embaixo só fica o que diz respeito à transmissão, enquanto há uma.
             let y = area.bottom() - if p.no_ar.is_some() { BARRA } else { 0.0 };
             self.lateral(ui, area.with_max_x(x), larga, &p);
             if let Some(atual) = &p.no_ar {
-                self.barra(ui, area.with_min_x(x).with_min_y(y), &p, atual);
+                self.barra(ui, area.with_min_x(x).with_min_y(y), larga, &p, atual);
             }
             self.conteudo(ui, area.with_min_x(x).with_max_y(y), &p, &vendo);
+            if larga {
+                // Por último, para ficar por cima do que encosta na divisa.
+                self.divisa_da_lateral(ui, area, x);
+            }
         }
         if !(self.tela_cheia || self.painel_oculto) {
             self.aviso_de_versao(ui, area, &p);
@@ -405,6 +414,43 @@ impl App {
         if self.tela_cheia != sim {
             self.tela_cheia = sim;
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(sim));
+        }
+    }
+
+    /// Numa janela pequena o conteúdo não encolhe por causa dela.
+    fn largura_da_lateral(&self, area: Rect) -> f32 {
+        let max = (area.width() - CONTEUDO_MIN).clamp(LATERAL_MIN, LATERAL_MAX);
+        // Um ajuste estragado à mão não some com a lateral.
+        if self.cfg.lateral.is_finite() { self.cfg.lateral.clamp(LATERAL_MIN, max) } else { LATERAL_MIN }
+    }
+
+    /// Arrastar muda a largura; dois cliques voltam ao normal; as setas também servem.
+    fn divisa_da_lateral(&mut self, ui: &mut Ui, area: Rect, x: f32) {
+        let r = Rect::from_min_max(egui::pos2(x - 4.0, area.top()), egui::pos2(x + 3.0, area.bottom()));
+        let resp = ui.interact(r, ui.scope_id().with("divisa da lateral"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+        let atual = self.largura_da_lateral(area);
+        resp.widget_info(|| egui::WidgetInfo::slider(true, atual as f64, "Largura da lateral"));
+        let mut nova = atual;
+        if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.dragged()) {
+            nova = p.x - area.left();
+        }
+        if resp.double_clicked() {
+            nova = LATERAL_MIN;
+        }
+        if resp.has_focus() {
+            ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
+            nova += 8.0 * ui.input(|i| i.num_presses(egui::Key::ArrowRight) as f32 - i.num_presses(egui::Key::ArrowLeft) as f32);
+        }
+        if nova != atual {
+            self.cfg.lateral = nova;
+            self.cfg.lateral = self.largura_da_lateral(area);
+            ui.ctx().request_repaint();
+        }
+        if resp.drag_stopped() || (nova != atual && !resp.dragged()) {
+            self.salvar();
+        }
+        if resp.hovered() || resp.dragged() || resp.has_focus() {
+            ui.painter().vline(x, area.y_range(), egui::Stroke::new(2.0, LILAS));
         }
     }
 
@@ -594,7 +640,7 @@ impl App {
         r.top()
     }
 
-    /// Se estamos ligados à sala, em qual, e como convidar ou sair.
+    /// Se estamos ligados à sala, em qual, e como convidar ou desconectar.
     fn conexao(&mut self, ui: &mut Ui, sala: &crate::sala::Onde, p: &Painel) {
         let titulo = self.cfg.sala(&sala.segredo).map(|g| g.titulo()).unwrap_or_else(|| if sala.nome.is_empty() { "Sala".into() } else { sala.nome.clone() });
         ui.allocate_ui_with_layout(vec2(ui.available_width(), 40.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -619,18 +665,16 @@ impl App {
                 if quadrado(ui, Icone::Trocar, "Trocar", false).clicked() {
                     self.abrir_seletor(p);
                 }
+                if self.cfg.clipes && quadrado(ui, Icone::Clipe, CLIPE, false).clicked() {
+                    let _ = self.tx.send(Evento::Clipe(None));
+                }
                 if largo(ui, Icone::Parar, "Parar", false).on_hover_text("Parar de transmitir").clicked() {
                     let _ = self.tx.send(Evento::Parar);
                 }
                 return;
             }
-            if p.sala.is_some() {
-                if quadrado(ui, Icone::Som, "O que vai no som", false).clicked() {
-                    self.abrir_painel(mesa::Aberto::Som, p);
-                }
-                if self.cfg.clipes && p.transmissoes.iter().any(|t| t.vendo) && quadrado(ui, Icone::Clipe, "Salvar os últimos 30 segundos", false).clicked() {
-                    let _ = self.tx.send(Evento::Clipe(None));
-                }
+            if p.sala.is_some() && quadrado(ui, Icone::Fontes, "O que vai no som", false).clicked() {
+                self.abrir_painel(mesa::Aberto::Som, p);
             }
             let r = ui.add_enabled_ui(p.sala.is_some(), |ui| largo(ui, Icone::Tela, "Transmitir", true)).inner;
             if r.on_disabled_hover_text("Entre em uma sala para transmitir").clicked() {
@@ -651,7 +695,7 @@ impl App {
             if ui.add_enabled_ui(p.sala.is_some(), |ui| quadrado(ui, Icone::Tela, "Transmitir", p.sala.is_some())).inner.clicked() {
                 self.abrir_seletor(p);
             }
-            if p.sala.is_some() && quadrado(ui, Icone::Som, "O que vai no som", false).clicked() {
+            if p.sala.is_some() && quadrado(ui, Icone::Fontes, "O que vai no som", false).clicked() {
                 self.abrir_painel(mesa::Aberto::Som, p);
             }
         }
@@ -662,7 +706,7 @@ impl App {
     }
 
     fn porta_de_saida(&mut self, ui: &mut Ui, p: &Painel) {
-        let nome = if p.no_ar.is_some() { "Sair da sala e parar de transmitir. Ela continua na lista" } else { "Sair da sala. Ela continua na lista" };
+        let nome = if p.no_ar.is_some() { "Desconectar e parar de transmitir" } else { "Desconectar" };
         if so_icone(ui, Icone::Sair, nome, false).clicked() {
             self.sair_da_sala();
         }
@@ -725,7 +769,7 @@ impl App {
     }
 
     /// O que estamos transmitindo e como.
-    fn barra(&mut self, ui: &mut Ui, area: Rect, p: &Painel, atual: &Janela) {
+    fn barra(&mut self, ui: &mut Ui, area: Rect, larga: bool, p: &Painel, atual: &Janela) {
         ui.painter().rect_filled(area, 0, LATERAL);
         let estreita = area.width() < 620.0;
         ui.scope_builder(egui::UiBuilder::new().max_rect(area.shrink2(vec2(16.0, 12.0))).id_salt("barra").layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
@@ -736,8 +780,9 @@ impl App {
                 }
             }
             self.botoes_da_mesa(ui, p);
-            // Na janela estreita ele fica na bandeja e no atalho.
-            if !estreita && self.cfg.clipes && so_icone(ui, Icone::Clipe, "Salvar os últimos 30 segundos", false).clicked() {
+            // Com a lateral larga ele fica ao lado de "Parar"; na janela estreita, na
+            // bandeja e no atalho.
+            if !larga && !estreita && self.cfg.clipes && so_icone(ui, Icone::Clipe, CLIPE, false).clicked() {
                 let _ = self.tx.send(Evento::Clipe(None));
             }
             let vejo = p.minha.is_some();

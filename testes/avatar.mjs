@@ -55,6 +55,23 @@ await abrir(base + '#k7m2p-9xq4t');
 assert.equal(await js(`$('eu').textContent`), '?');
 await js(`$('nome').value='léo';$('nome').dispatchEvent(new Event('input'))`);
 assert.equal(await js(`$('eu').textContent`), 'L', 'sem foto, a inicial');
+assert.equal(await js(`$('eu').click(), $('perfil').open`), true);
+await js(`$('fecharperfil').click()`);
+assert.equal(await js(`$('perfil').open`), false, 'o X fecha o perfil');
+// O desenho da letra, e não o espaço dela no texto, fica no meio do círculo.
+for (const l of ['P', 'L', 'J', 'Q', 'É']) {
+  await js(`document.fonts.load('700 100px Saira').then(() => { const r = rosto('${l}', '', '', 200); r.id = 'medida'; r.style.cssText += ';position:fixed;left:0;top:0;z-index:99;background:#000'; document.body.append(r); })`);
+  const {data} = await cdp('Page.captureScreenshot', {clip: {x: 0, y: 0, width: 200, height: 200, scale: 1}});
+  const [x, y] = await js(`(async () => {
+    $('medida').remove();
+    const i = await createImageBitmap(new Blob([bytesDe('${data}')])), c = document.createElement('canvas'), g = c.getContext('2d'); c.width = c.height = 200; g.drawImage(i, 0, 0, 200, 200);
+    const d = g.getImageData(0, 0, 200, 200).data, xs = [], ys = [];
+    for (let k = 0; k < 40000; k++) { const x = k % 200, y = k / 200 | 0; if (Math.hypot(x - 99.5, y - 99.5) < 90 && d[k * 4] > 128) { xs.push(x); ys.push(y); } }
+    return [xs, ys].map(v => (Math.min(...v) + Math.max(...v)) / 2 - 99.5);
+  })()`);
+  assert(Math.abs(x) <= 1.5 && Math.abs(y) <= 1.5, `${l} fora do meio: ${x}, ${y}`);
+  console.log(`${l} no meio: ${x}, ${y}`);
+}
 const fotos = {};
 for (const [quem, x] of [['Ana', '#c02020'], ['Bia', '#20a040']]) {
   assert.deepEqual(await escolher(x, x), [300, 0, 600], 'começa no maior quadrado, no meio');

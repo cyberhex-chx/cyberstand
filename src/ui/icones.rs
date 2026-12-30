@@ -17,6 +17,8 @@ pub enum Icone {
     Parar,
     Trocar,
     Som,
+    /// As fontes do som: uma lista e uma nota. O alto-falante é só volume.
+    Fontes,
     Mudo,
     Ampliar,
     Cheia,
@@ -197,9 +199,22 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
             p.add(Shape::convex_polygon(vec![em(7.5, 5.0), em(19.0, 12.0), em(7.5, 19.0)], cor, Stroke::NONE));
         }
         Icone::Clipe => {
-            linha(&[(4.0, 14.5), (4.0, 19.5), (20.0, 19.5), (20.0, 14.5)]);
-            linha(&[(12.0, 4.0), (12.0, 15.0)]);
-            linha(&[(7.5, 10.5), (12.0, 15.0), (16.5, 10.5)]);
+            // Claquete: o quadro, e a régua listrada aberta em cima.
+            quadro(3.5, 11.0, 20.5, 20.5);
+            let (a, b) = ((3.2, 8.6), (19.4, 3.4));
+            let na_regua = |t: f32, desce: f32| (a.0 + (b.0 - a.0) * t + desce * 0.31, a.1 + (b.1 - a.1) * t - 1.6 + desce);
+            let (cima, baixo) = (0.0, 3.4);
+            linha(&[na_regua(0.0, cima), na_regua(1.0, cima), na_regua(1.0, baixo), na_regua(0.0, baixo), na_regua(0.0, cima)]);
+            for t in [0.3, 0.62] {
+                linha(&[na_regua(t, cima), na_regua(t + 0.1, baixo)]);
+            }
+        }
+        Icone::Fontes => {
+            linha(&[(3.0, 6.0), (13.0, 6.0)]);
+            linha(&[(3.0, 11.5), (11.0, 11.5)]);
+            linha(&[(3.0, 17.0), (8.5, 17.0)]);
+            p.circle_filled(em(14.3, 17.5), 2.9 * k, cor);
+            linha(&[(16.4, 17.5), (16.4, 5.5), (21.0, 7.8), (21.0, 11.0)]);
         }
         Icone::Cadeado => {
             quadro(4.5, 10.5, 19.5, 20.5);

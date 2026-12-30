@@ -1,13 +1,13 @@
 //! O rosto de cada pessoa: um círculo com o avatar ou a inicial, com a borda na
 //! cor que ela escolheu. E a janela em que se escolhe o próprio.
 
-use super::{pecas::*, App};
+use super::{icones::Icone, pecas::*, App};
 use crate::{
     retrato::{self, legivel, Cor, Retrato, Rosto},
     sala::{Evento, Painel, Transmissao, MINHA},
 };
 use anyhow::Result;
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, Frame, Margin, Pos2, Rect, Response, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2};
+use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, Frame, Margin, Pos2, Rect, Response, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2};
 use image::DynamicImage;
 use std::{
     collections::HashMap,
@@ -99,7 +99,13 @@ impl Rostos {
         let n = nome.trim();
         ui.painter().circle_filled(centro, dentro, cor32(FUNDOS[n.chars().map(|c| c as usize).sum::<usize>() % FUNDOS.len()]));
         let inicial = n.chars().next().unwrap_or('?').to_uppercase().to_string();
-        ui.painter().text(centro, Align2::CENTER_CENTER, inicial, fonte_forte((dentro * 1.05).round()), BRANCO);
+        // Pelo centro do desenho da letra, e não do espaço que ela ocupa no texto:
+        // no P e no L a sobra de um dos lados a tiraria do meio.
+        let letra = ui.painter().layout_no_wrap(inicial, fonte_forte((dentro * 1.05).round()), BRANCO);
+        // O texto se encaixa nos pixels da tela e a primeira linha dele quase não
+        // se vê: na dúvida, meio pixel para cima.
+        let sobe = vec2(0.0, 0.5 / ui.ctx().pixels_per_point());
+        ui.painter().galley(centro - letra.mesh_bounds.center().to_vec2() - sobe, letra, BRANCO);
     }
 
     pub fn mostrar(&self, ui: &mut Ui, raio: f32, nome: &str, rosto: &Rosto) -> Response {
@@ -451,7 +457,11 @@ impl App {
 
     /// Verdadeiro para fechar.
     fn editar_perfil(&mut self, ui: &mut Ui, e: &mut Perfil, largura: f32) -> bool {
-        ui.label(forte("Seu perfil", 19.0));
+        let mut fechar = false;
+        ui.horizontal(|ui| {
+            ui.label(forte("Seu perfil", 19.0));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| fechar = so_icone(ui, Icone::Fechar, "Fechar", false).clicked());
+        });
         ui.horizontal(|ui| {
             self.rostos.mostrar(ui, 44.0, &self.cfg.nome, &self.meu_rosto());
             ui.add_space(6.0);
@@ -499,9 +509,8 @@ impl App {
                 self.cfg.cor = Some([c.r(), c.g(), c.b()]);
             }
         }
-        let mut fechar = false;
         ui.horizontal_wrapped(|ui| {
-            fechar = principal(ui, None, "Pronto").clicked();
+            fechar |= principal(ui, None, "Pronto").clicked();
             if e.outra_cor.is_none() && secundario(ui, None, "Outra cor").clicked() {
                 let h = egui::ecolor::Hsva::from(cor32(self.cfg.cor.unwrap_or(CORES[0].0)));
                 e.outra_cor = Some((h.h, h.s));

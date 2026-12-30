@@ -47,6 +47,8 @@ pub struct Config {
     /// Como as transmissões que assistimos dividem a tela.
     pub modo: Modo,
     pub livre: Livre,
+    /// Largura da lateral, que se arrasta pela borda.
+    pub lateral: f32,
     /// Sons do que acontece na sala.
     pub sons: bool,
     /// Em porcentagem do volume normal deles.
@@ -189,6 +191,7 @@ impl Default for Config {
             latencia: false,
             modo: Modo::default(),
             livre: Livre::default(),
+            lateral: crate::ui::LATERAL_MIN,
             sons: true,
             sons_volume: 100,
             som_da_aba: false,

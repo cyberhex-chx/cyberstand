@@ -100,6 +100,83 @@ fn em_tela_larga_o_conteudo_fica_no_meio() {
 }
 
 #[test]
+fn lateral_se_alarga_ate_um_limite_e_lembra() {
+    let (a, _rx) = app(Painel::default());
+    let mut h = janela([1120.0, 720.0], a);
+    let divisa = |h: &Harness<'static, App>| h.get_by_label("Largura da lateral").rect().center().x + 0.5 - 8.0; // A margem da janela de teste.
+    assert_eq!(divisa(&h), 252.0);
+    for (de, para, fica) in [(252.0, 300.0, 300.0), (300.0, 900.0, 340.0), (340.0, 20.0, 252.0), (252.0, 310.0, 310.0)] {
+        arrastar(&mut h, egui::pos2(de + 8.0, 400.0), egui::pos2(para + 8.0, 400.0));
+        assert!((divisa(&h) - fica).abs() < 2.0, "{de} a {para}: {}", divisa(&h));
+    }
+    assert!((h.state().cfg.lateral - 310.0).abs() < 2.0);
+    // Na menor janela em que ela aparece inteira, quem não encolhe é o conteúdo.
+    let (mut a, _rx) = app(Painel::default());
+    a.cfg.lateral = 340.0;
+    assert_eq!(divisa(&janela([876.0, 720.0], a)), 252.0);
+    let (mut a, _rx) = app(Painel::default());
+    a.cfg.lateral = f32::NAN;
+    assert_eq!(divisa(&janela([1120.0, 720.0], a)), 252.0);
+}
+
+#[test]
+fn perfil_tem_botao_de_fechar() {
+    let (mut a, _rx) = app(Painel::default());
+    a.perfil = Some(Default::default());
+    let mut h = janela([1120.0, 720.0], a);
+    clicar(&mut h, "Fechar");
+    assert!(h.state().perfil.is_none());
+}
+
+/// Confere os pixels: o meio do desenho da letra é o meio do círculo, a menos do
+/// arredondamento, que nunca chega a um pixel.
+#[test]
+fn inicial_fica_no_meio_do_circulo() {
+    if std::env::var_os("ARQ_IMAGENS").is_none() {
+        return; // Precisa desenhar de verdade, como `imagens`.
+    }
+    const L: [&str; 12] = ["P", "L", "T", "J", "S", "F", "Q", "É", "Ç", "W", "I", "7"];
+    let mut vestida = false;
+    let mut h = Harness::builder().with_size([800.0, 200.0]).wgpu().build_ui(move |ui| {
+        if !std::mem::replace(&mut vestida, true) {
+            return vestir(ui.ctx());
+        }
+        for (i, l) in L.iter().enumerate() {
+            for (y, raio) in [(50.0, 9.0), (100.0, 18.0), (160.0, 28.0)] {
+                rosto::Rostos::default().pintar(ui, egui::pos2(40.0 + 60.0 * i as f32, y), raio, l, &Default::default());
+            }
+        }
+    });
+    h.run_steps(4);
+    let img = h.render().unwrap();
+    for (i, l) in L.iter().enumerate() {
+        for (y, raio) in [(50.0f32, 9.0f32), (100.0, 18.0), (160.0, 28.0)] {
+            let c = [40.0 + 60.0 * i as f32, y];
+            // Quanto de branco há em cada coluna e em cada linha: a da beirada só
+            // conta pela parte coberta.
+            let mut tinta = [[0f32; 64]; 2];
+            let fundo = *img.get_pixel(c[0] as u32, (c[1] - raio + 2.0) as u32).0[..3].iter().min().unwrap() as f32;
+            for (x, y, p) in img.enumerate_pixels() {
+                let d = [x as f32 + 0.5 - c[0], y as f32 + 0.5 - c[1]];
+                if d[0].hypot(d[1]) < raio - 1.5 {
+                    let q = (*p.0[..3].iter().min().unwrap() as f32 - fundo) / (243.0 - fundo);
+                    for k in 0..2 {
+                        let n = &mut tinta[k][(d[k] + 32.0) as usize];
+                        *n = n.max(q);
+                    }
+                }
+            }
+            let fora = tinta.map(|t| {
+                let (i, f) = (t.iter().position(|q| *q > 0.1).unwrap(), t.iter().rposition(|q| *q > 0.1).unwrap());
+                ((i as f32 + 1.0 - t[i]) + (f as f32 + t[f])) / 2.0 - 32.0
+            });
+            println!("{l} {raio}: {fora:?}");
+            assert!(fora.iter().all(|f| f.abs() < 0.8), "{l} com raio {raio} está {fora:?} fora do meio");
+        }
+    }
+}
+
+#[test]
 fn sem_sala_so_se_escolhe_uma() {
     for tam in [1120.0, 420.0] {
         let (a, rx) = app(Painel::default());
@@ -191,7 +268,7 @@ fn lateral_lista_as_salas_e_troca_com_um_clique() {
     h.get_by_label("Ver a sala s1");
     clicar(&mut h, "Entrar na sala s0");
     assert_eq!(entrou(&rx).unwrap().nome, "s0");
-    clicar(&mut h, "Sair da sala. Ela continua na lista");
+    clicar(&mut h, "Desconectar");
     assert_eq!(h.state().cfg.salas.len(), 9);
     assert!(matches!(rx.try_recv(), Ok(Evento::SairDaSala)) && h.state().pagina == Pagina::Salas);
 }
@@ -223,7 +300,7 @@ fn painel_de_baixo_tem_transmitir_parar_sair_e_ajustes() {
         let no_ar = p.no_ar.is_some();
         let (a, rx) = app(p);
         let mut h = janela([tam, 480.0], a);
-        let sair = if no_ar { "Sair da sala e parar de transmitir. Ela continua na lista" } else { "Sair da sala. Ela continua na lista" };
+        let sair = if no_ar { "Desconectar e parar de transmitir" } else { "Desconectar" };
         let mut antes: Vec<egui::Rect> = vec![];
         for nome in [if no_ar { "Parar" } else { "Transmitir" }, "Convidar", sair, PERFIL, "Ajustes"] {
             let r = h.get_by_role_and_label(Button, nome).rect();
@@ -358,7 +435,7 @@ fn canto_da_camera_se_escolhe_na_miniatura() {
 }
 
 #[test]
-fn clipe_se_salva_pela_barra_e_diz_onde_foi_parar() {
+fn clipe_se_salva_ao_transmitir_e_diz_onde_foi_parar() {
     let (a, rx) = app(transmitindo());
     let mut h = janela([1120.0, 720.0], a);
     clicar(&mut h, "Salvar os últimos 30 segundos");
@@ -399,11 +476,10 @@ fn atalho_se_troca_apertando_as_teclas() {
 }
 
 #[test]
-fn clipe_do_que_se_assiste_e_botao_sempre_a_vista() {
+fn clipe_do_que_se_assiste_fica_no_video() {
     let (a, rx) = app(Painel { transmissoes: vec![Transmissao { ligada: true, ..fonte("Bia", "Bia", true) }], ..Default::default() });
     let mut h = janela([1120.0, 720.0], a);
-    clicar(&mut h, "Salvar os últimos 30 segundos");
-    assert!(matches!(rx.try_recv(), Ok(Evento::Clipe(None))));
+    assert!(h.query_by_role_and_label(Button, "Salvar os últimos 30 segundos").is_none(), "o do painel é da própria transmissão");
     h.hover_at(egui::pos2(700.0, 300.0));
     h.run_steps(4);
     clicar(&mut h, "Salvar os últimos 30 segundos desta");
@@ -711,11 +787,11 @@ fn sala_de_amigo_ganha_os_nomes_e_nao_se_repete() {
     clicar(&mut h, "Entrar em Jogatina");
     assert!(entrou(&rx).is_some());
     clicar(&mut h, "Salas");
-    clicar(&mut h, "Tirar da lista a sala Jogatina");
+    clicar(&mut h, "Sair da sala Jogatina");
     clicar(&mut h, "Cancelar");
     assert_eq!(h.state().cfg.salas.len(), 1);
-    clicar(&mut h, "Tirar da lista a sala Jogatina");
-    clicar(&mut h, "Tirar da lista");
+    clicar(&mut h, "Sair da sala Jogatina");
+    clicar(&mut h, "Sair da sala");
     assert!(h.state().cfg.salas.is_empty());
 }
 
@@ -871,6 +947,7 @@ fn imagens() {
         ("pausada", Painel { pausada: true, transmissoes: vec![Transmissao { pausada: true, ..ligada("Bia") }], ..ao_vivo.clone() }, Sala, false, g),
         ("minha", Painel { minha: Some(Transmissao { ligada: true, ..fonte(MINHA, "Você", true) }), ..ao_vivo.clone() }, Sala, false, g),
         ("plateia", com_plateia(), Sala, false, g),
+        ("lateral-larga", com_plateia(), Sala, false, g),
         ("plateia-controles", com_plateia(), Sala, false, g),
         ("p-plateia-controles", com_plateia(), Sala, false, p),
         ("plateia-cartoes", { let mut p = com_plateia(); p.transmissoes.iter_mut().for_each(|t| t.vendo = false); p }, Sala, false, g),
@@ -892,6 +969,7 @@ fn imagens() {
         a.pagina = pagina;
         a.cfg.discord = nome.contains("ajustes");
         a.cfg.latencia = true;
+        a.cfg.lateral = if nome == "lateral-larga" { 340.0 } else { LATERAL_MIN };
         a.cfg.modo = match nome {
             "destaque" => Modo::Destaque,
             "livre" => Modo::Livre,

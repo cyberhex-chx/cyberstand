@@ -9,11 +9,19 @@
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
 **Novidades**
+- **A lateral se alarga:** arraste a borda dela. Dois cliques voltam ao tamanho normal.
+- **"Desconectar"** sai da sala por agora, e ela continua na lista. O que não tem volta, como apagar uma sala ou sair dela de vez, agora é vermelho.
+- Salvar um clipe virou uma claquete, e o botão ao lado de "Parar" só aparece quando você transmite. O clipe do que você assiste se salva nos controles do vídeo.
+- "O que vai no som" ganhou um ícone próprio, para não parecer só o volume.
+- A inicial de quem não tem foto fica bem no meio do círculo, no app e na página.
+- O perfil tem um botão de fechar.
+
+**Da 1.4.2**
 - Quem está assistindo aparece acima do nome de quem transmite, e não mais ao lado do nome do jogo.
 - A engrenagem dos ajustes agora é cheia.
 
 **Da 1.4.1**
-- **Seu painel no canto inferior esquerdo:** transmitir ou parar, convidar, sair da sala, seu perfil e os ajustes, sempre no mesmo lugar. Sem transmitir, a barra de baixo some e o vídeo ganha o espaço.
+- **Seu painel no canto inferior esquerdo:** transmitir ou parar, convidar, desconectar, seu perfil e os ajustes, sempre no mesmo lugar. Sem transmitir, a barra de baixo some e o vídeo ganha o espaço.
 - A foto fica centralizada na borda colorida também nos círculos pequenos.
 - Mudar o nome no perfil avisa a sala só quando você termina, e não a cada letra.
 
@@ -29,7 +37,7 @@ Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 - **Baixar em um clique.** A página reconhece o sistema de quem a abre e oferece o arquivo certo para Windows, Linux ou Android. Quem mostra a atividade no Discord ganha também o botão "Baixar o cyberstand.", que leva a ela.
 - **Você escolhe a quem assistir.** Quando alguém começa a transmitir, o app e a página só avisam. Antes, a única transmissão da sala abria sozinha.
 - **Transmissão em placas AMD.** Em algumas, como a RX 7900 XTX, ela caía no mesmo segundo em que começava, com "falha na captura".
-- **Salas** com nome e senha opcionais, quantas você quiser, e a lista de todas em que você já entrou. O app abre fora de qualquer sala. Sair (a porta) mantém a sala na lista; a lixeira a tira de vez. A senha não vai no link: mande à parte. Para entrar em uma sala com senha, todos precisam da 1.3 ou mais nova.
+- **Salas** com nome e senha opcionais, quantas você quiser, e a lista de todas em que você já entrou. O app abre fora de qualquer sala. Desconectar (a porta) mantém a sala na lista; a lixeira a tira de vez. A senha não vai no link: mande à parte. Para entrar em uma sala com senha, todos precisam da 1.3 ou mais nova.
 
 No Windows e no Linux, quem tem uma versão instalada recebe esta sozinho. O app do Android não se atualiza: baixe de novo quando sair outro.
 

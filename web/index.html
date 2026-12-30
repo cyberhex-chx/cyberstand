@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <!-- Só o script desta página roda. O teste `pagina_so_roda_o_proprio_script` diz o hash novo quando ele muda. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Tf5hSYmG87r05tW0Ghr6vXD0Em8kgMOOkOjQosbTD2w='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-M/ckQ1e4EGy/f0iufBV/1PB8scHC99A4zsdQvN8Ux/g='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
 <title>cyberstand.</title>
 <meta name="theme-color" content="#702090">
 <meta name="description" content="Entre na sala e assista ao vivo pelo navegador, sem instalar nada.">
@@ -67,7 +67,9 @@ input::placeholder{color:var(--cinza)}
 #menu button:hover,#menu button:focus{background:var(--roxo);outline:0;box-shadow:none}
 dialog{width:min(26rem,calc(100vw - 2rem));max-height:calc(100dvh - 2rem);overflow:auto;padding:1.4rem;border:0;border-radius:6px;background:var(--carvao);color:var(--branco)}
 dialog::backdrop{background:#000b}
-dialog h2{margin:0 0 1rem;font-size:1.35rem}dialog p{margin:.7rem 0;color:var(--cinza)}dialog .erro{color:#ff9aa0}
+#fecharperfil{position:absolute;top:1rem;right:1rem;width:2.4rem;height:2.4rem;padding:.5rem;background:none;clip-path:none;border-radius:6px}#fecharperfil:hover{background:#3a3344}
+#fecharperfil svg{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+dialog h2{margin:0 2.5rem 1rem 0;font-size:1.35rem}dialog p{margin:.7rem 0;color:var(--cinza)}dialog .erro{color:#ff9aa0}
 .linha{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin-top:1rem}.linha .rosto{--t:72px}.linha b{font-size:1.15rem;overflow-wrap:anywhere}
 .outro{background:#3a3344}.outro:hover{background:#4a4256}
 #cores{display:flex;flex-wrap:wrap;gap:.5rem}
@@ -196,6 +198,7 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
   </div>
   <p id="perfilerro" class="erro" role="alert" hidden></p>
   <input type="file" id="arquivo" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
+  <button id="fecharperfil" aria-label="Fechar" title="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
 </dialog>
 <datalist id="marcas"><option value="100"></option></datalist>
 <template id="molde">
@@ -328,13 +331,22 @@ async function receberFoto(m) {
   if (!h || foto(h) || !anunciadas().has(h) || await conferir(m.img).catch(() => '') !== h) return;
   fotos.set(h, m.img); desenhar(); if (camera.video) camera.mostrar();
 }
+/* Quanto mover a letra para o desenho dela, e não o espaço que ocupa no texto, ficar no meio. */
+const regua = document.createElement('canvas').getContext('2d');
+function noMeio(l) {
+  regua.font = '700 100px Saira, system-ui, sans-serif';
+  const m = regua.measureText(l);
+  const x = m.width / 2 - (m.actualBoundingBoxRight - m.actualBoundingBoxLeft) / 2;
+  const y = (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2 - (m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2;
+  return `${(x / 100).toFixed(3)}em ${(y / 100).toFixed(3)}em`;
+}
 function rosto(quem, av, cor, tamanho) {
   const e = document.createElement('span'), n = texto(quem, 40).trim(), letras = [...n], img = foto(av);
   e.className = 'rosto'; if (tamanho) e.style.setProperty('--t', tamanho + 'px');
   if (cor) { e.classList.add('comcor'); e.style.borderColor = legivel(cor); }
   e.style.backgroundColor = '#' + FUNDOS[letras.reduce((s, c) => s + c.codePointAt(0), 0) % FUNDOS.length];
   if (img) { const i = new Image(); i.alt = ''; i.draggable = false; i.src = 'data:image/jpeg;base64,' + img; e.append(i); }
-  else e.textContent = (letras[0] || '?').toUpperCase();
+  else { const l = document.createElement('span'); l.textContent = (letras[0] || '?').toUpperCase(); l.style.translate = noMeio(l.textContent); e.append(l); }
   e.setAttribute('aria-hidden', 'true');
   return e;
 }
@@ -808,7 +820,7 @@ for (const [c, n] of [['', 'Sem cor'], ...Object.entries(CORES)]) {
   b.onclick = () => mudarRosto({cor: c}); $('cores').append(b);
 }
 $('cor').oninput = () => mudarRosto({cor: umaCor($('cor').value.slice(1).toLowerCase())});
-$('eu').onclick = $('meu').onclick = abrirPerfil; $('pronto').onclick = () => $('perfil').close();
+$('eu').onclick = $('meu').onclick = abrirPerfil; $('pronto').onclick = $('fecharperfil').onclick = () => $('perfil').close();
 $('nome').addEventListener('input', () => mostrarPerfil());
 $('escolher').onclick = () => $('arquivo').click(); $('tirar').onclick = () => mudarRosto({av: '', img: ''});
 $('arquivo').onchange = () => { if ($('arquivo').files[0]) recorte.abrir($('arquivo').files[0]); };
@@ -1166,6 +1178,8 @@ try { senha = sessionStorage[guardaSenha] || ''; } catch {}
 if (partes.includes('senha')) { $('senha').hidden = false; $('senha').value = senha; $('detalhe').textContent = 'Digite seu nome e a senha da sala.'; }
 try { $('nome').value = localStorage.nome || ''; } catch {}
 mostrarPerfil(); carregada.then(mostrarPerfil);
+// Só com a fonte pronta a medida da letra é a certa.
+document.fonts.load('700 100px Saira').then(mostrarPerfil, () => {});
 if (!segredo) { if (noAndroid) { $('entrar').hidden = true; dizer('Falta o link da sala', 'Abra esta página pelo link que seu amigo mandou.', true); } else mostrarDownload(); }
 else if (!crypto.subtle) { $('entrar').hidden = true; dizer('Página sem HTTPS', 'O navegador só libera a sala em endereços https ou no próprio computador.', true); }
 // Onde não há app, ou dentro do próprio, não há o que oferecer.

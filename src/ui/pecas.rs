@@ -20,6 +20,11 @@ pub const AO_VIVO: Color32 = Color32::from_rgb(0xf0, 0x35, 0x4b);
 /// Fundo do selo: mais escuro, para o texto branco se ler.
 pub const SELO: Color32 = Color32::from_rgb(0xc4, 0x1e, 0x3a);
 
+/// Só para o que não tem volta.
+pub const PERIGO: Color32 = Color32::from_rgb(0xb0, 0x22, 0x2c);
+pub const PERIGO_VIVO: Color32 = Color32::from_rgb(0xcc, 0x2e, 0x39);
+pub const PERIGO_TEXTO: Color32 = Color32::from_rgb(0xff, 0x7f, 0x86);
+
 /// Contraste sobre o fundo do painel: o de cima é de ponto, não de texto.
 pub const AO_VIVO_TEXTO: Color32 = Color32::from_rgb(0xff, 0x7f, 0x86);
 pub const LIGADO: Color32 = Color32::from_rgb(0x7f, 0xd8, 0x8a);
@@ -120,6 +125,11 @@ pub fn secundario(ui: &mut Ui, icone: Option<Icone>, t: &str) -> Response {
     botao(ui, icone, t, GRAFITE, CHUMBO)
 }
 
+/// O que não tem volta.
+pub fn perigoso(ui: &mut Ui, icone: Option<Icone>, t: &str) -> Response {
+    botao(ui, icone, t, PERIGO, PERIGO_VIVO)
+}
+
 /// Ocupa o que sobrar da linha, com o texto no meio.
 pub fn largo(ui: &mut Ui, icone: Icone, t: &str, destaque: bool) -> Response {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
@@ -149,15 +159,25 @@ pub fn quadrado(ui: &mut Ui, icone: Icone, nome: &str, destaque: bool) -> Respon
 
 /// Só o ícone; o nome aparece ao parar o ponteiro e para leitores de tela.
 pub fn so_icone(ui: &mut Ui, icone: Icone, nome: &str, ligado: bool) -> Response {
+    icone_solto(ui, icone, nome, ligado, false)
+}
+
+pub fn so_icone_perigoso(ui: &mut Ui, icone: Icone, nome: &str, ligado: bool) -> Response {
+    icone_solto(ui, icone, nome, ligado, true)
+}
+
+fn icone_solto(ui: &mut Ui, icone: Icone, nome: &str, ligado: bool, perigo: bool) -> Response {
     let (r, resp) = ui.allocate_exact_size(vec2(36.0, 34.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, ligado, nome));
     let fundo = match (ligado, resp.hovered()) {
+        (true, _) | (_, true) if perigo => PERIGO,
         (true, _) => ROXO,
         (_, true) => CHUMBO,
         _ => Color32::TRANSPARENT,
     };
     ui.painter().rect_filled(r, CANTO, fundo);
-    icones::no_centro(ui.painter(), r.center(), 20.0, icone, BRANCO);
+    let cor = if perigo && fundo == Color32::TRANSPARENT { PERIGO_TEXTO } else { BRANCO };
+    icones::no_centro(ui.painter(), r.center(), 20.0, icone, cor);
     foco(ui, &resp);
     resp.on_hover_text(nome).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -207,13 +227,23 @@ pub fn menu(r: &Response, conteudo: impl FnOnce(&mut Ui)) {
 
 /// Uma linha de `menu`. Escolher fecha o menu.
 pub fn opcao_do_menu(ui: &mut Ui, icone: Icone, t: &str) -> bool {
+    linha_do_menu(ui, icone, t, BRANCO, ROXO)
+}
+
+pub fn opcao_perigosa(ui: &mut Ui, icone: Icone, t: &str) -> bool {
+    linha_do_menu(ui, icone, t, PERIGO_TEXTO, PERIGO)
+}
+
+fn linha_do_menu(ui: &mut Ui, icone: Icone, t: &str, cor: Color32, sobre: Color32) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, t));
-    if resp.hovered() || resp.has_focus() {
-        ui.painter().rect_filled(r, CANTO, ROXO);
+    let apontada = resp.hovered() || resp.has_focus();
+    if apontada {
+        ui.painter().rect_filled(r, CANTO, sobre);
     }
-    icones::no_centro(ui.painter(), egui::pos2(r.left() + 18.0, r.center().y), 17.0, icone, BRANCO);
-    ui.painter().text(egui::pos2(r.left() + 36.0, r.center().y), Align2::LEFT_CENTER, t, egui::FontId::proportional(15.0), BRANCO);
+    let cor = if apontada { BRANCO } else { cor };
+    icones::no_centro(ui.painter(), egui::pos2(r.left() + 18.0, r.center().y), 17.0, icone, cor);
+    ui.painter().text(egui::pos2(r.left() + 36.0, r.center().y), Align2::LEFT_CENTER, t, egui::FontId::proportional(15.0), cor);
     let sim = resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
     if sim {
         ui.close();

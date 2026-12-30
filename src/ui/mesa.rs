@@ -150,7 +150,7 @@ impl App {
                 self.mesa.mudar(|e| e.mic_mudo = !mudo);
             }
         }
-        if so_icone(ui, Icone::Som, "O que vai no som", false).clicked() {
+        if so_icone(ui, Icone::Fontes, "O que vai no som", false).clicked() {
             self.abrir_painel(Aberto::Som, p);
         }
         if p.no_ar.as_ref().is_some_and(|j| !j.e_camera()) && so_icone(ui, Icone::Camera, "Câmera no canto", self.mesa.canto.ligado()).clicked() {
