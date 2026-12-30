@@ -150,7 +150,7 @@ impl App {
             ui.add_space(4.0);
             let mostrar: Vec<&Janela> = todas.iter().filter(|j| Aba::de(j) == self.aba).collect();
             let estreito = largura < 620.0;
-            let grade = altura - 36.0 - if estreito { 232.0 } else { 190.0 };
+            let grade = altura - 36.0 - if estreito { 288.0 } else { 242.0 };
             egui::ScrollArea::vertical().id_salt(self.aba as u8).max_height(grade).min_scrolled_height(grade).auto_shrink([false, false]).show(ui, |ui| {
                 match &lista {
                     None => {
@@ -213,6 +213,10 @@ impl App {
             });
             if navegador == Some(true) {
                 ui.label(fraco(som));
+            }
+            // Por cima de uma câmera não há tela onde rabiscar.
+            if self.aba != Aba::Cameras {
+                self.escolha_dos_rabiscos(ui, estreito);
             }
             let mut confirmar = |ui: &mut Ui, s: &mut Self| {
                 // Uma janela que fechou enquanto escolhíamos não pode ir ao ar.

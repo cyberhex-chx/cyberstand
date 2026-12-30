@@ -241,7 +241,10 @@ mod testes {
         c.post(format!("{url}fechou")).header("X-Cyberstand", &codigo).send_empty().unwrap();
         assert_eq!(situacao(), Situacao::SemJanela);
         mesa.fora_do_ar();
-        std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(situacao(), Situacao::Desligada);
+        let t = Instant::now();
+        while situacao() != Situacao::Desligada {
+            assert!(t.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }

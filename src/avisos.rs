@@ -37,13 +37,14 @@ const TAXA: f32 = 48_000.0;
 /// Volume escolhido nos ajustes, em porcentagem.
 pub static VOLUME: AtomicU32 = AtomicU32::new(100);
 
-/// Bem abaixo do som de um jogo. Os amigos compararam a primeira versão, cinco
-/// vezes mais alta e de ataque seco, a um susto de filme de terror.
+/// Abaixo do som de um jogo, mas audível. Os amigos compararam a primeira
+/// versão, mais alta e de ataque seco, a um susto de filme de terror; a segunda,
+/// com um terço disto, mal se ouvia.
 fn pico(a: Aviso) -> f32 {
     match a {
         // Acontecem a toda hora e no meio do jogo.
-        Aviso::Entrou | Aviso::Saiu => 0.03,
-        _ => 0.045,
+        Aviso::Entrou | Aviso::Saiu => 0.09,
+        _ => 0.135,
     }
 }
 
@@ -150,13 +151,13 @@ mod testes {
         for (i, v) in ondas.iter().enumerate() {
             let maior = |v: &[f32]| v.iter().fold(0f32, |m, x| m.max(x.abs()));
             let ms = |n: usize| n * TAXA as usize / 1000;
-            assert!(maior(v) < 0.05 && v.len() < ms(1100), "{:?}: {}, {}", TODOS[i], maior(v), v.len());
+            assert!(maior(v) < 0.15 && v.len() < ms(1100), "{:?}: {}, {}", TODOS[i], maior(v), v.len());
             // Nada de susto: os primeiros 15 ms são quase silêncio.
             assert!(maior(&v[..ms(15)]) < maior(v) * 0.2, "{:?} começa de repente", TODOS[i]);
             assert!(v[0] == 0.0 && v.last() == Some(&0.0));
             // Salto acima do que a própria nota faz é estalo.
             let salto = v.windows(2).map(|p| (p[1] - p[0]).abs()).fold(0.0, f32::max);
-            assert!(salto < 0.005, "{:?} estala: {salto}", TODOS[i]);
+            assert!(salto < 0.015, "{:?} estala: {salto}", TODOS[i]);
             assert!(!ondas[..i].contains(v));
             if let Ok(d) = std::env::var("ARQ_SONS") {
                 executar(TODOS[i].0, &format!("wavenc ! filesink location={d}/{}-{:?}.wav", i + 1, TODOS[i].0)).unwrap();

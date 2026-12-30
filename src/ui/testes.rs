@@ -1035,6 +1035,17 @@ fn quem_transmite_deixa_rabiscar_e_limpa() {
     assert!(matches!(ultimo(), Some(Evento::LimparRabiscos)));
     clicar(&mut h, "Não deixar mais rabiscarem na minha tela");
     assert!(matches!(ultimo(), Some(Evento::Rabiscos(None))));
+
+    // A mesma escolha está onde se decide o que transmitir, menos nas câmeras.
+    let p = h.state().painel.lock().unwrap().clone();
+    h.state_mut().abrir_seletor(&p);
+    h.run_steps(3);
+    h.get_by_role_and_label(CheckBox, "Deixar rabiscarem na minha tela").click();
+    h.run_steps(4);
+    assert!(matches!(ultimo(), Some(Evento::Rabiscos(Some(5)))));
+    h.state_mut().aba = super::seletor::Aba::Cameras;
+    h.run_steps(3);
+    assert!(h.query_by_label("Deixar rabiscarem na minha tela").is_none());
 }
 
 /// Gera imagens da interface sem abrir janela: ARQ_IMAGENS=/pasta cargo test
@@ -1219,7 +1230,7 @@ fn imagens() {
             h.run_steps(4);
             clicar(&mut h, "Outra cor");
         }
-        h.state_mut().cfg.rabiscos = nome.contains("rabiscos") || nome == "ajustes";
+        h.state_mut().cfg.rabiscos = nome.contains("rabiscos") || nome.ends_with("telas") || nome == "p-janelas";
         if nome.ends_with("rabisco") && !nome.contains("controles") {
             h.state_mut().caneta.em = Some("Bia".into());
         }
