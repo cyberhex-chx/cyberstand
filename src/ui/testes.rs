@@ -871,6 +871,8 @@ fn imagens() {
         ("pausada", Painel { pausada: true, transmissoes: vec![Transmissao { pausada: true, ..ligada("Bia") }], ..ao_vivo.clone() }, Sala, false, g),
         ("minha", Painel { minha: Some(Transmissao { ligada: true, ..fonte(MINHA, "Você", true) }), ..ao_vivo.clone() }, Sala, false, g),
         ("plateia", com_plateia(), Sala, false, g),
+        ("plateia-controles", com_plateia(), Sala, false, g),
+        ("p-plateia-controles", com_plateia(), Sala, false, p),
         ("plateia-cartoes", { let mut p = com_plateia(); p.transmissoes.iter_mut().for_each(|t| t.vendo = false); p }, Sala, false, g),
         ("p-plateia", com_plateia(), Sala, false, p),
         ("menu", com_plateia(), Sala, false, g),
@@ -948,6 +950,10 @@ fn imagens() {
             } else {
                 h.state_mut().escolhida = Some(Janela { id: "2".into(), ..Default::default() });
             }
+        }
+        if nome.contains("controles") {
+            h.hover_at(egui::pos2(tam[0] - 200.0, 300.0));
+            h.run_steps(2);
         }
         if nome.contains("som") || nome == "canto" {
             use crate::mesa::{Modo, Programa};

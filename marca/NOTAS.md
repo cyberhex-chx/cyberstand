@@ -9,6 +9,10 @@
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
 **Novidades**
+- Quem está assistindo aparece acima do nome de quem transmite, e não mais ao lado do nome do jogo.
+- A engrenagem dos ajustes agora é cheia.
+
+**Da 1.4.1**
 - **Seu painel no canto inferior esquerdo:** transmitir ou parar, convidar, sair da sala, seu perfil e os ajustes, sempre no mesmo lugar. Sem transmitir, a barra de baixo some e o vídeo ganha o espaço.
 - A foto fica centralizada na borda colorida também nos círculos pequenos.
 - Mudar o nome no perfil avisa a sala só quando você termina, e não a cada letra.

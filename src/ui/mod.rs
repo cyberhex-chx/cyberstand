@@ -1027,11 +1027,20 @@ impl App {
                     ui.label(fraco("Também ao vivo:"));
                     for t in resto {
                         let r = self.rostos.mostrar(ui, 15.0, &t.quem, &t.rosto);
-                        let nome = ui.add(egui::Label::new(forte(&t.quem, 15.0).color(cor_do_nome(&t.rosto))).selectable(false));
-                        let app = ui.add(egui::Label::new(fraco(t.problema.as_deref().unwrap_or(&t.app))).selectable(false));
-                        let r = ui.interact((r | nome | app).rect, ui.scope_id().with(("outra", &t.id)), Sense::click());
+                        let quem = self.plateia_de(p, t);
+                        let texto = ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            if !quem.is_empty() {
+                                self.rostos.plateia(ui, &quem, 8.5, 5, PRETO);
+                            }
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Label::new(forte(&t.quem, 15.0).color(cor_do_nome(&t.rosto))).selectable(false));
+                                ui.add(egui::Label::new(fraco(t.problema.as_deref().unwrap_or(&t.app))).selectable(false));
+                            }).response.rect
+                        });
+                        // Sem cobrir os círculos, que dizem os nomes sob o ponteiro.
+                        let r = ui.interact(texto.inner.with_min_x(r.rect.left()), ui.scope_id().with(("outra", &t.id)), Sense::click());
                         self.menu_da_transmissao(&r, t, p);
-                        self.rostos.plateia(ui, &self.plateia_de(p, t), 11.0, 3, PRETO);
                         if secundario(ui, Some(Icone::Sala), "Assistir").clicked() {
                             let _ = self.tx.send(Evento::Assistir(t.id.clone(), true));
                         }
@@ -1199,8 +1208,22 @@ impl App {
         let altura = if estreita { 84.0 } else { 50.0 };
         let faixa = r.with_min_y(r.bottom() - altura);
         ui.painter().rect_filled(faixa, 0, Color32::from_black_alpha(205));
+        // Em cima do nome: ao lado dele, pareceria parte do título.
+        let quem = self.plateia_de(p, t);
+        if !quem.is_empty() {
+            let mut acima = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(faixa.left_top() - vec2(0.0, 32.0), vec2(faixa.width(), 32.0))).id_salt(("plateia", &t.id)).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            let fundo = acima.painter().add(egui::Shape::Noop);
+            acima.add_space(10.0);
+            let (olho, _) = acima.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+            icones::no_centro(acima.painter(), olho.center(), 16.0, Icone::Olho, CINZA);
+            if let Some(q) = self.rostos.plateia(&mut acima, &quem, 11.0, 8, Color32::from_rgb(0x14, 0x12, 0x18)) {
+                let aba = Rect::from_min_max(faixa.left_top() - vec2(0.0, 32.0), egui::pos2(q.rect.right() + 10.0, faixa.top()));
+                let canto = egui::CornerRadius { ne: CANTO, ..Default::default() };
+                acima.painter().set(fundo, egui::Shape::rect_filled(aba, canto, Color32::from_black_alpha(205)));
+            }
+        }
         ui.scope_builder(egui::UiBuilder::new().max_rect(faixa.shrink2(vec2(12.0, 8.0))).id_salt(("controles", &t.id)), |ui| {
-            let (rostos, plateia, rosto) = (std::mem::take(&mut self.rostos), self.plateia_de(p, t), if minha { self.meu_rosto() } else { t.rosto.clone() });
+            let (rostos, rosto) = (std::mem::take(&mut self.rostos), if minha { self.meu_rosto() } else { t.rosto.clone() });
             let nome = if minha { self.cfg.nome.clone() } else { t.quem.clone() };
             let titulo = |ui: &mut Ui| {
                 ui.horizontal(|ui| {
@@ -1210,7 +1233,6 @@ impl App {
                     }
                     rostos.mostrar(ui, 13.0, &nome, &rosto);
                     ui.label(forte(&t.quem, 15.5).color(cor_do_nome(&rosto)));
-                    rostos.plateia(ui, &plateia, 11.0, 5, Color32::from_rgb(0x14, 0x12, 0x18));
                     ui.add(egui::Label::new(egui::RichText::new(&t.app).color(CINZA)).truncate());
                 });
             };

@@ -84,11 +84,26 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
             linha(&[(14.0, 11.0), (14.0, 16.5)]);
         }
         Icone::Engrenagem => {
-            let dente = [(-15.0f32, 6.7f32), (-9.5, 9.4), (9.5, 9.4), (15.0, 6.7)];
-            let v = (0..8).flat_map(|i| dente.map(|(g, raio)| (i as f32 * 45.0 + g, raio)));
-            let v = v.map(|(g, raio)| em(12.0 + raio * g.to_radians().cos(), 12.0 + raio * g.to_radians().sin())).collect();
-            p.add(Shape::closed_line(v, traco));
-            p.circle_stroke(em(12.0, 12.0), 2.8 * k, traco);
+            // Cheia, com o furo no meio: um anel entre o furo e os dentes.
+            let dente = [(-15.0f32, 6.8f32), (-9.5, 9.6), (0.0, 9.6), (9.5, 9.6), (15.0, 6.8)];
+            let em_volta = |g: f32, raio: f32| em(12.0 + raio * g.to_radians().cos(), 12.0 + raio * g.to_radians().sin());
+            let (fora, furo): (Vec<_>, Vec<_>) = (0..8).flat_map(|i| dente.map(|(g, raio)| (em_volta(i as f32 * 45.0 + g, raio), em_volta(i as f32 * 45.0 + g, 3.9)))).unzip();
+            let mut m = egui::Mesh::default();
+            let n = fora.len() as u32;
+            for (f, d) in fora.iter().zip(&furo) {
+                m.colored_vertex(*f, cor);
+                m.colored_vertex(*d, cor);
+            }
+            for i in 0..n {
+                let (a, b) = (i * 2, (i + 1) % n * 2);
+                m.add_triangle(a, a + 1, b);
+                m.add_triangle(b, a + 1, b + 1);
+            }
+            p.add(m);
+            // O anel não tem a beirada suavizada; o contorno fino a suaviza.
+            let beirada = Stroke::new(1.0, cor);
+            p.add(Shape::closed_line(fora, beirada));
+            p.add(Shape::closed_line(furo, beirada));
         }
         Icone::Ajustes => {
             // Dois controles deslizantes: lê melhor que uma engrenagem em 20 px.
