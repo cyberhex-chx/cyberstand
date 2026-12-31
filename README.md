@@ -126,6 +126,7 @@ fechar. Preencha `turn` em `~/.config/cyberstand/config.json` para esses casos.
 - **Página:** a CSP só deixa rodar o script dela, pelo hash. Mudou o script, um teste
   diz o hash novo.
 - **CI:** ações presas por commit; GStreamer, ferramentas e pacotes Python, por hash.
+  Uma falha conhecida em qualquer biblioteca reprova a rodada (`deny.toml`).
 
 ## Marca
 
@@ -139,3 +140,9 @@ antigo, Arquibancada, mantém os ajustes e o link da sala.
 
     cargo test
     ARQ_IMAGENS=/tmp cargo test imagens   # imagens da interface, sem abrir janela
+
+## Licença
+
+GPL-3.0 (`LICENSE`): use, estude, mude e repasse; quem distribuir uma versão mudada
+entrega o código dela nos mesmos termos. As bibliotecas têm as próprias licenças, que
+vão na pasta `licencas` de cada pacote. Em `terceiros/` está o que alteramos dos outros.

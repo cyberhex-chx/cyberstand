@@ -43,6 +43,7 @@ patchelf --set-rpath '$ORIGIN' "$d"/lib/*.so*
 cp "$raiz/linux/cyberstand.desktop" "$raiz/linux/cyberstand.png" "$d/"
 ln -s cyberstand.png "$d/.DirIcon"
 cp "$raiz/marca/fontes/OFL.txt" "$d/licencas/fonte-JetBrainsMono-OFL.txt"
+cp "$raiz/LICENSE" "$d/licencas/cyberspace-GPL-3.0.txt"
 # Uma pergunta só ao dpkg, que lê a base inteira a cada chamada. De cada arquivo vale
 # o primeiro pacote que ele disser.
 nomes=$(cd "$d" && ls lib plugins | grep '\.so')

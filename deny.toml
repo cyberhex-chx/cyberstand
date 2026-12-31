@@ -1,0 +1,16 @@
+# `cargo deny check advisories licenses`: falhas conhecidas (RustSec) e licenças
+# que não combinam com a GPL-3.0 deste projeto.
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+
+[advisories]
+# Pacote abandonado só avisa quando é nosso; dos outros cuida quem os usa.
+unmaintained = "workspace"
+
+[licenses]
+allow = [
+  "GPL-3.0-only", "LGPL-3.0-only", "MPL-2.0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "MIT", "MIT-0",
+  "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "ISC", "Zlib", "0BSD", "Unlicense", "CC0-1.0", "CDLA-Permissive-2.0",
+  "Unicode-3.0", "OFL-1.1", "OpenSSL", "Ubuntu-font-1.0",
+]
+unused-allowed-license = "allow"

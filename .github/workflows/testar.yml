@@ -198,6 +198,14 @@ jobs:
         run: |
           export GST_GL_PLATFORM=egl GST_GL_WINDOW=surfaceless
           cargo test --locked -- --test-threads=1
+      # Uma falha conhecida numa biblioteca, ou uma licença que não combina, reprova.
+      - name: Falhas conhecidas e licenças das bibliotecas
+        run: |
+          v=0.22.3 f=cargo-deny-0.22.3-x86_64-unknown-linux-musl
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/deny.tgz" https://github.com/EmbarkStudios/cargo-deny/releases/download/$v/$f.tar.gz
+          echo "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  $RUNNER_TEMP/deny.tgz" | sha256sum -c
+          tar xzf "$RUNNER_TEMP/deny.tgz" -C "$RUNNER_TEMP" --strip-components=1
+          "$RUNNER_TEMP/cargo-deny" --locked check advisories licenses
       - name: Rabiscos por cima da tela
         run: bash testes/camada.sh
 
