@@ -14,6 +14,7 @@ mod convite;
 mod discord;
 mod endereco;
 mod espectador;
+mod jogos;
 mod latencia;
 mod mesa;
 mod nivelador;

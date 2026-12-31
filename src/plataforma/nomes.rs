@@ -32,9 +32,8 @@ fn valor(texto: &str, chave: &str) -> Option<String> {
     valores(texto, chave).into_iter().next()
 }
 
-/// Jogo da Steam pela pasta: `<biblioteca>/steamapps/common/<pasta>/…`.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn da_pasta_da_steam(exe: &Path) -> Option<String> {
+/// O que a Steam sabe de um jogo, pela pasta: `<biblioteca>/steamapps/common/<pasta>/…`.
+fn manifesto(exe: &Path) -> Option<String> {
     let pasta = exe.ancestors().find(|p| {
         let nome = |p: Option<&Path>, n: &str| p.and_then(Path::file_name).is_some_and(|x| x.eq_ignore_ascii_case(n));
         nome(p.parent(), "common") && nome(p.parent().and_then(Path::parent), "steamapps")
@@ -48,8 +47,18 @@ fn da_pasta_da_steam(exe: &Path) -> Option<String> {
         }
         let t = std::fs::read_to_string(a.path()).ok()?;
         valor(&t, "installdir").filter(|d| d.eq_ignore_ascii_case(instalado))?;
-        valor(&t, "name")
+        Some(t)
     })
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn da_pasta_da_steam(exe: &Path) -> Option<String> {
+    valor(&manifesto(exe)?, "name")
+}
+
+/// O número do jogo na Steam.
+pub fn numero_na_steam(exe: &Path) -> Option<String> {
+    valor(&manifesto(exe)?, "appid")
 }
 
 /// Jogo da Steam pelo número, em qualquer biblioteca.
@@ -144,6 +153,8 @@ mod testes {
         std::fs::write(outra.join("steamapps/appmanifest_730.acf"), manifesto).unwrap();
         std::fs::write(raiz.join("steamapps/libraryfolders.vdf"), format!("\t\t\"path\"\t\t\"{}\"\n", outra.display().to_string().replace('\\', "\\\\"))).unwrap();
         assert_eq!(do_executavel(jogo.join("cs2.exe").to_str().unwrap(), || vec!["cs2 interno".into()]), "Counter-Strike 2");
+        assert_eq!(numero_na_steam(&jogo.join("cs2.exe")).as_deref(), Some("730"));
+        assert_eq!(numero_na_steam(Path::new("/usr/bin/cs2")), None);
         assert_eq!(do_numero_da_steam(&raiz, "730").as_deref(), Some("Counter-Strike 2"));
         assert_eq!(do_numero_da_steam(&raiz, "1"), None);
         std::fs::remove_dir_all(raiz).unwrap();

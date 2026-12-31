@@ -1049,6 +1049,48 @@ fn quem_transmite_deixa_rabiscar_e_limpa() {
     assert!(h.query_by_label("Deixar rabiscarem na minha tela").is_none());
 }
 
+fn elden() -> crate::jogos::Aberto {
+    let lado = crate::jogos::LADO as usize;
+    let icone: Vec<u8> = (0..lado * lado).flat_map(|i| if (i % lado + i / lado) / 16 % 2 == 0 { [0xc8, 0xa0, 0x50, 255] } else { [0x20, 0x18, 0x10, 255] }).collect();
+    crate::jogos::Aberto { id: "1".into(), nome: "ELDEN RING".into(), janela: Janela { id: "2".into(), titulo: "ELDEN RING™".into(), app: "Elden Ring".into(), pid: 1 }, icone: icone.into() }
+}
+
+#[test]
+fn jogo_aberto_se_transmite_com_um_clique() {
+    for tam in [[1120.0, 720.0], [520.0, 480.0]] {
+        let (a, rx) = app(Painel::default());
+        let mut h = janela(tam, a);
+        assert!(h.query_by_label("Transmitir ELDEN RING").is_none());
+        *h.state().jogo.lock().unwrap() = Some(elden());
+        h.run_steps(4);
+        let r = h.get_by_role_and_label(Button, "Transmitir ELDEN RING").rect();
+        assert!(r.top() >= 0.0 && r.bottom() < h.get_by_label("Ajustes").rect().top(), "{r:?}");
+        clicar(&mut h, "Transmitir ELDEN RING");
+        assert!(matches!(rx.try_iter().last(), Some(Evento::Transmitir(j, _)) if j.id == "2"));
+        // No ar, ou fora de uma sala, não há o que sugerir.
+        h.state().painel.lock().unwrap().no_ar = Some(elden().janela);
+        h.run_steps(4);
+        assert!(h.query_by_label("Transmitir ELDEN RING").is_none());
+        h.state().painel.lock().unwrap().no_ar = None;
+        h.run_steps(4);
+        assert!(h.query_by_label("Transmitir ELDEN RING").is_some());
+        if tam[0] < 1000.0 {
+            continue;
+        }
+        clicar(&mut h, "Agora não. Volta quando você abrir o jogo de novo");
+        assert!(rx.try_iter().next().is_none(), "dispensar não transmite");
+        assert!(h.query_by_label("Transmitir ELDEN RING").is_none());
+        *h.state().jogo.lock().unwrap() = None;
+        h.run_steps(4);
+        *h.state().jogo.lock().unwrap() = Some(elden());
+        h.run_steps(4);
+        assert!(h.query_by_label("Transmitir ELDEN RING").is_some(), "aberto de novo, volta");
+        h.state_mut().cfg.sugerir_jogo = false;
+        h.run_steps(4);
+        assert!(h.query_by_label("Transmitir ELDEN RING").is_none());
+    }
+}
+
 /// Gera imagens da interface sem abrir janela: ARQ_IMAGENS=/pasta cargo test
 #[test]
 fn imagens() {
@@ -1064,7 +1106,7 @@ fn imagens() {
         fps: 60.0,
         ..parado.clone()
     };
-    let visita = Painel { sala: na_do_amigo(), pessoas: gente, ..parado.clone() };
+    let visita = Painel { sala: na_do_amigo(), pessoas: gente.clone(), ..parado.clone() };
     let vendo = Painel { transmissoes: vec![fonte("Bia", "Bia", true), fonte("Caio", "Caio", false)], ..visita.clone() };
     let ligada = |id: &str| Transmissao { ligada: true, medidor: Some(Default::default()), ..fonte(id, id, true) };
     let tres = Painel { transmissoes: vec![ligada("Bia"), ligada("Caio"), ligada("Duda")], ..visita.clone() };
@@ -1111,6 +1153,8 @@ fn imagens() {
         ("salas-com-cara", visita.clone(), Salas, false, [1120.0, 900.0]),
         ("menu-sala-minha", visita.clone(), Salas, false, [1120.0, 900.0]),
         ("perfil-da-sala", visita.clone(), Sala, false, g),
+        ("jogo", Painel { pessoas: gente.clone(), ..parado.clone() }, Sala, false, g),
+        ("p-jogo", parado.clone(), Sala, false, p),
         ("tema-azul", ao_vivo.clone(), Ajustes, false, [1120.0, 1000.0]),
         ("tema-azul-janelas", parado.clone(), Sala, true, g),
         ("tema-verde", ao_vivo.clone(), Ajustes, false, [1120.0, 1000.0]),
@@ -1233,6 +1277,9 @@ fn imagens() {
         if nome == "perfil-cor" {
             h.run_steps(4);
             clicar(&mut h, "Outra cor");
+        }
+        if nome.ends_with("jogo") {
+            *h.state().jogo.lock().unwrap() = Some(elden());
         }
         h.state_mut().cfg.rabiscos = nome.contains("rabiscos") || nome.ends_with("telas") || nome == "p-janelas";
         if nome.ends_with("rabisco") && !nome.contains("controles") {

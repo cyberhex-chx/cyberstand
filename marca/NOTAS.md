@@ -9,6 +9,10 @@
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
 **Novidades**
+- **O jogo aberto aparece no canto:** abriu um jogo estando numa sala, e uma faixa com o nome e o ícone dele aparece acima do painel de baixo. Um clique e ele vai ao ar. O X dispensa até você abrir o jogo de novo.
+- A lista de jogos e os ícones são os do Discord. A busca é feita no seu computador, e o Discord só fica sabendo qual ícone foi pedido. Desliga-se em Ajustes, "Sugerir o jogo aberto".
+
+**Da 1.5.2**
 - **A cor escolhida é a cor aplicada:** botões e chaves usavam uma versão escurecida dela. Agora é a exata, no app e nas salas, e o texto por cima fica branco ou preto, o que se ler melhor.
 
 **Da 1.5.1**

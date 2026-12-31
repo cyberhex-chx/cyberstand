@@ -85,6 +85,9 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
 - **Atualização:** lê o último release do GitHub, confere o SHA-256 e instala ao
   fechar (`src/atualizar.rs`). Vale para o instalador do Windows e o AppImage; uma
   cópia compilada à mão só avisa. A tag precisa ser igual à versão do `Cargo.toml`.
+- **Jogo aberto:** numa sala e sem transmitir, o app compara as janelas abertas com a
+  lista pública de jogos do Discord, baixada uma vez por semana. A comparação é
+  local; do Discord só se pede o ícone do jogo achado. Desliga-se nos ajustes.
 - **Discord:** fala com o Discord de desktop pelo canal local dele. O botão publica
   o link da sala no perfil, então vem desligado, e some fora da própria sala ou se ela
   tem senha (`src/discord.rs`). O outro botão leva à página sem sala, que oferece o

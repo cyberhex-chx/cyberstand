@@ -69,6 +69,8 @@ pub struct Config {
     /// A caneta com que rabiscamos na tela dos outros.
     pub caneta: crate::retrato::Cor,
     pub caneta_tamanho: u32,
+    /// Mostrar no canto o jogo aberto, para transmiti-lo com um clique.
+    pub sugerir_jogo: bool,
     /// Navegadores vão só com o som da aba escolhida.
     pub som_da_aba: bool,
     /// Microfone preferido; vazio é o padrão do sistema. Só abre quando a pessoa liga.
@@ -225,6 +227,7 @@ impl Default for Config {
             rabiscos_somem: 5,
             caneta: [0xff, 0x3b, 0x4a],
             caneta_tamanho: 8,
+            sugerir_jogo: true,
             som_da_aba: false,
             microfone: String::new(),
             microfone_volume: 100,

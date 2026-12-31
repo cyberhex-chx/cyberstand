@@ -43,6 +43,13 @@ pub fn programa(pid: u32) -> Option<std::path::PathBuf> {
     caminho_do_processo(pid).map(Into::into)
 }
 
+/// Os programas de um processo e o número dele na Steam.
+pub fn processo_do_jogo(pid: u32) -> (Vec<String>, Option<String>) {
+    let c = caminho_do_processo(pid);
+    let steam = c.as_ref().and_then(|c| super::nomes::numero_na_steam(std::path::Path::new(c)));
+    (c.into_iter().collect(), steam)
+}
+
 fn nome_do_processo(pid: u32) -> Option<String> {
     let c = caminho_do_processo(pid)?;
     Some(super::nomes::do_executavel(&c, || escrito_no_executavel(&c)))

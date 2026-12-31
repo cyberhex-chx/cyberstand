@@ -5,6 +5,7 @@ pub mod arranjo;
 mod icones;
 mod mesa;
 mod pecas;
+mod jogo;
 mod rabiscos;
 mod rosto;
 mod salas;
@@ -97,6 +98,8 @@ struct App {
     painel_oculto: bool,
     rostos: Rostos,
     caneta: rabiscos::Caneta,
+    jogo: Arc<Mutex<Option<crate::jogos::Aberto>>>,
+    sugestao: jogo::Sugestao,
     meu_avatar: Option<Arc<Retrato>>,
     /// A cor que a sala já conhece.
     cor_avisada: Option<Cor>,
@@ -144,6 +147,14 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
     seletor::vigiar(vitrine.clone(), tela.clone());
     let consulta: Arc<Mutex<Consulta>> = Default::default();
     mesa::vigiar(consulta.clone(), tela.clone());
+    let jogo: Arc<Mutex<Option<crate::jogos::Aberto>>> = Default::default();
+    crate::jogos::LIGADO.store(cfg.sugerir_jogo, Ordering::Relaxed);
+    let t = tela.clone();
+    crate::jogos::vigiar(jogo.clone(), sala.painel.clone(), move || {
+        if let Some(c) = t.get() {
+            c.request_repaint();
+        }
+    });
     let atualiza_sozinho = Arc::new(AtomicBool::new(cfg.atualizar));
     let atualizador = {
         let (s, p, t) = (atualiza_sozinho.clone(), sala.painel.clone(), tela.clone());
@@ -181,6 +192,7 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
         no_discord,
         convites,
         vitrine,
+        jogo,
         consulta,
         mesa: sala.mesa.clone(),
         _sala: Some(sala),
@@ -309,6 +321,8 @@ impl App {
             painel_oculto: false,
             rostos: Default::default(),
             caneta: Default::default(),
+            jogo: Default::default(),
+            sugestao: Default::default(),
             perfil: None,
             caras: Default::default(),
             cara_mudou: None,
@@ -654,6 +668,15 @@ impl App {
             _ => (botoes + 2) as f32 * 42.0 + 14.0,
         };
         let r = Rect::from_min_max(egui::pos2(area.left(), area.bottom() - altura), area.max).shrink(if larga { 8.0 } else { 4.0 });
+        let topo = match self.jogo_a_sugerir(p) {
+            Some(a) => {
+                let alto = if larga { jogo::ALTURA } else { jogo::ALTURA_ESTREITA };
+                let onde = Rect::from_min_max(egui::pos2(r.left(), r.top() - alto), egui::pos2(r.right(), r.top() - 6.0));
+                self.sugerir_jogo(ui, onde, larga, &a);
+                onde.top()
+            }
+            None => r.top(),
+        };
         ui.painter().rect_filled(r, CANTO + 2, CARVAO);
         ui.scope_builder(egui::UiBuilder::new().max_rect(r.shrink2(vec2(if larga { 8.0 } else { 4.0 }, 4.0))).id_salt("meu painel"), |ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, if larga { 6.0 } else { 2.0 });
@@ -678,7 +701,7 @@ impl App {
                 });
             })
         });
-        r.top()
+        topo
     }
 
     /// Se estamos ligados à sala, em qual, e como convidar ou desconectar.

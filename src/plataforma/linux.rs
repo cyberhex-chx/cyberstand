@@ -396,6 +396,19 @@ pub fn programa(pid: u32) -> Option<std::path::PathBuf> {
     std::fs::read_link(format!("/proc/{pid}/exe")).ok().filter(|p| p.exists())
 }
 
+/// Os programas de um processo e o número dele na Steam. No Proton o executável é o
+/// do Wine, e no gamescope o próprio gamescope: o do jogo está na linha de comando.
+pub fn processo_do_jogo(pid: u32) -> (Vec<String>, Option<String>) {
+    let ler = |n: &str| std::fs::read(format!("/proc/{pid}/{n}")).unwrap_or_default();
+    let partes = |b: &[u8]| b.split(|b| *b == 0).map(|p| String::from_utf8_lossy(p).into_owned()).collect::<Vec<_>>();
+    let mut caminhos: Vec<String> = programa(pid).map(|p| p.display().to_string()).into_iter().collect();
+    caminhos.extend(partes(&ler("cmdline")).into_iter().filter(|p| p.to_lowercase().ends_with(".exe")));
+    // Só esta variável interessa; as outras podem ter senhas.
+    let steam = ler("environ").split(|b| *b == 0).find_map(|v| v.strip_prefix(b"SteamAppId=").map(|n| String::from_utf8_lossy(n).into_owned()));
+    let steam = steam.filter(|n| n != "0" && !n.is_empty()).or_else(|| caminhos.iter().find_map(|c| super::nomes::numero_na_steam(std::path::Path::new(c))));
+    (caminhos, steam)
+}
+
 /// Distribuição, kernel e ambiente, para o registro.
 pub fn sistema() -> String {
     let ler = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
