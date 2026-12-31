@@ -70,8 +70,14 @@ nao assistindo
 # Fechar a janelinha no X é parar de assistir, e não só de ver.
 tocar 'Assistir'; ate 30 "imagem de novo" assistindo
 adb shell input keyevent HOME; ate 20 "janela flutuante de novo" flutua; sleep 2
-read -r x1 y1 x2 y2 < <(adb shell dumpsys activity activities | grep -oE 'mBounds=Rect\([0-9]+, [0-9]+ - [0-9]+, [0-9]+\)' | grep -v 'Rect(0, 0' | head -n 1 | tr -c '0-9\n' ' ')
-adb shell "input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2)); sleep 1; input tap $((x2 - 64)) $((y1 + 64))"
+# Num servidor lento, os botões dela demoram e o toque pode não pegar.
+fechar_no_x() {
+  flutua || return 0
+  read -r x1 y1 x2 y2 < <(adb shell dumpsys activity activities | grep -oE 'mBounds=Rect\([0-9]+, [0-9]+ - [0-9]+, [0-9]+\)' | grep -v 'Rect(0, 0' | head -n 1 | tr -c '0-9\n' ' ')
+  adb shell "input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2)); sleep 1.2; input tap $((x2 - 64)) $((y1 + 64))"
+  sleep 3; nao flutua
+}
+ate 60 "fechada no X" fechar_no_x
 ate 20 "fechada, para de assistir" nao assistindo
 ate 20 "sem serviço" nao servico
 abrir
