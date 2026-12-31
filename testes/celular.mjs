@@ -169,7 +169,9 @@ const daAna = base + '#' + (await ate('link da Ana', () => /https?:\S+#\S+/.exec
 await cel.recarrega('voltar()');
 // Ler um código QR com a câmera. Voltar desliga a câmera.
 await js(`window.ditas = []; window.falar0 = leitor.dizer; leitor.dizer = t => { ditas.push(t); falar0.call(leitor, t); }; $('lerqr').click()`);
+assert(await js(`!!leitor.midia || document.querySelector('.visor.carregando p').checkVisibility()`), 'enquanto a câmera não abre, diz que está carregando');
 await ate('câmera do leitor', () => js(`!!leitor.midia && $('leitor').querySelector('video').videoWidth > 0`));
+await ate('acabou de carregar', () => js(`!document.querySelector('.visor.carregando') && $('leitor').querySelector('[role=status]').textContent !== ''`));
 await cel.imagem('leitor');
 assert(await js(`(() => { const t = leitor.midia.getTracks()[0]; return voltar() && new Promise(r => setTimeout(() => r(t.readyState === 'ended' && !leitor.midia && !$('leitor').open), 200)); })()`), 'voltar desliga a câmera');
 await js(`ditas.length = 0; $('lerqr').click()`);

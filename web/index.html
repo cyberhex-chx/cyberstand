@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <!-- Só rodam o script desta página e os dois de qr/, sem mudar um byte. O teste `pagina_so_roda_o_proprio_script` diz o hash novo quando ele muda. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-L50FnwC4rRUr85pL4P5Lu5NiW9fgmXYuxFm+jAJHmrI=' 'sha256-vEDIoVGWI2sjFNsIVvcsoLSZgM1UE7jIUqc0n1/uCFk=' 'sha256-eeyG+ChWAFsciHkFz8z8++w4Icphx/1alS+qX3ePeRw='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Xwh0trcfhGilV4TW8MQBXHybYYCDY7Z7a7ndNGUt3p0=' 'sha256-vEDIoVGWI2sjFNsIVvcsoLSZgM1UE7jIUqc0n1/uCFk=' 'sha256-eeyG+ChWAFsciHkFz8z8++w4Icphx/1alS+qX3ePeRw='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
 <title>cyberspace.</title>
 <meta name="theme-color" content="#702090">
 <meta name="description" content="Entre na sala e assista ao vivo pelo navegador, sem instalar nada.">
@@ -144,7 +144,10 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
 #novidade{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;padding:.8rem 1rem;background:var(--grafite);border-radius:6px}#novidade span{flex:1 1 12rem}#novidade a,#novidade button{padding:.5rem .9rem;font-size:.95rem}
 dialog section{margin-top:1.4rem;padding-top:1.1rem;border-top:1px solid var(--grafite)}dialog h3{margin:0 0 .3rem;font-size:1.05rem}
 dialog .campo{width:100%;margin:.35rem 0}
-#leitor video{aspect-ratio:1;height:auto;object-fit:cover;background:#000;border-radius:6px}
+#leitor .visor{position:relative;aspect-ratio:1;background:#000;border-radius:6px;overflow:hidden}#leitor video{object-fit:cover}
+.visor p{position:absolute;inset:0;margin:0;display:none;place-content:center;justify-items:center;gap:.9rem}.visor.carregando p{display:grid}
+.visor i{width:2.4rem;height:2.4rem;border:3px solid var(--grafite);border-top-color:var(--lilas);border-radius:50%;animation:gira .9s linear infinite}@keyframes gira{to{transform:rotate(1turn)}}
+#leitor [role=status]{min-height:1.5em}
 #convite canvas{display:block;margin:0 auto;border-radius:6px;image-rendering:pixelated}#convite canvas[hidden]{display:none}
 .chave{display:flex;align-items:center;gap:1rem;margin:.9rem 0;cursor:pointer}.chave span{flex:1}.chave small{display:block;color:var(--cinza)}
 .chave input:not([type=range]){flex:none;appearance:none;width:3.1rem;height:1.8rem;padding:0;border:0;border-radius:1rem;background:#4a4256;position:relative;cursor:pointer}
@@ -235,7 +238,7 @@ dialog .campo{width:100%;margin:.35rem 0}
   <button id="som" hidden>Ativar som</button>
 </div>
 <div id="minha" hidden>
-  <video playsinline autoplay muted></video>
+  <video playsinline autoplay muted poster="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="></video>
   <p role="status"></p><span class="plateia"></span>
   <div><button id="virar">Virar</button><button id="microfone" aria-pressed="false">Ligar microfone</button><button id="qualidade">Qualidade</button><button id="parar">Parar</button></div>
 </div>
@@ -280,7 +283,7 @@ dialog .campo{width:100%;margin:.35rem 0}
 </dialog>
 <dialog id="leitor" aria-labelledby="leitortitulo">
   <h2 id="leitortitulo">Ler código QR</h2>
-  <video playsinline muted></video>
+  <div class="visor"><video playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="></video><p><i></i>Carregando</p></div>
   <p role="status"></p>
   <div class="linha"><button id="leitornao" class="outro">Cancelar</button></div>
 </dialog>
@@ -331,7 +334,8 @@ dialog .campo{width:100%;margin:.35rem 0}
 <datalist id="marcas"><option value="100"></option></datalist>
 <template id="molde">
   <div class="fonte">
-    <video playsinline autoplay></video>
+    <!-- Sem um poster, o Android põe um botão cinza em todo vídeo que ainda não tem imagem. -->
+    <video playsinline autoplay poster="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="></video>
     <canvas class="lousa"></canvas>
     <div class="recado"><p>Conectando</p><button class="outro">Cancelar</button></div>
     <p class="pausada" hidden>Pausada</p>
@@ -1781,10 +1785,11 @@ async function convidar(g) {
 const lerQr = t => /#|:\/\/sala\//.test(t) ? lerConvite(t) : '';
 const leitor = {
   midia: null, vez: null,
-  dizer(t) { $('leitor').querySelector('p').textContent = t; },
+  // Com algo a dizer, não está mais carregando.
+  dizer(t) { $('leitor').querySelector('[role=status]').textContent = t; $('leitor').querySelector('.visor').classList.toggle('carregando', !t); },
   async abrir() {
     const v = $('leitor').querySelector('video'), vez = this.vez = {}, fechou = () => this.vez !== vez;
-    this.dizer('Abrindo a câmera'); $('leitor').showModal();
+    this.dizer(''); $('leitor').showModal();
     let ler;
     try { ler = await biblioteca(LEITOR_QR); } catch { if (!fechou()) this.dizer('Não consegui baixar o leitor. Confira a internet e tente de novo.'); return; }
     if (fechou()) return;
@@ -1792,7 +1797,8 @@ const leitor = {
     try { midia = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment', width: {ideal: 1280}, height: {ideal: 720}}}); }
     catch (e) { if (!fechou()) this.dizer(e.name === 'NotAllowedError' ? 'Sem permissão para usar a câmera. Libere-a para o cyberspace. nos ajustes do celular.' : 'Não consegui abrir a câmera. Veja se outro app a está usando.'); return; }
     if (fechou()) { midia.getTracks().forEach(t => t.stop()); return; }
-    this.midia = midia; v.srcObject = midia; v.play().catch(() => {});
+    this.midia = midia; v.srcObject = midia; await v.play().catch(() => {});
+    if (fechou()) return;
     this.dizer('Aponte para o código QR da sala.');
     const q = document.createElement('canvas'), t = q.getContext('2d', {willReadFrequently: true});
     while (!fechou()) {
