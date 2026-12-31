@@ -108,7 +108,12 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
   passe a ela nome de pessoa ou título de janela.
 
 - **Android** (`android/`): a página oficial numa janela própria, que abre os links
-  `cyberstand://`. Quem transmite a câmera é a própria página (objeto `camera` em
+  `cyberstand://`. As salas guardadas, as pessoas e os ajustes são da página, que só os
+  mostra dentro do app (`noAndroid` em `web/index.html`) e segue as regras de `src/`. O
+  Java faz o que ela não alcança, por uma ponte de dois métodos (`Ponte` em
+  `Principal.java`): compartilhar, a janela flutuante e o serviço que mantém o som com a
+  tela apagada. Ao mudar algo em `android/`, atualize `APK_ATUAL` na página: é o que avisa
+  quem tem o app antigo. Quem transmite a câmera é a própria página (objeto `camera` em
   `web/index.html`), com as mesmas mensagens do app do computador. Cada pessoa
   assistindo é uma codificação à parte, por isso o limite de 4. O `.apk` é feito
   só com as ferramentas do SDK (`android/empacotar.sh`) e a chave de assinatura
@@ -128,7 +133,7 @@ fechar. Preencha `turn` em `~/.config/cyberspace/config.json` para esses casos.
   código e conta o novo, em particular, a quem fica.
 - **O que isso não faz:** bloquear não apaga o que já foi gravado nem o IP já visto; quem apaga
   os ajustes ou cria outra identidade volta como outra pessoa; quem transmite pela 1.x não
-  segue as regras da sala. Pela página e pelo Android não há amigos nem bloqueados.
+  segue as regras da sala. Pela página, fora do app do Android, não há amigos nem bloqueados.
 - **Brokers:** só veem bytes cifrados (AES-GCM, chave derivada do código da sala). Eles
   sabem os IPs de quem se liga e quando. Mensagens repetidas por estranhos são
   descartadas (`Horas` em `src/sinal.rs`).

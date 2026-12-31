@@ -1,0 +1,189 @@
+// As telas que só o app do Android tem: salas guardadas, pessoas, quem pode assistir,
+// avisos e ajustes. Uma página faz de conta que é o app, e o computador é o real.
+// uso: node celular.mjs <navegador> <cyberstand> [pasta para guardar imagens]
+import {spawn} from 'node:child_process';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import {abrirNavegador} from './abrir-navegador.mjs';
+
+const [,, navegador, app, imagens] = process.argv;
+const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'arq-')), dorme = ms => new Promise(r => setTimeout(r, ms));
+const servidor = http.createServer((q, r) => { r.writeHead(200, {'content-type': 'text/html; charset=utf-8'}); r.end(fs.readFileSync('web/index.html')); }).listen(0, '127.0.0.1');
+await new Promise(r => servidor.on('listening', r));
+const base = `http://localhost:${servidor.address().port}/`, filhos = {}, saidas = {};
+process.on('exit', c => { Object.values(filhos).forEach(f => f.kill()); if (c) for (const [n, t] of Object.entries(saidas)) console.log(`--- ${n}\n${t.split('\n').slice(-12).join('\n').slice(0, 3000)}`); });
+function rodar(nome, args, senha) {
+  fs.writeFileSync(`${pasta}/${nome}.json`, JSON.stringify({nome, copia: nome, pagina: 'local', altura_max: 480, fps: 30, kbps: 2000}));
+  const f = filhos[nome] = spawn(app, args, {env: {...process.env, CYBERSTAND_CONFIG: `${pasta}/${nome}.json`, CYBERSTAND_SOM: 'fakesink', ...(senha ? {CYBERSTAND_SENHA: senha} : {})}, stdio: ['pipe', 'pipe', 'pipe']});
+  saidas[nome] = ''; for (const s of [f.stdout, f.stderr]) s.on('data', d => saidas[nome] += d);
+}
+async function ate(oque, f, limite = 40) {
+  const t = Date.now(); let r;
+  while (!(r = await f())) { assert(Date.now() - t < limite * 1000, `passou de ${limite} s esperando: ${oque}`); await dorme(150); }
+  console.log(`${oque}: ${((Date.now() - t) / 1000).toFixed(1)} s`); return r;
+}
+const api = abrirNavegador(navegador, `${pasta}/p`, ['--mute-audio', '--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+  '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows']);
+async function pagina(agente, comPonte) {
+  let a;
+  for (let i = 0; i < 80 && !a; i++) { await dorme(250); try { a = await api('/json/new?about:blank', {method: 'PUT'}); } catch {} }
+  assert(a, 'o navegador não abriu');
+  const ws = new WebSocket(a.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
+  let n = 0; const espera = new Map();
+  ws.onmessage = e => { const m = JSON.parse(e.data); espera.get(m.id)?.(m.result ?? {}); espera.delete(m.id); if (m.method === 'Runtime.exceptionThrown') { console.log('ERRO NA PÁGINA', m.params.exceptionDetails.exception?.description); process.exitCode = 1; } };
+  const cdp = (method, params = {}) => new Promise(r => { espera.set(++n, r); ws.send(JSON.stringify({id: n, method, params})); });
+  await cdp('Runtime.enable'); await cdp('Page.enable');
+  if (agente) await cdp('Emulation.setUserAgentOverride', {userAgent: `Mozilla/5.0 (Linux; Android 16) Mobile ${agente}`});
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 412, height: 860, deviceScaleFactor: 2, mobile: true});
+  if (comPonte) await cdp('Page.addScriptToEvaluateOnNewDocument', {source: `window.ditos = []; window.cyberspace = {estado: j => { window.dito = JSON.parse(j); }, compartilhar: t => ditos.push(t)};`});
+  const js = async expression => { const r = await cdp('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true, userGesture: true}); assert(!r.exceptionDetails, `${r.exceptionDetails?.exception?.description} em ${expression}`); return r.result?.value; };
+  // Trocar só o que vem depois do # recarrega a página: espera a nova.
+  const pronta = () => ate('página pronta', () => js(`typeof fontes === 'object' && document.readyState === 'complete' && !window.velha`).catch(() => false));
+  const ir = async url => { await cdp('Page.navigate', {url: 'about:blank'}); await cdp('Page.navigate', {url}); await pronta(); };
+  const recarrega = async fazer => { await js(`window.velha = true; ${fazer}; 1`); await pronta(); };
+  const imagem = async nome => { if (imagens) fs.writeFileSync(`${imagens}/${nome}.png`, Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); };
+  return {js, ir, recarrega, imagem};
+}
+const botao = (onde, t) => `[...document.querySelectorAll('${onde} button')].find(b => (b.getAttribute('aria-label') || b.textContent) === '${t}').click()`;
+const menu = t => botao('#menu', t);
+
+// O navegador comum continua como era.
+const web = await pagina('', false);
+await web.ir(base);
+assert(await web.js(`$('lar').hidden && !$('baixar').hidden && ['paraSalas', 'convidar', 'abrirAjustes', 'pessoasja', 'meunome'].every(b => $(b).hidden) && !document.body.classList.contains('nolar')`), 'nada do app no navegador');
+
+const cel = await pagina('cyberstand-android/2.1.0', true), {js} = cel;
+await cel.ir(base);
+assert(await js(`!$('lar').hidden && !salas.lista.length && $('novidade').hidden && !voltar()`), 'abre nas salas, vazias, e voltar sai do app');
+await js(`$('codigo').value = 'oi'; $('porcodigo').requestSubmit()`);
+assert(await js(`!$('codigoruim').hidden`), 'diz que não é um código');
+assert.deepEqual(await js(`['K7M2P 9XQ4T', 'https://cyberhex-chx.github.io/cyberstand/#k7m2p-9xq4t&senha', 'cyberspace://sala/k7m2p-9xq4t/', 'cyberstand://sala/k7m2p-9xq4t&b=wss://x.y:1/mqtt', 'https://outro.com/', ''].map(lerConvite)`),
+  ['k7m2p-9xq4t', 'k7m2p-9xq4t&senha', 'k7m2p-9xq4t', 'k7m2p-9xq4t&b=wss://x.y:1/mqtt', '', '']);
+
+// Criar uma sala com senha. Da primeira vez falta o nome da pessoa.
+await cel.recarrega(`$('novonome').value = 'Jogatina'; $('novasenha').value = 'maçã'; $('criar').requestSubmit()`);
+assert(await js(`!$('entrar').hidden && !chave`), 'ainda não sabe o nome');
+await js(`$('nome').value = 'Celular'; $('entrar').requestSubmit()`);
+await ate('na sala criada', () => js(`$('titulo').textContent === 'Jogatina' && camera.linhas.some(l => l.pronto)`));
+await cel.imagem('sala-vazia');
+await js(`$('convidar').click()`);
+const convite = await js('ditos[0]'), sala = convite.split('#')[1];
+assert(/^[0-9a-z]{5}-[0-9a-z]{5}&senha$/.test(sala), sala);
+assert(!convite.includes('ma'), 'a senha não vai no convite');
+const codigo = sala.split('&')[0];
+
+rodar('Bia', ['--assistir', convite], 'maçã');
+await ate('Bia aparece na lista de pessoas', () => js(`turma().some(x => x.n === 'Bia')`));
+await js(`$('pessoasja').click()`);
+assert.equal(await js(`$('pessoasja').textContent`), 'Pessoas (2)');
+await cel.imagem('pessoas');
+await js(`document.querySelector('#turmalista .mais').click()`);
+assert(await js(`[...$('menu').children].map(b => b.textContent).join()`).then(t => /Adicionar aos amigos,Código de segurança,Não deixar me assistir,Bloquear/.test(t)));
+assert(await js(`$('menu').closest('dialog') === $('turma')`), 'o menu fica por cima da janela aberta');
+await cel.imagem('menu');
+// Voltar fecha uma coisa de cada vez.
+assert.deepEqual(await js(`[voltar(), !!$('menu'), $('turma').open, voltar(), $('turma').open]`), [true, false, true, true, false]);
+
+// Morta sem se despedir, a sala só a esqueceria 35 s depois.
+const fechar = async () => { const f = filhos.Bia; f.kill('SIGKILL'); await new Promise(r => f.exitCode ?? f.signalCode ? r() : f.on('exit', r)); await dorme(500); await js(`turma().forEach(x => sumirCom(x.id))`); };
+
+// Perguntar antes.
+await js(`$('abrirAjustes').click(); ${botao('#quemve', 'Perguntar antes')}; $('ajustespronto').click(); $('transmitir').click()`);
+await ate('Bia pede para assistir', () => js(`!!document.querySelector('.pedido')`));
+await cel.imagem('pedido');
+await ate('Bia sabe que espera', () => /Some\("esperando"\)/.test(saidas.Bia));
+assert(await js(`[...camera.plateia.values()].every(p => !p.pc)`), 'ninguém vê sem a resposta');
+await js(botao('#pedidos', 'Deixar: Bia'));
+const assiste = () => /[1-9][0-9]* fps, .*ligada true/.test(saidas.Bia.split('\n').slice(-4).join('\n'));
+await ate('Bia assiste', assiste);
+await ate('avisos na hora certa', () => js(`tocados.join()`).then(t => t === 'comecei,entrou,entrou'));
+assert.deepEqual(await js(`[dito.camera, dito.assiste]`), [true, false], 'o Android sabe da câmera');
+
+// Só amigos: quem já assistia sem ser amigo deixa de assistir; virando amigo, volta.
+await js(`decididos.clear(); guardado('quem_ve', 'amigos'); aplicarQuemVe(true)`);
+await ate('Bia sai', () => js(`[...camera.plateia.values()].every(p => !p.pc)`));
+await ate('Bia sabe que é só para amigos', () => /amigos/.test(saidas.Bia));
+await fechar();
+rodar('Bia', ['--assistir', convite], 'maçã');
+await ate('Bia volta', () => js(`turma().some(x => x.pessoa)`));
+await js(`mudarRelacao(turma()[0].pessoa, 'Bia', 'amiga')`);
+await fechar();
+rodar('Bia', ['--assistir', convite], 'maçã');
+await ate('Bia, amiga, assiste sem pedir', assiste);
+assert(await js(`!document.querySelector('.pedido')`));
+
+// Bloqueada, some e não volta.
+await js(`mudarRelacao(turma()[0].pessoa, 'Bia', 'bloqueada')`);
+await ate('Bia some', () => js(`!turma().length && !camera.plateia.size`));
+await dorme(9000);
+assert(await js(`!turma().length && !camera.plateia.size`), 'bloqueada não volta com o próximo aviso');
+await js(`mostrarAjustes(); $('ajustes').showModal(); $('bloqueados').scrollIntoView()`);
+await cel.imagem('bloqueados');
+await js(`${botao('#bloqueados', 'Desbloquear Bia')}; $('ajustes').scrollTop = 0`);
+await cel.imagem('ajustes');
+await js(`$('ajustespronto').click(); guardado('quem_ve', 'todos'); $('parar').click()`);
+await ate('Bia de volta', () => js(`turma().length === 1`));
+// Um "não" continua valendo para a transmissão seguinte.
+await js(`opcoesDaPessoa(turma()[0]).find(o => o?.[0] === 'Não deixar me assistir')[1](); $('transmitir').click()`);
+await ate('câmera de novo no ar', () => js(`!!camera.video`)); await dorme(5000);
+assert(await js(`[...camera.plateia.values()].every(p => !p.pc) && JSON.parse(sessionStorage.decididos).length === 1`), 'recusada não volta a assistir');
+await js(`decididos.clear(); $('parar').click()`);
+
+// Mudar o nome chega a quem está na sala, e só vale do dono.
+await js(`mudarSala(estaSala()); $('mudarnome').value = 'Cinema'; $('mudarform').requestSubmit()`);
+await js(`$('mudarsala').open && $('mudarsala').close()`);
+await ate('nome novo na outra página', async () => { if (!web.dentro) { web.dentro = true; await web.ir(convite); await web.js(`$('senha').value = 'maçã'; $('nome').value = 'Leo'; $('entrar').requestSubmit()`); } return web.js(`nomeSala === 'Cinema' && donoDaSala === [...fontes.values()].find(f => f.quem === 'Celular')?.pessoa`); });
+await js(`tratar({t: 'sala', de: 'x', quem: 'Intruso', dono: true, nome_sala: 'Tomada', '#': 'f'.repeat(32), gente: 1, v: 4})`);
+assert.equal(await js('nomeSala'), 'Cinema', 'a sala é nossa');
+await ate('quem está pela página aparece', () => js(`turma().some(x => x.n === 'Leo')`));
+
+// Mudar a senha desconecta os outros e nos mantém dentro.
+await js(`window.velha = true; mudarSala(estaSala()); $('mudarsenha').value = 'pera'; $('mudarform').requestSubmit()`);
+await ate('a página pede a senha nova', () => web.js(`$('titulo').textContent === 'A senha não confere'`));
+await ate('de volta sem perguntar nada', () => js(`!window.velha && !!chave && senha === 'pera' && camera.linhas.some(l => l.pronto)`).catch(() => false));
+filhos.Bia.kill();
+rodar('Ana', ['--transmitir', 'teste']);
+const daAna = base + '#' + (await ate('link da Ana', () => /https?:\S+#\S+/.exec(saidas.Ana)?.[0])).split('#')[1];
+
+// Voltar vai para a lista; a sala continua nela, e um toque entra.
+await cel.recarrega('voltar()');
+assert.deepEqual(await js(`[$('lar').hidden, salas.lista.length, document.querySelector('.sala b').textContent, document.querySelector('.sala small').textContent]`), [false, 1, 'Cinema', 'Criada por você, com senha, há pouco']);
+await ate('Ana no ar', () => /sinal true/.test(saidas.Ana));
+await cel.recarrega(`$('codigo').value = ${JSON.stringify(daAna)}; $('porcodigo').requestSubmit()`);
+await ate('a transmissão da Ana aparece', () => js(`!!document.querySelector('#escolha button')`));
+await dorme(1500);
+assert(await js(`!!chave && $('entrar').hidden && [...fontes.values()].every(f => !f.quero && !f.pc) && !dito.assiste`), 'entra direto, e nada abre sozinho');
+assert(!(await js('tocados.join()')).includes('aovivo'), 'a Ana já estava no ar');
+await cel.imagem('escolha');
+await js(`document.querySelector('#escolha button').click()`);
+await ate('assiste', () => js(`[...fontes.values()].some(f => f.ligada && f.v.videoWidth > 0) && dito.assiste && dito.l > 0 && dito.flutua && dito.fundo`));
+await dorme(500); await cel.imagem('assistindo');
+await js(`$('pessoasja').click(); flutuar(true)`);
+assert(await js(`!$('turma').open && getComputedStyle($('sair')).display === 'none' && getComputedStyle(document.querySelector('.barra')).display === 'none'`), 'na janela flutuante só há imagem');
+await cel.imagem('flutuante');
+await js(`flutuar(false); pararTudo()`);
+await ate('fechada a janela, para de ver', () => js(`!dito.assiste && [...fontes.values()].every(f => !f.pc)`));
+await cel.recarrega('sairDaSala()');
+await cel.imagem('salas');
+assert.deepEqual(await js(`[...document.querySelectorAll('.sala b')].map(b => b.textContent)`), ['Ana', 'Cinema']);
+await js(`document.querySelector('.sala .mais').click(); ${menu('Sair da sala')}`);
+await cel.imagem('sair-da-sala');
+await js(`$('mudarform').requestSubmit()`);
+assert.deepEqual(await js(`[salas.lista.length, JSON.parse(localStorage.salas).length]`), [1, 1]);
+await cel.recarrega(`document.querySelector('.sala .ir').click()`);
+await ate('de volta à nossa, com a senha', () => js(`!!chave && senha === 'pera' && nomeSala === 'Cinema' && dono`));
+
+// Quem tem um app antigo, sem a ponte, fica sabendo da versão nova; dispensar vale até a próxima.
+const velho = await pagina('cyberstand-android', false);
+await velho.ir(base);
+assert(await velho.js(`!$('novidade').hidden && !ponte && /cyberspace-android.apk$/.test($('baixarnova').href)`));
+await velho.imagem('versao-nova');
+await velho.js(`$('depois').click()`); await velho.ir(base);
+assert(await velho.js(`$('novidade').hidden`));
+assert.deepEqual(await js(`[maisNova('2.1.0', '2.0.9'), maisNova('2.1.0', '2.1.0'), maisNova('2.1.0', '2.10.0'), maisNova('3.0', '2.9.9')]`), [true, false, false, true]);
+if (process.exitCode) process.exit(1);
+console.log('celular: tudo certo');
+process.exit(0);

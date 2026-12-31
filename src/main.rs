@@ -378,4 +378,12 @@ mod testes {
         assert!(p.contains(&format!("script-src 'sha256-{hash}';")), "em web/index.html, use script-src 'sha256-{hash}'");
         assert_eq!(p.matches("<script").count(), 1);
     }
+
+    /// Uma versão que ainda não saiu mandaria baixar a mesma de novo, para sempre.
+    #[test]
+    fn pagina_nao_anuncia_um_app_que_nao_existe() {
+        let v = |t: &str| t.split('.').map(|n| n.parse::<u32>().unwrap()).collect::<Vec<_>>();
+        let atual = include_str!("../web/index.html").split_once("const APK_ATUAL = '").unwrap().1.split_once('\'').unwrap().0;
+        assert!(v(atual) <= v(env!("CARGO_PKG_VERSION")), "{atual} é mais nova que esta versão");
+    }
 }

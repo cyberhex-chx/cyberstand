@@ -52,6 +52,6 @@ for (const [s, ua] of casos) {
 // Dentro do app do Android não se oferece baixá-lo.
 const app = casos[2][1] + ' cyberstand-android/1';
 await abrir(base + '#k7m2p-9xq4t', app); assert.equal(await visivel('ponte'), false);
-await abrir(base, app); assert.deepEqual([await visivel('baixar'), await js(`$('titulo').textContent`)], [false, 'Falta o link da sala']);
+await abrir(base, app); assert.deepEqual([await visivel('baixar'), await js(`document.querySelector('#lar h1').checkVisibility()`)], [false, true]);
 console.log('baixar: OK');
 process.exit(0);

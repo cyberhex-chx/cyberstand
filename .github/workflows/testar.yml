@@ -317,6 +317,9 @@ jobs:
       - name: Transmitir a câmera pela página
         if: matrix.parte == 'pagina'
         run: node testes/camera.mjs "$(command -v google-chrome)" squashfs-root/AppRun
+      - name: As telas do app do Android
+        if: matrix.parte == 'pagina'
+        run: node testes/celular.mjs "$(command -v google-chrome)" squashfs-root/AppRun
       - name: Sala com senha
         if: matrix.parte == 'pagina'
         run: node testes/senha.mjs "$(command -v google-chrome)" squashfs-root/AppRun
@@ -412,6 +415,9 @@ jobs:
       - name: Transmitir a câmera do Android
         if: ${{ !cancelled() }}
         run: bash testes/android-camera.sh teste.apk squashfs-root/AppRun
+      - name: Salas guardadas, janela flutuante e tela apagada
+        if: ${{ !cancelled() }}
+        run: bash testes/android-salas.sh teste.apk squashfs-root/AppRun
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ failure() }}
         with:

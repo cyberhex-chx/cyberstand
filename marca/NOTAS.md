@@ -8,7 +8,18 @@
 
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
-**Novidades da 2.0**
+**Novidades da 2.1: o app do Android**
+
+No Android, baixe de novo; daqui em diante ele mesmo avisa quando sair outra versão. No Windows e no Linux nada muda.
+
+- **Suas salas ficam guardadas:** o app abre numa lista, e um toque entra, sem perguntar nome nem senha de novo. Dá para entrar por código ou link, criar uma sala com nome e senha, convidar e sair dela.
+- **Janela flutuante:** ao sair do app, o que você assiste continua numa janelinha.
+- **Som com a tela apagada:** a sala continua tocando, com uma notificação para voltar ou sair. As duas coisas se desligam em Ajustes.
+- **Pessoas:** quem está na sala, com amigos, bloqueados e código de segurança, e a escolha de quem pode assistir à sua câmera: todos, perguntar antes ou só amigos.
+- **Avisos sonoros e Ajustes**, com a cor do app, como no computador.
+- Limites: numa sala criada no celular, fechar a entrada, trocar o código e mudar a foto ainda não dá. A câmera para com a tela apagada, por regra do Android. Alguns celulares fecham apps em segundo plano para poupar bateria; se o som parar, tire o cyberspace. dessa economia nos ajustes do aparelho.
+
+**Da 2.0**
 - **O cyberstand. agora se chama cyberspace.** Quem já tem o app recebe esta versão sozinho, com as salas e os ajustes de antes. Os links antigos continuam valendo. No Android, baixe de novo. Os arquivos `cyberstand-*` abaixo são os mesmos, para as versões antigas os acharem. Os clipes novos vão para a pasta Vídeos, cyberspace.
 - **Botão direito em alguém da sala:** adicionar aos amigos, não deixar assistir, bloquear e, na sua sala, tirar. Quem é bloqueado vê "lugares ocupados" e não é avisado.
 - **Quem pode me assistir**, em Ajustes, "Pessoas": todos da sala, perguntar antes, ou só amigos. Quando alguém pede, aparece um cartão para responder.
@@ -18,7 +29,7 @@ Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 - Os endereços para a conexão agora vão cifrados só para quem vai se conectar, e não para a sala toda.
 - A "Transmissão de teste" volta a funcionar no AppImage em placas NVIDIA.
 - **Licença GPL-3.0:** o código pode ser usado e mudado, desde que continue aberto.
-- Limites: bloquear não apaga o que já foi gravado nem o IP já visto. Quem cria outra identidade volta como outra pessoa. Quem ainda usa a 1.5 aparece como "versão antiga", não entra em sala fechada e, se transmitir, não segue as regras dela. Pela página e pelo Android dá para entrar nessas salas, mas não há amigos nem bloqueados.
+- Limites: bloquear não apaga o que já foi gravado nem o IP já visto. Quem cria outra identidade volta como outra pessoa. Quem ainda usa a 1.5 aparece como "versão antiga", não entra em sala fechada e, se transmitir, não segue as regras dela. Pela página dá para entrar nessas salas, mas não há amigos nem bloqueados.
 - **O jogo aberto aparece no canto:** abriu um jogo estando numa sala, e uma faixa com o nome e o ícone dele aparece acima do painel de baixo. Um clique e ele vai ao ar. O X dispensa até você abrir o jogo de novo.
 - A lista de jogos e os ícones são os do Discord. A busca é feita no seu computador, e o Discord só fica sabendo qual ícone foi pedido. Desliga-se em Ajustes, "Sugerir transmitir o jogo aberto".
 
@@ -69,7 +80,7 @@ Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 - **Transmissão em placas AMD.** Em algumas, como a RX 7900 XTX, ela caía no mesmo segundo em que começava, com "falha na captura".
 - **Salas** com nome e senha opcionais, quantas você quiser, e a lista de todas em que você já entrou. O app abre fora de qualquer sala. Desconectar (a porta) mantém a sala na lista; a lixeira a tira de vez. A senha não vai no link: mande à parte. Para entrar em uma sala com senha, todos precisam da 1.3 ou mais nova.
 
-No Windows e no Linux, quem tem uma versão instalada recebe esta sozinho. O app do Android não se atualiza: baixe de novo quando sair outro.
+No Windows e no Linux, quem tem uma versão instalada recebe esta sozinho. O app do Android não se atualiza: ele avisa quando sair outro, e aí é só baixar.
 
 Quem entra na sala pode ver o seu endereço IP, porque a conexão é direta.
 

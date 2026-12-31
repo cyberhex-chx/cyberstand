@@ -4,10 +4,14 @@
   <uses-permission android:name="android.permission.CAMERA" />
   <uses-permission android:name="android.permission.RECORD_AUDIO" />
   <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-feature android:name="android.hardware.camera" android:required="false" />
   <uses-feature android:name="android.hardware.microphone" android:required="false" />
   <application android:label="cyberspace." android:icon="@mipmap/icone" android:theme="@style/Tema" android:allowBackup="false">
-    <activity android:name=".Principal" android:exported="true" android:launchMode="singleTask"
+    <activity android:name=".Principal" android:exported="true" android:launchMode="singleTask" android:supportsPictureInPicture="true"
       android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
@@ -26,5 +30,6 @@
         <data android:mimeType="text/plain" />
       </intent-filter>
     </activity>
+    <service android:name=".Servico" android:exported="false" android:foregroundServiceType="mediaPlayback" android:stopWithTask="true" />
   </application>
 </manifest>

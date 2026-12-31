@@ -7,9 +7,11 @@ apk=$1 sala=${2#*#} pacote=io.github.cyberhex_chx.cyberstand
 adb install -r "$apk"
 # Na primeira tela cheia o Android a cobre com uma explicação, a qualquer momento.
 adb shell settings put secure immersive_mode_confirmations confirmed
-# Sem link, pede um.
+# Sem isto, a pergunta do Android cobriria a imagem.
+adb shell pm grant $pacote android.permission.POST_NOTIFICATIONS
+# Sem link, a lista das salas. A página publicada pode ainda ser a da versão anterior, que pedia um.
 adb shell am start -W -n $pacote/.Principal > /dev/null
-ate 40 "pede o link" achar 'Cole o link'
+ate 40 "abre sem link" achar 'Falta o link|Criar uma sala'
 adb shell "am start -W -a android.intent.action.VIEW -d 'cyberstand://sala/$sala'" > /dev/null
 ate 60 "página aberta" achar 'Entrar|Assistir'
 # O padrão de teste traz quadrados brancos, que mudam sem parar, sobre preto.
