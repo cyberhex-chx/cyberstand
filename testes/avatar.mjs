@@ -132,7 +132,7 @@ if (antigo) { await ate('versão antiga assiste', () => /[1-9][0-9]* fps, .*liga
 const v = await js(`(() => { const r = document.querySelector('.fonte').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 3]; })()`);
 await mouse('mousePressed', ...v, 'right'); await mouse('mouseReleased', ...v, 'right');
 await retrato('menu');
-assert.deepEqual(await js(`[...document.querySelectorAll('#menu button')].map(b => b.textContent).filter(t => t !== 'Janela flutuante')`), ['Silenciar', 'Ampliar', 'Tela cheia', 'Parar de ver', 'Sua foto e cor']);
+assert.deepEqual(await js(`[...document.querySelectorAll('#menu button')].map(b => b.textContent).filter(t => t !== 'Janela flutuante')`), ['Silenciar', 'Ampliar', 'Tela cheia', 'Código de segurança', 'Parar de ver', 'Sua foto e cor']);
 await js(`[...document.querySelectorAll('#menu button')].find(b => b.textContent === 'Parar de ver').click()`);
 assert(await js(`!document.querySelector('#menu') && $('tela').hidden`));
 await ate('quem saiu some da plateia', () => js(`!/você/.test(document.querySelector('#escolha .plateia').title)`));
@@ -146,6 +146,6 @@ await ate('desistência no registro', () => /cancelada por quem assistia depois 
 // Trocar a cor no meio chega a todos; foto que não é a anunciada não entra.
 await js(`mudarRosto({av: '', img: ''})`);
 await ate('foto tirada se esquece', () => !vistos('Ana')(minha));
-assert.equal(await js(`conferir('${Buffer.from('nada').toString('base64')}')`), '');
+assert.equal(await js(`conferirFoto('${Buffer.from('nada').toString('base64')}')`), '');
 console.log('avatares e insistência: tudo certo');
 process.exit(0);

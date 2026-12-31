@@ -14,11 +14,13 @@ mod convite;
 mod discord;
 mod endereco;
 mod espectador;
+mod identidade;
 mod jogos;
 mod latencia;
 mod mesa;
 mod nivelador;
 mod palco;
+mod pessoas;
 mod plataforma;
 mod registro;
 mod retrato;
@@ -177,6 +179,17 @@ fn obedecer(linha: &str, sala: &Sala, j: &plataforma::Janela) -> Result<()> {
         }
         "clipe" => sala.tx.send(Evento::Clipe(Some(qual.into())))?,
         "rabiscos" => sala.tx.send(Evento::Rabiscos(qual.parse().ok()))?,
+        // Quem assiste: `quem-ve <todos | perguntar | amigos>`, `deixar`, `recusar`.
+        "quem-ve" => sala.tx.send(Evento::Pessoas(vec![], serde_json::from_value(qual.into())?))?,
+        "deixar" | "recusar" => {
+            let quem: Vec<String> = sala.painel.lock().unwrap().pedidos.iter().map(|p| p.id.clone()).collect();
+            quem.into_iter().try_for_each(|p| sala.tx.send(Evento::Decidir(p, ordem == "deixar")))?;
+        }
+        "fechar" => sala.tx.send(Evento::Regras(pessoas::Regras { v: 1, fechada: true, dentro: vec![] }))?,
+        "tirar" => {
+            let quem = sala.painel.lock().unwrap().pessoas.iter().find(|p| p.nome == qual).map(|p| p.id.clone());
+            sala.tx.send(Evento::Expulsar(quem.ok_or_else(|| anyhow!("não está na sala"))?))?;
+        }
         "limpar" => sala.tx.send(Evento::LimparRabiscos)?,
         "sem-camera" => m.canto.desligar(),
         _ => return Err(anyhow!("não conheço \"{ordem}\"")),
@@ -268,6 +281,7 @@ fn executar() -> Result<()> {
                     println!("avatares: {:?}", p.avatares.values().collect::<Vec<_>>());
                 }
                 contar_riscos(&p.riscos);
+                println!("pedidos: {:?}", p.pedidos.iter().map(|p| (&p.nome, p.entrar)).collect::<Vec<_>>());
                 println!("{:.0} fps, {} kbps, sinal {}, áudio {}, {:?}", p.fps, p.kbps, p.sinal_ok, p.com_audio, p.pessoas);
                 if let Some(a) = p.aviso {
                     return Err(anyhow!(a));
@@ -314,7 +328,7 @@ fn executar() -> Result<()> {
                     let quadros = n.saturating_sub(antes.insert(t.id.clone(), n).unwrap_or(0));
                     let caps = t.imagem.as_ref().and_then(|i| i.quadro.lock().unwrap().as_ref().and_then(|q| q.caps_owned()));
                     let tamanho = caps.and_then(|c| gst_video::VideoInfo::from_caps(&c).ok()).map(|i| format!("{}×{}", i.width(), i.height()));
-                    println!("{} ({}): {quadros} fps, {}, ligada {}, {:?}", t.quem, t.app, tamanho.unwrap_or_default(), t.ligada, t.problema);
+                    println!("{} ({}): {quadros} fps, {}, ligada {}, {:?}", t.quem, t.app, tamanho.unwrap_or_default(), t.ligada, t.problema.as_deref().or(t.esperando.then_some("esperando")));
                     if let Some(l) = t.medidor.as_ref().and_then(|m| m.ler()) {
                         let real = t.medidor.as_ref().and_then(|m| m.real()).map_or("?".into(), |r| format!("{r:.0}"));
                         println!("{}: latência {:.0} ms, real {real} ms, {l:.1?}", t.quem, l.total());
@@ -322,6 +336,9 @@ fn executar() -> Result<()> {
                 }
                 if let Some(c) = &p.clipe {
                     println!("clipe: {:?}", c.salvo);
+                }
+                if p.sala.as_ref().is_some_and(|o| o.do_lado_de_fora) {
+                    println!("esperando aprovação");
                 }
                 if let Some(o) = p.sala.as_ref().filter(|o| o.senha_errada || !o.nome.is_empty()) {
                     println!("sala: {:?}, senha errada {}", o.nome, o.senha_errada);
@@ -334,7 +351,7 @@ fn executar() -> Result<()> {
         }
         Some("--atalho") => {
             let a = args.get(1).and_then(|a| atalhos::Acao::da_palavra(a)).ok_or_else(|| anyhow!("uso: --atalho <transmitir | pausar | microfone | clipe>"))?;
-            if convite::pedir(a) { Ok(()) } else { Err(anyhow!("o cyberstand não está aberto")) }
+            if convite::pedir(a) { Ok(()) } else { Err(anyhow!("o cyberspace. não está aberto")) }
         }
         Some("--atualizar") => atualizar::agora(),
         Some("--versao") => {
@@ -343,7 +360,7 @@ fn executar() -> Result<()> {
         }
         // Abre já dentro da sala do link.
         Some(link) if convite::e_convite(&Config::carregar()?, link) => abrir_janela(args.first().cloned()),
-        Some(a) if a.starts_with("cyberstand:") => Err(anyhow!("este link não é de uma sala do cyberstand")),
+        Some(a) if a.starts_with("cyberstand:") || a.starts_with("cyberspace:") => Err(anyhow!("este link não é de uma sala do cyberspace.")),
         Some(a) => Err(anyhow!("opção desconhecida: {a} (use --listar ou --transmitir)")),
         None => abrir_janela(None),
     }

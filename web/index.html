@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <!-- Só o script desta página roda. O teste `pagina_so_roda_o_proprio_script` diz o hash novo quando ele muda. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kUTWQeKfqCPmmdXRId015sGeQsCXlR9JZ37o5khtDfs='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lR3vNyUUygLn0XoW5jqaPM9+W5NMX8pW+sCen0x/TxQ='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
 <title>cyberspace.</title>
 <meta name="theme-color" content="#702090">
 <meta name="description" content="Entre na sala e assista ao vivo pelo navegador, sem instalar nada.">
@@ -70,7 +70,7 @@ dialog{width:min(26rem,calc(100vw - 2rem));max-height:calc(100dvh - 2rem);overfl
 dialog::backdrop{background:#000b}
 #fecharperfil{position:absolute;top:1rem;right:1rem;width:2.4rem;height:2.4rem;padding:.5rem;background:none;color:#fff;clip-path:none;border-radius:6px}#fecharperfil:hover{background:#3a3344}
 #fecharperfil svg{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
-dialog h2{margin:0 2.5rem 1rem 0;font-size:1.35rem}dialog p{margin:.7rem 0;color:var(--cinza)}dialog .erro{color:#ff9aa0}
+dialog h2{margin:0 2.5rem 1rem 0;font-size:1.35rem}dialog p{margin:.7rem 0;color:var(--cinza)}dialog .erro{color:#ff9aa0}#segurancacodigo{font-size:1.5rem;font-weight:700;letter-spacing:.06em;color:var(--branco);user-select:all}
 .linha{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin-top:1rem}.linha .rosto{--t:72px}.linha b{font-size:1.15rem;overflow-wrap:anywhere}
 .outro{background:#3a3344;color:#fff}.outro:hover{background:#4a4256}
 #envio label{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin:.8rem 0}
@@ -217,6 +217,12 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
   <p id="envioagora" role="status"></p>
   <div class="linha"><button id="enviopronto">Pronto</button></div>
 </dialog>
+<dialog id="seguranca" aria-labelledby="segurancatitulo">
+  <h2 id="segurancatitulo">Código de segurança</h2>
+  <p id="segurancacodigo"></p>
+  <p id="segurancatexto"></p>
+  <div class="linha"><button id="segurancapronto">Pronto</button></div>
+</dialog>
 <datalist id="marcas"><option value="100"></option></datalist>
 <template id="molde">
   <div class="fonte">
@@ -251,6 +257,81 @@ const PADRAO = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/
 const aleatorio = () => [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('');
 
 /* MQTT 3.1.1 sobre WebSocket: só o que a sala usa (QoS 0). */
+/* identidade */
+/* Quem é quem na sala, com as mesmas contas de `src/identidade.rs`: uma chave por
+   navegador, que nem esta página consegue ler, assina cada mensagem. */
+const P256 = {name: 'ECDSA', namedCurve: 'P-256'}, DH = {name: 'ECDH', namedCurve: 'P-256'}, SHA = {name: 'ECDSA', hash: 'SHA-256'};
+const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const de64 = t => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const hexa = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+const emBytes = t => typeof t === 'string' ? new TextEncoder().encode(t) : new Uint8Array(t);
+const juntarBytes = p => { p = p.map(emBytes); const u = new Uint8Array(p.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of p) { u.set(x, i); i += x.length; } return u; };
+const resumo = async (...p) => new Uint8Array(await crypto.subtle.digest('SHA-256', juntarBytes(p)));
+const pessoaDe = async pk => hexa((await resumo('cyberspace pessoa 1', pk)).slice(0, 16));
+const idDe = async (pk, sal) => 'k' + hexa((await resumo('cyberspace sessao 1', pk, sal)).slice(0, 12));
+async function chaves() {
+  const par = await crypto.subtle.generateKey(P256, false, ['sign', 'verify']), pk = await crypto.subtle.exportKey('raw', par.publicKey);
+  return {par, pk: b64(pk), pessoa: await pessoaDe(pk)};
+}
+const assinado = async (c, t) => b64(await crypto.subtle.sign(SHA, c.par.privateKey, emBytes(t)));
+/* A chave de cada visita, para falar com cada pessoa sem que as outras leiam. */
+async function fazerSessao(c) {
+  const sal = crypto.getRandomValues(new Uint8Array(8)), dh = await crypto.subtle.generateKey(DH, false, ['deriveBits']);
+  return {c, sal: b64(sal), id: await idDe(de64(c.pk), sal), dh, dhPublica: b64(await crypto.subtle.exportKey('raw', dh.publicKey))};
+}
+async function assinar(s, sala, dir, m) {
+  const t = JSON.stringify({...m, pk: s.c.pk, sal: s.sal}).slice(0, -1);
+  return t + ',"f":"' + await assinado(s.c, `cyberspace mensagem 1\n${sala}\n${dir}\n` + t) + '"}';
+}
+async function confere(pk, f, t) { return crypto.subtle.verify(SHA, await crypto.subtle.importKey('raw', pk, P256, false, ['verify']), f, t); }
+/* A mensagem, com quem a assinou em `#`. Nada, se diz ser de alguém e não prova. */
+async function conferir(sala, dir, bytes) {
+  const m = JSON.parse(new TextDecoder().decode(bytes)); if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
+  delete m['#'];
+  const id = String(m.d ?? m.de ?? '');
+  if (id[0] !== 'k' && !('f' in m)) return m;
+  if ('d' in m && 'de' in m) return null;
+  try {
+    const pk = de64(m.pk), corpo = bytes.slice(0, bytes.length - 94);
+    if (id !== await idDe(pk, de64(m.sal)) || !new TextDecoder().decode(bytes.slice(corpo.length)).startsWith(',"f":"')) return null;
+    if (!await confere(pk, de64(m.f), juntarBytes([`cyberspace mensagem 1\n${sala}\n${dir}\n`, corpo]))) return null;
+    m['#'] = await pessoaDe(pk); return m;
+  } catch { return null; }
+}
+/* As regras da sala, que quem a criou assina e os outros repassam. */
+async function conferirRegra(sala, r) {
+  try { const pk = de64(r.pk); return await confere(pk, de64(r.f), emBytes(`cyberspace regra 1\n${sala}\n${r.x}`)) ? [r.x, await pessoaDe(pk)] : null; } catch { return null; }
+}
+async function par(s, dh, id) {
+  const outra = await crypto.subtle.importKey('raw', de64(dh), DH, false, []), ids = [s.id, id].sort();
+  const k = await crypto.subtle.deriveBits({name: 'ECDH', public: outra}, s.dh.privateKey, 256);
+  return crypto.subtle.importKey('raw', await resumo('cyberspace par 1', k, ...ids), 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+async function fecharPar(k, m) { const iv = crypto.getRandomValues(new Uint8Array(12)); return b64(juntarBytes([iv, await crypto.subtle.encrypt({name: 'AES-GCM', iv}, k, emBytes(JSON.stringify(m)))])); }
+async function abrirPar(k, z) { const b = de64(z); return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: b.slice(0, 12)}, k, b.slice(12)))); }
+/* O mesmo para os dois lados: se por voz conferir, ninguém está no meio. */
+async function codigoDeSeguranca(a, b) {
+  const k = await crypto.subtle.importKey('raw', emBytes([a, b].sort().join('')), 'PBKDF2', false, ['deriveBits']);
+  const v = new DataView(await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt: emBytes('cyberspace codigo 1'), iterations: 100000}, k, 80));
+  return [0, 2, 4, 6, 8].map(i => String(v.getUint16(i) % 10000).padStart(4, '0')).join(' ');
+}
+/* fim da identidade */
+/* Guardada no navegador; sem onde guardar, vale só para esta visita. */
+let minhasChaves;
+async function lembrarChaves() {
+  if (minhasChaves) return;
+  try {
+    const pedir = r => new Promise((sim, nao) => { r.onsuccess = () => sim(r.result); r.onerror = r.onblocked = () => nao(r.error); });
+    const a = indexedDB.open('cyberspace', 1); a.onupgradeneeded = () => a.result.createObjectStore('identidade');
+    const b = await pedir(a), loja = () => b.transaction('identidade', 'readwrite').objectStore('identidade');
+    minhasChaves = await pedir(loja().get('eu'));
+    // Duas abas abertas juntas: vale a que gravar primeiro.
+    if (!minhasChaves) { const c = await chaves(); await pedir(loja().add(c, 'eu')).catch(() => {}); minhasChaves = await pedir(loja().get('eu')); }
+    b.close();
+  } catch {}
+  minhasChaves ||= await chaves();
+}
+
 class Mqtt {
   constructor(url, assina, publica, aoLer, aoConectar) { Object.assign(this, {url, assina, publica, aoLer, aoConectar, pronto: false}); this.abrir(); }
   abrir() {
@@ -288,7 +369,7 @@ class Mqtt {
   publicar(bytes) { if (this.pronto) { const t = this.txt(this.publica), u = new Uint8Array(t.length + bytes.length); u.set(t); u.set(bytes, t.length); this.pacote(0x30, u); } }
 }
 
-let eu, nome, chave, canais, linhas = [], vistos = [], ultimoSinal = 0;
+let eu, sessao, salaId = '', nome, chave, canais, linhas = [], vistos = [], ultimoSinal = 0;
 
 const partes = decodeURIComponent(location.hash.slice(1)).split('&');
 /* Código curto, como k7m2p-9xq4t; até a 0.7 eram 22 caracteres. */
@@ -325,9 +406,9 @@ function tons(cor) {
 }
 /* A foto e a cor da sala são de quem a criou; os outros só as lembram a quem chega. */
 const cara = {av: '', cor: '', v: 0};
-function ouvirCara(m) {
+function ouvirCara(m, doDono) {
   const c = m.cara, v = Number.isSafeInteger(c?.v) ? c.v : 0;
-  if (!v || !(m.dono || (v > cara.v && v < Date.now() / 1000 + 86400))) return;
+  if (!v || !(doDono || (v > cara.v && v < Date.now() / 1000 + 86400))) return;
   Object.assign(cara, {av: umHash(c.av), cor: umaCor(c.cor), v});
   tons(cara.cor).forEach((t, i) => document.documentElement.style.setProperty(['--roxo', '--vivo', '--lilas', '--sobre'][i], t));
 }
@@ -339,7 +420,7 @@ function mostrarCara() {
 const minha = {av: '', img: '', cor: umaCor(guardado('cor'))}, fotos = new Map(), pedidas = new Map(), mandadas = new Map();
 const foto = h => !h ? '' : h === minha.av ? minha.img : fotos.get(h) || '';
 const bytesDe = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
-async function resumo(b) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', b)).slice(0, 16)].map(x => x.toString(16).padStart(2, '0')).join(''); }
+async function resumoDaFoto(b) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', b)).slice(0, 16)].map(x => x.toString(16).padStart(2, '0')).join(''); }
 /* Lê as medidas sem decodificar: um arquivo pequeno pode pedir uma imagem enorme. */
 function medidas(b) {
   if (b[0] !== 255 || b[1] !== 216) return null;
@@ -349,12 +430,12 @@ function medidas(b) {
   }
   return null;
 }
-async function conferir(img) {
+async function conferirFoto(img) {
   if (typeof img !== 'string' || img.length > FOTO_MAX * 4 / 3 + 4) return '';
   const b = bytesDe(img), m = medidas(b);
-  return b.length <= FOTO_MAX && m?.[0] === LADO && m[1] === LADO ? resumo(b) : '';
+  return b.length <= FOTO_MAX && m?.[0] === LADO && m[1] === LADO ? resumoDaFoto(b) : '';
 }
-const carregada = (async () => { try { const i = guardado('avatar') || '', h = i && await conferir(i); if (h) Object.assign(minha, {av: h, img: i}); } catch {} })();
+const carregada = (async () => { try { const i = guardado('avatar') || '', h = i && await conferirFoto(i); if (h) Object.assign(minha, {av: h, img: i}); } catch {} })();
 /* Os que a sala anuncia, e a quem pedir cada um. */
 function anunciadas() {
   const r = new Map();
@@ -378,7 +459,7 @@ function mandarFoto(m, canal, falar) {
 }
 async function receberFoto(m) {
   const h = umHash(m.av);
-  if (!h || foto(h) || !anunciadas().has(h) || await conferir(m.img).catch(() => '') !== h) return;
+  if (!h || foto(h) || !anunciadas().has(h) || await conferirFoto(m.img).catch(() => '') !== h) return;
   fotos.set(h, m.img); desenhar(); if (camera.video) camera.mostrar();
 }
 /* Quanto mover a letra para o desenho dela, e não o espaço que ocupa no texto, ficar no meio. */
@@ -440,11 +521,12 @@ async function preparar() {
   // O assunto sai só do código; a chave, também da senha. Igual ao app.
   const s = !senha ? b : new Uint8Array(await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt: new Uint8Array([...enc.encode('cyberstand senha 1'), ...b]), iterations: 600000}, await crypto.subtle.importKey('raw', enc.encode(senha), 'PBKDF2', false, ['deriveBits']), 256));
   chave = await crypto.subtle.importKey('raw', await h('chave:', s), 'AES-GCM', false, ['encrypt', 'decrypt']);
-  const sala = [...(await h('topico:', b)).slice(0, 16)].map(x => x.toString(16).padStart(2, '0')).join('');
-  await lembrarCopia(); await novoEu(); await carregada;
+  const sala = salaId = [...(await h('topico:', b)).slice(0, 16)].map(x => x.toString(16).padStart(2, '0')).join('');
+  donoDaSala = partes.slice(1).map(p => /^d=([0-9a-f]{32})$/.exec(p)?.[1]).find(Boolean) || guardado('dono:' + salaId) || '';
+  await lembrarCopia(); await lembrarChaves(); await novoEu(); await carregada;
   canais = [`arq1/${sala}/e`, `arq1/${sala}/h`];
-  linhas = (brokers.length ? brokers : PADRAO).map(u => new Mqtt(u, ...canais, b => ler(b, tratar), () => oi()));
-  $('transmitir').hidden = !noAndroid;
+  linhas = (brokers.length ? brokers : PADRAO).map(u => new Mqtt(u, ...canais, b => ler(b, tratar, 'e'), () => oi()));
+  $('transmitir').hidden = !noAndroid || deFora;
 }
 /* A hora de quem envia; veja Horas em src/sinal.rs. Não anda para trás. */
 const inicio = Date.now() - performance.now(), hora = () => Math.round(inicio + performance.now()), horas = new Map();
@@ -452,7 +534,7 @@ function repetida(m) {
   if (m.t === 'tchau' || m.t === 'fechou') return false;
   const agora = performance.now(), h = m.h || 0;
   for (const [q, v] of horas) if (agora - v.visto > 120000) horas.delete(q);
-  const quem = [(m.d || m.de) && 'id ' + (m.d || m.de), m.c && (m.t === 'oi' || m.t === 'sala') && 'cópia ' + m.c].filter(Boolean);
+  const quem = [(m.d || m.de) && 'id ' + (m.d || m.de), m.c && (m.t === 'oi' || m.t === 'sala') && 'cópia ' + (m['#'] || '') + ' ' + m.c].filter(Boolean);
   if (quem.some(q => horas.has(q) && h + 30000 < horas.get(q).h)) return true;
   // Os servidores entregam em ritmos diferentes: um estado que ficou para trás não
   // pode desfazer o mais novo da mesma pessoa.
@@ -462,13 +544,16 @@ function repetida(m) {
 }
 async function cifrar(m, de = 'd') {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const c = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, chave, enc.encode(JSON.stringify({...m, i: aleatorio(), h: hora(), [de]: eu}))));
+  const c = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, chave, enc.encode(await assinar(sessao, salaId, de === 'd' ? 'h' : 'e', {...m, i: aleatorio(), h: hora(), [de]: sessao.id}))));
   const u = new Uint8Array(12 + c.length); u.set(iv); u.set(c, 12); return u;
 }
-async function enviar(m) { const u = await cifrar(m); linhas.forEach(l => l.publicar(u)); }
+/* Uma de cada vez: assinar e cifrar não podem trocar a ordem em que saem. */
+let saida = Promise.resolve();
+const naFila = f => saida = saida.then(f).catch(e => { if (chave) console.error(e); });
+const enviar = m => naFila(async () => { const u = await cifrar(await selar(m.a, m)); linhas.forEach(l => l.publicar(u)); });
 /* A despedida já fica cifrada: ao fechar a página não dá tempo de cifrar. */
 let adeus;
-async function novoEu() { eu = aleatorio(); if (chave) adeus = await cifrar({t: 'tchau'}); }
+async function novoEu() { sessao = await fazerSessao(minhasChaves); eu = sessao.id; fichas.clear(); if (chave) adeus = await cifrar({t: 'tchau'}); }
 /* Recarregar a página troca o id, mas não isto, e a sala não nos vê em dobro.
    A trava separa duas abas, que são mesmo duas. */
 let copia;
@@ -490,15 +575,88 @@ function pedirSenha(trocou) {
   dizer(senha ? 'A senha não confere' : 'Esta sala tem senha', senha ? 'Ela pode ter mudado: peça a nova a quem mandou o link. Se a sala não tem mais senha, deixe em branco.' : 'Peça a senha a quem mandou o link.');
   $('transmitir').hidden = true; $('entrar').hidden = $('senha').hidden = false; $('senha').value = ''; $('senha').focus();
 }
+
+/* Quem é cada id, e a chave que só nós dois temos. As regras da sala valem se forem
+   de quem a criou, venham de quem vierem; veja `filtrar` em src/sala.rs. */
+const fichas = new Map(), FICHAS_MAX = 500;
+let donoDaSala = '', regra = null, regras = {v: 0, fechada: false, dentro: []}, deFora = false;
+const falaODono = m => !donoDaSala || m['#'] === donoDaSala;
+const deixa = p => !regras.fechada || (!!p && (p === donoDaSala || regras.dentro.includes(p)));
+/* Endereços e senhas só interessam a quem vai se conectar. */
+async function selar(id, m) {
+  const k = fichas.get(id)?.par;
+  if (!k || !['oferta', 'resposta', 'ice'].includes(m.t)) return m;
+  const fora = {t: m.t, z: await fecharPar(k, m.t === 'oferta' ? {...m, turn} : m)};
+  for (const c of ['s', 'a', 'p']) if (m[c] !== undefined) fora[c] = m[c];
+  return fora;
+}
+async function filtrar(m) {
+  const id = String(m.d ?? m.de ?? ''), pessoa = m['#'] || '';
+  if (id === eu) return null;
+  if (id && (m.t === 'oi' || m.t === 'sala')) {
+    let f = fichas.get(id);
+    if (!f) {
+      if (fichas.size >= FICHAS_MAX) for (const q of fichas.keys()) if (!fontes.has(q) && !camera.plateia.has(q)) { fichas.delete(q); break; }
+      if (fichas.size >= FICHAS_MAX) return null;
+      fichas.set(id, f = {});
+    }
+    if (pessoa && typeof m.dh === 'string' && m.dh !== f.dh) { f.dh = m.dh; f.par = await par(sessao, m.dh, id).catch(() => null); }
+  }
+  if (m.t === 'sala') await aprenderRegras(m, pessoa);
+  if (!deixa(pessoa)) { sumirCom(id); return null; }
+  m.selada = false;
+  if (typeof m.z === 'string') {
+    const k = fichas.get(id)?.par, claro = k && await abrirPar(k, m.z).catch(() => null);
+    if (!claro || typeof claro !== 'object') return null;
+    for (const c in claro) if (!['d', 'de', 'a', 'p', '#', 'selada'].includes(c)) m[c] = claro[c];
+    m.selada = true;
+  }
+  return m;
+}
+function sumirCom(id) {
+  const f = fontes.get(id || UNICA), p = camera.plateia.get(id);
+  if (p) { camera.soltar(id, p); camera.plateia.delete(id); }
+  if (f) { fechar(f); desenhar(); }
+}
+async function aprenderRegras(m, pessoa) {
+  if (!donoDaSala && m.dono === true && pessoa) guardado('dono:' + salaId, donoDaSala = pessoa);
+  const r = m.regra;
+  if (!donoDaSala || !r || typeof r.x !== 'string' || r.x === regra?.x || JSON.stringify(r).length > 40000) return;
+  const c = await conferirRegra(salaId, r);
+  if (c?.[1] !== donoDaSala) return;
+  let n; try { n = JSON.parse(c[0]); } catch { return; }
+  if (!(n?.v >= regras.v) || !Array.isArray(n.dentro) || n.dentro.length > 300) return;
+  regra = r; regras = {v: n.v, fechada: n.fechada === true, dentro: n.dentro};
+  const fora = !deixa(minhasChaves.pessoa);
+  for (const [id, p] of [...camera.plateia]) if (!deixa(p.pessoa)) sumirCom(id);
+  for (const f of [...fontes.values()]) if (!deixa(f.pessoa)) sumirCom(f.id);
+  if (fora === deFora) return;
+  deFora = fora;
+  if (deFora) { if (camera.video) camera.parar(); for (const f of fontes.values()) { f.quero = undefined; f.desligar(); } }
+  camera.mostrar(); oi();
+}
+/* A sala ganhou outro código, e quem a criou o contou só a quem fica. */
+function mudarDeCodigo(m) {
+  if (!m.selada || !donoDaSala || m['#'] !== donoDaSala || !/^[0-9a-hjkmnp-tv-z]{5}-[0-9a-hjkmnp-tv-z]{5}$/.test(m.codigo) || m.codigo === segredo) return;
+  try { sessionStorage['senha:' + m.codigo] = senha; sessionStorage.mudou = m.codigo; } catch {}
+  location.hash = [m.codigo, ...partes.slice(1).filter(p => !p.startsWith('d=')), 'd=' + donoDaSala].join('&');
+}
+async function mostrarSeguranca(f) {
+  $('segurancacodigo').textContent = await codigoDeSeguranca(minhasChaves.pessoa, f.pessoa);
+  $('segurancatexto').textContent = `Compare por voz com ${f.quem || 'a pessoa'}. Se os números forem iguais nos dois lados, é quem você pensa. Eles mudam se um de vocês trocar de identidade ou de aparelho.`;
+  $('seguranca').showModal();
+}
+$('segurancapronto').onclick = () => $('seguranca').close();
 let ordem = Promise.resolve();
-function ler(b, tratar) {
+function ler(b, tratar, dir) {
   ordem = ordem.then(async () => {
     let m;
-    try { m = JSON.parse(dec.decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: b.slice(0, 12)}, chave, b.slice(12)))); } catch { if (!dono && !estranho) estranho = setTimeout(() => pedirSenha(), 2000); return; }
-    entendi = true;
+    try { m = new Uint8Array(await crypto.subtle.decrypt({name: 'AES-GCM', iv: b.slice(0, 12)}, chave, b.slice(12))); } catch { if (!dono && !estranho) estranho = setTimeout(() => pedirSenha(), 2000); return; }
+    entendi = true; m = await conferir(salaId, dir, m);
+    if (!m) return;
     if (vistos.includes(m.i) || (m.p && m.p !== eu) || repetida(m)) return;
     vistos.push(m.i); if (vistos.length > 500) vistos.shift();
-    await tratar(m);
+    if (m = await filtrar(m)) await tratar(m);
   }).catch(e => console.error(e));
 }
 
@@ -507,7 +665,7 @@ function ler(b, tratar) {
 const fontes = new Map(), SUMIU = 35000, PRAZO = 15000;
 /* Antes da 0.3 só havia uma transmissão por sala, sem identificação. */
 const UNICA = 'unica';
-const oi = () => enviar({t: 'oi', nome, c: copia, av: minha.av, cor: minha.cor, ver: [...fontes.values()].filter(f => f.quero).map(f => f.id)});
+const oi = () => enviar({t: 'oi', dh: sessao?.dhPublica, nome, c: copia, av: minha.av, cor: minha.cor, ver: [...fontes.values()].filter(f => f.quero).map(f => f.id)});
 /* O <video> só vai até 100%. Acima disso o som passa por um amplificador do
    Web Audio, com um limitador no fim para não estourar nos picos do jogo. */
 let ctx = null;
@@ -682,10 +840,14 @@ class Fonte {
     this.app = m.no_ar || null;
     this.av = umHash(m.av); this.cor = umaCor(m.cor); this.vendo = umaPlateia(m.vendo);
     this.el.querySelector('.pausada').hidden = !m.pausa; this.lousa.permitir(this.app ? m.rab : null);
-    this.ice = m.stun ? [{urls: 'stun:' + m.stun}] : [];
-    const t = /^(turns?):\/\/([^:]*):([^@]*)@(.+)$/.exec(m.turn || '');
-    if (t) this.ice.push({urls: `${t[1]}:${t[4]}`, username: decodeURIComponent(t[2]), credential: decodeURIComponent(t[3])});
+    this.stun = m.stun; if (!m['#']) this.turn = m.turn;
     this.faixa.setAttribute('aria-label', 'Volume de ' + this.nome);
+  }
+  /* Quem assina a mensagem manda o repasse só na oferta. */
+  servidores() {
+    const ice = this.stun ? [{urls: 'stun:' + this.stun}] : [], t = /^(turns?):\/\/([^:]*):([^@]*)@(.+)$/.exec(this.turn || '');
+    if (t) ice.push({urls: `${t[1]}:${t[4]}`, username: decodeURIComponent(t[2]), credential: decodeURIComponent(t[3])});
+    return ice;
   }
   get nome() { return this.quem ? `${this.quem}: ${this.app || ''}` : this.app || ''; }
   /* Só refaz o que mudou, para não perder o ponteiro parado em cima. */
@@ -705,6 +867,7 @@ class Fonte {
       mini ? ['Destacar', () => this.el.click()] : [this.el.classList.contains('destaque') ? 'Voltar ao tamanho normal' : 'Ampliar', () => this.ampliar()],
       [document.fullscreenElement ? 'Sair da tela cheia' : 'Tela cheia', () => alternar(this.el)],
       document.pictureInPictureEnabled && this.ligada && ['Janela flutuante', () => v.requestPictureInPicture().catch(() => {})],
+      this.pessoa && ['Código de segurança', () => mostrarSeguranca(this)],
       ['Parar de ver', () => this.ver(false)], ['Sua foto e cor', abrirPerfil]];
   }
   recado(t) { const r = this.el.querySelector('.recado'); r.firstElementChild.textContent = t; r.hidden = !t; }
@@ -739,8 +902,9 @@ class Fonte {
   }
   async atender(m) {
     if (!this.quero) return;
+    if (typeof m.turn === 'string') { this.turn = m.turn; turn ||= m.turn; }
     const espera = m.s === undefined ? this.espera : []; this.desligar(); this.sessao = m.s; this.andou = this.pedido = Date.now(); this.falhou = false; this.tentativas++; this.conectando();
-    const p = this.pc = new RTCPeerConnection({iceServers: this.ice, bundlePolicy: 'max-bundle'});
+    const p = this.pc = new RTCPeerConnection({iceServers: this.servidores(), bundlePolicy: 'max-bundle'});
     const midia = new MediaStream(); this.v.srcObject = midia;
     p.ontrack = e => {
       midia.addTrack(e.track);
@@ -850,20 +1014,23 @@ async function tratar(m) {
   const id = m.de || UNICA;
   if (id === eu) return;
   if (m.t === 'sala' && m.turn) turn = m.turn;
+  if (m.t === 'mudou') return mudarDeCodigo(m);
+  if (m.t === 'senha' && !falaODono(m)) return;
   if (m.t === 'senha') { dono = false; return pedirSenha(true); }
   let f = fontes.get(id);
   if (m.t === 'sala') {
     if (partiram.has(id)) return;
     // O nome é de quem criou a sala; os outros só o lembram a quem chega.
     if (m.dono || m.certa) dono = true;
-    ouvirCara(m);
-    if (m.dono || !nomeSala) { nomeSala = String(m.nome_sala || '').slice(0, 40); document.title = nomeSala ? nomeSala + ' - cyberspace.' : 'cyberspace.'; }
+    const doDono = m.dono === true && falaODono(m);
+    ouvirCara(m, doDono);
+    if (doDono || !nomeSala) { nomeSala = String(m.nome_sala || '').slice(0, 40); document.title = nomeSala ? nomeSala + ' - cyberspace.' : 'cyberspace.'; }
     if (!f) {
       fontes.set(id, f = new Fonte(id));
       // O mesmo app de volta com outro id: a transmissão nova assume o lugar.
-      const v = m.c && [...fontes.values()].find(v => v !== f && v.copia === m.c);
+      const v = m.c && [...fontes.values()].find(v => v !== f && v.copia === m.c && (!v.pessoa || v.pessoa === m['#']));
       if (v) { f.quero = v.quero; f.mudo = v.mudo; partiram.add(v.id); fechar(v); f.aplicarVolume(); }
-      f.copia = m.c;
+      f.copia = m.c; f.pessoa = m['#'] || '';
       // Sumiu enquanto assistíamos e voltou: continua valendo a escolha.
       if (saudades.delete(id)) f.quero = true;
     }
@@ -877,9 +1044,10 @@ async function tratar(m) {
   else if (m.t === 'avatar') return receberFoto(m);
   else if (m.t === 'abriu') { if (id === UNICA && f && !f.ligada) f.recomecar(); else oi(); }
   else if (m.t === 'cheia') {
-    if (f) { f.quero = false; lotadas.add(id); }
+    if (f) { f.quero = false; f.desligar(); lotadas.set(id, m.por === 'amigos' ? 'só para amigos' : 'lugares ocupados'); }
     else dizer('Sala cheia', 'Todos os lugares estão ocupados. Você entra assim que alguém sair.', true);
   }
+  else if (m.t === 'espera') { if (f?.quero && !f.ligada) { f.pedido = Date.now(); f.recado('Esperando a pessoa deixar você assistir'); } return; }
   else if (m.t === 'fechou') { if (id !== UNICA) partiram.add(id); if (f) fechar(f); }
   else if (m.t === 'caiu') { if (f) { f.desligar(); if (id === UNICA) f.recomecar(); else if (f.quero) { f.conectando(); f.pedido = Date.now(); oi(); } } }
   else if (m.t === 'risco' || m.t === 'apaga') { if (f?.quero) f.lousa.receber(m); return; }
@@ -888,14 +1056,14 @@ async function tratar(m) {
   else if (m.t === 'ice') { if (f) await f.gelo(m); return; }
   desenhar();
 }
-const partiram = new Set(), saudades = new Set(), lotadas = new Set();
+const partiram = new Set(), saudades = new Set(), lotadas = new Map();
 let pessoas = 0;
 
 function botoes(alvo, lista) {
   alvo.replaceChildren(...lista.map(f => {
     const b = document.createElement('button'), s = document.createElement('span'), n = document.createElement('b'), a = document.createElement('small');
     const p = document.createElement('i'); p.className = 'plateia'; plateia(p, f.vendo, 24, 4);
-    n.textContent = f.quem || f.app; if (f.quem && f.cor) n.style.color = legivel(f.cor); a.textContent = lotadas.has(f.id) ? 'lugares ocupados' : f.quem ? f.app : '';
+    n.textContent = f.quem || f.app; if (f.quem && f.cor) n.style.color = legivel(f.cor); a.textContent = lotadas.has(f.id) ? lotadas.get(f.id) : f.quem ? f.app : '';
     s.append(n, a); b.append(...(f.quem ? [rosto(f.quem, f.av, f.cor, 34)] : []), s, p, 'Assistir'); b.onclick = () => { lotadas.delete(f.id); f.ver(true); };
     b.oncontextmenu = c => abrirMenu(c, [['Assistir', b.onclick], ['Sua foto e cor', abrirPerfil]]);
     return b;
@@ -904,18 +1072,19 @@ function botoes(alvo, lista) {
 }
 let desenhado = '';
 function desenhar() {
-  const noAr = [...fontes.values()].filter(f => f.app).sort((a, b) => a.nome.localeCompare(b.nome));
+  const noAr = [...fontes.values()].filter(f => f.app && !deFora).sort((a, b) => a.nome.localeCompare(b.nome));
   const vendo = noAr.filter(f => f.quero), resto = noAr.filter(f => !f.quero);
   for (const f of fontes.values()) if (!vendo.includes(f)) f.el.remove();
   for (const f of vendo) if (!f.el.isConnected) { $('grade').append(f.el); if (f.v.srcObject) f.tocar(); }
   for (const f of vendo) f.pintar();
   // Só mexe nos botões quando mudam, para não roubar o foco do teclado.
-  const agora = JSON.stringify([vendo.length > 0, resto.map(f => [f.id, f.nome, lotadas.has(f.id), f.cor, f.av, !!foto(f.av), f.vendo.map(q => [q, !!foto(q.av)])]), minha.av, minha.cor]);
+  const agora = JSON.stringify([vendo.length > 0, resto.map(f => [f.id, f.nome, lotadas.get(f.id), f.cor, f.av, !!foto(f.av), f.vendo.map(q => [q, !!foto(q.av)])]), minha.av, minha.cor]);
   if (agora !== desenhado) { desenhado = agora; botoes($('outras'), resto); botoes($('escolha'), resto); }
   $('mais').hidden = !resto.length; $('tela').hidden = !vendo.length;
   // Assistindo, o botão acompanha a barra de baixo.
   (vendo.length ? $('tela') : $('fala')).append($('sair'));
-  if (!vendo.length && fontes.size) {
+  if (deFora) dizer('Esperando aprovação', 'Só entra nesta sala quem a pessoa que a criou deixar. Fique com esta página aberta: você entra assim que ela aprovar.', true);
+  else if (!vendo.length && fontes.size) {
     lugares(pessoas);
     if (resto.length) dizer('O que você quer ver?', resto.length === 1 ? 'Há uma transmissão na sala.' : 'Escolha uma ou mais transmissões.');
     else dizer(nomeSala || 'Você está na sala', camera.video ? 'Sua câmera está no ar para todos da sala.' : 'A transmissão aparece aqui assim que começar.');
@@ -1007,7 +1176,7 @@ const recorte = {
     for (const q of [.88, .7, .5, .3, .1]) {
       const b = await new Promise(r => c.toBlob(r, 'image/jpeg', q));
       if (!b || b.size > FOTO_MAX) continue;
-      const img = btoa(String.fromCharCode(...new Uint8Array(await b.arrayBuffer()))), av = await conferir(img);
+      const img = btoa(String.fromCharCode(...new Uint8Array(await b.arrayBuffer()))), av = await conferirFoto(img);
       if (av) { this.fechar(); return mudarRosto({av, img}); }
     }
     erroDoPerfil('Não deu para usar esta imagem.');
@@ -1171,7 +1340,7 @@ addEventListener('hashchange', () => location.reload());
 function trocarQuemVoltou() {
   for (const v of fontes.values()) {
     if (!v.quem || v.quem === 'Alguém' || v.quero === undefined || (v.pc && Date.now() - v.andou < 2000)) continue;
-    const n = [...fontes.values()].find(n => n !== v && n.quem === v.quem && n.chegada > v.chegada);
+    const n = [...fontes.values()].find(n => n !== v && n.quem === v.quem && (!v.pessoa || v.pessoa === n.pessoa) && n.chegada > v.chegada);
     if (!n) continue;
     fechar(v); if (n.quero === undefined && n.app) { n.quero = v.quero; n.mudo = v.mudo; n.aplicarVolume(); } oi(); desenhar(); return;
   }
@@ -1183,11 +1352,11 @@ setInterval(() => {
   const unica = fontes.get(UNICA);
   // A 0.2 conta quem já conectou pela própria conexão; outro "oi" é inútil.
   const calmo = fontes.size && [...fontes.values()].every(f => !f.quero || !f.app || f.ligada);
-  if (!calmo || (!unica && ++voltas % 2 === 0)) oi();
+  if (!calmo || deFora || (!unica && ++voltas % 2 === 0)) oi();
   let saiu = false;
   for (const f of [...fontes.values()]) if (!f.ligada && Date.now() - f.visto > SUMIU) { if (f.quero) saudades.add(f.id); fechar(f); saiu = true; }
   if (saiu) desenhar(); else pedirFotos();
-  if (!fontes.size && Date.now() - ultimoSinal > 12000) dizer('Sala fechada', 'Ninguém está com a sala aberta agora. Deixe esta página aberta: ela entra sozinha.', true);
+  if (!fontes.size && !deFora && Date.now() - ultimoSinal > 12000) dizer('Sala fechada', 'Ninguém está com a sala aberta agora. Deixe esta página aberta: ela entra sozinha.', true);
 }, 4000);
 
 /* Transmitir a câmera, pelo app do Android. Para a sala é uma transmissão como
@@ -1199,10 +1368,10 @@ const envio = {altura: 720, quadros: 30, mbps: 0};
 for (const k in envio) { const v = +guardado('envio:' + k); if ([...$(k).options].some(o => guardado('envio:' + k) && +o.value === v)) envio[k] = v; $(k).value = envio[k]; }
 const camera = {
   linhas: [], plateia: new Map(), video: null, frente: false, som: null, microfone: null, sessoes: 0, fim: null, abrindo: false, dita: '[]',
-  async falar(para, m) { const u = await cifrar({...m, p: para}, 'de'); this.linhas.forEach(l => l.publicar(u)); },
+  falar(para, m) { return naFila(async () => { const u = await cifrar(await selar(para, {...m, p: para}), 'de'); this.linhas.forEach(l => l.publicar(u)); }); },
   vendo() { return [...this.plateia].filter(([, p]) => p.pc?.connectionState === 'connected').map(([id, p]) => ({id, n: p.n, av: p.av, cor: p.cor})).sort((a, b) => a.n.localeCompare(b.n)); },
   anunciar(para = '') {
-    return this.falar(para, {t: 'sala', v: 3, c: copia, quem: nome, av: minha.av, cor: minha.cor, vendo: this.vendo(), no_ar: this.video ? 'Câmera' : null, pausa: !!this.video?.muted, gente: this.plateia.size, nome_sala: nomeSala, cara, certa: dono, stun: 'stun.l.google.com:19302', turn});
+    return this.falar(para, {t: 'sala', v: 4, dh: sessao.dhPublica, regra: para ? null : regra, c: copia, quem: nome, av: minha.av, cor: minha.cor, vendo: this.vendo(), no_ar: this.video ? 'Câmera' : null, pausa: !!this.video?.muted, gente: this.plateia.size, nome_sala: nomeSala, cara, certa: dono, stun: 'stun.l.google.com:19302', turn: para && !fichas.get(para)?.par ? turn : ''});
   },
   async abrirVideo() {
     // Muitos celulares só abrem uma câmera por vez: a outra fecha antes.
@@ -1240,7 +1409,7 @@ const camera = {
     });
   },
   async comecar() {
-    if (this.video || this.abrindo) return;
+    if (this.video || this.abrindo || deFora) return;
     this.abrindo = true; $('transmitir').disabled = true;
     try {
       if (!this.codifica()) throw new Error('Este celular não codifica vídeo H.264, que o cyberspace. usa.');
@@ -1250,7 +1419,7 @@ const camera = {
       await this.abrirVideo();
       this.fim = await cifrar({t: 'fechou', p: ''}, 'de');
       if (this.linhas.length) this.anunciar();
-      else this.linhas = linhas.map(l => new Mqtt(l.url, canais[1], canais[0], b => ler(b, m => this.atender(m)), async () => { await this.falar('', {t: 'abriu'}); this.anunciar(); }));
+      else this.linhas = linhas.map(l => new Mqtt(l.url, canais[1], canais[0], b => ler(b, m => this.atender(m), 'h'), async () => { await this.falar('', {t: 'abriu'}); this.anunciar(); }));
     } catch (e) { this.video?.stop(); this.video = null; $('detalhe').textContent = this.motivo(e); }
     this.abrindo = false; $('transmitir').disabled = false; this.mostrar();
   },
@@ -1279,7 +1448,7 @@ const camera = {
     // A sala vê quem assiste: quando muda, todos precisam saber.
     const vendo = this.vendo(), dita = JSON.stringify(vendo); plateia($('minha').querySelector('.plateia'), vendo, 26, 8);
     if (dita !== this.dita) { this.dita = dita; if (this.linhas.length && this.video) this.anunciar(); }
-    $('minha').hidden = !this.video; $('transmitir').hidden = $('ajustar').hidden = !noAndroid || !!this.video;
+    $('minha').hidden = !this.video; $('transmitir').hidden = $('ajustar').hidden = !noAndroid || deFora || !!this.video;
     $('minha').querySelector('p').textContent = aviso || (n ? n === 1 ? '1 pessoa assistindo' : `${n} pessoas assistindo` : 'No ar. Ninguém assistindo ainda.');
     b.textContent = this.microfone ? 'Microfone ligado' : 'Ligar microfone'; b.setAttribute('aria-pressed', !!this.microfone);
   },
@@ -1298,14 +1467,16 @@ const camera = {
     if (m.t === 'oi') {
       const novo = !p;
       if (novo) {
-        for (const [i, v] of this.plateia) if (m.c && v.c === m.c) { this.soltar(i, v); this.plateia.delete(i); }
-        this.plateia.set(id, p = {c: m.c, pc: null});
+        for (const [i, v] of this.plateia) if (m.c && v.c === m.c && (!v.pessoa || v.pessoa === m['#'])) { this.soltar(i, v); this.plateia.delete(i); }
+        this.plateia.set(id, p = {c: m.c, pessoa: m['#'] || '', pc: null});
       }
       p.visto = Date.now(); p.quer = !!m.ver?.includes(eu);
       Object.assign(p, {n: texto(m.nome, 24) || 'Alguém', av: umHash(m.av), cor: umaCor(m.cor)});
       if (!p.quer && p.pc) this.soltar(id, p); else if (p.pc) this.mostrar();
       pedirFotos();
-      this.anunciar(novo ? '' : id);
+      if (novo) this.anunciar();
+      // Quem não assina só pode receber o repasse por aqui, antes da oferta.
+      if (!novo || (turn && !p.pessoa)) this.anunciar(id);
       return this.oferecer(id, p);
     }
     if (m.t === 'tchau') { if (p) { this.soltar(id, p); this.plateia.delete(id); this.anunciar(); } return; }
@@ -1404,6 +1575,8 @@ else if (sistema && !noAndroid) {
   // Quem vem do Discord vai para o app, se tiver.
   if (!celular && new URLSearchParams(location.search).has('app')) abrirNoApp();
 }
+// O código da sala mudou com a gente dentro: volta sozinho.
+try { if (sessionStorage.mudou) { const volta = sessionStorage.mudou === segredo; delete sessionStorage.mudou; if (volta && localStorage.nome) entrar(localStorage.nome); } } catch {}
 </script>
 </body>
 </html>

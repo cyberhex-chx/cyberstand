@@ -2,7 +2,10 @@
 //! por aqui, cifradas com uma chave derivada do segredo do link. O broker vê
 //! bytes opacos; vídeo e áudio nunca passam por ele.
 
-use crate::config::Broker;
+use crate::{
+    config::Broker,
+    identidade::{self, Sessao, PESSOA},
+};
 use aes_gcm::{
     aead::{Aead, KeyInit},
     Aes256Gcm, Nonce,
@@ -51,6 +54,16 @@ fn com_senha(semente: &[u8], senha: &str) -> Vec<u8> {
     s
 }
 
+/// O nome da sala no broker.
+fn assunto(semente: &[u8]) -> String {
+    hash("topico:", semente)[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// O mesmo, a partir do código dela.
+pub fn sala_de(segredo: &str) -> Result<String> {
+    Ok(assunto(&semente(segredo)?))
+}
+
 /// Como a sala reconhece a mesma cópia do app quando ela volta com outro id.
 pub fn copia_na_sala(copia: &str, segredo: &str) -> String {
     hash("copia:", format!("{copia}:{segredo}").as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect()
@@ -60,15 +73,15 @@ impl Cofre {
     fn novo(segredo: &[u8]) -> Self {
         Self(Aes256Gcm::new(&hash("chave:", segredo).into()))
     }
-    fn fechar(&self, v: &Value) -> Vec<u8> {
+    fn fechar(&self, texto: &str) -> Vec<u8> {
         let n: [u8; 12] = rand::random();
         let mut s = n.to_vec();
-        s.extend(self.0.encrypt(Nonce::from_slice(&n), v.to_string().as_bytes()).expect("AES-GCM"));
+        s.extend(self.0.encrypt(Nonce::from_slice(&n), texto.as_bytes()).expect("AES-GCM"));
         s
     }
-    fn abrir(&self, b: &[u8]) -> Option<Value> {
+    fn abrir(&self, b: &[u8]) -> Option<Vec<u8>> {
         let (n, c) = b.split_at_checked(12)?;
-        serde_json::from_slice(&self.0.decrypt(Nonce::from_slice(n), c).ok()?).ok()
+        self.0.decrypt(Nonce::from_slice(n), c).ok()
     }
 }
 
@@ -93,7 +106,7 @@ impl Horas {
         self.0.retain(|_, (_, visto)| agora.saturating_duration_since(*visto) < ESQUECER);
         let texto = |k: &str| v[k].as_str().filter(|x| !x.is_empty() && x.len() <= 64);
         // O id muda a cada entrada na sala; a cópia do app, não.
-        let quem: Vec<String> = texto("d").or(texto("de")).map(|x| format!("id {x}")).into_iter().chain(texto("c").filter(|_| matches!(v["t"].as_str(), Some("oi" | "sala"))).map(|x| format!("cópia {x}"))).collect();
+        let quem: Vec<String> = texto("d").or(texto("de")).map(|x| format!("id {x}")).into_iter().chain(texto("c").filter(|_| matches!(v["t"].as_str(), Some("oi" | "sala"))).map(|x| format!("cópia {} {x}", v[PESSOA].as_str().unwrap_or_default()))).collect();
         // Até a 1.2.1 não havia hora: vale, a não ser que essa pessoa já a mande.
         let h = v["h"].as_u64().unwrap_or(0);
         if quem.iter().any(|q| self.0.get(q).is_some_and(|(maior, _)| h + FOLGA_MS < *maior)) {
@@ -117,6 +130,10 @@ fn hora() -> u64 {
 
 pub struct Sinal {
     cofre: Arc<Cofre>,
+    /// Quem somos aqui.
+    pub sessao: Arc<Sessao>,
+    /// O nome do assunto no broker; entra no que se assina.
+    pub sala: String,
     clientes: Vec<Client>,
     aos_que_assistem: String,
     aos_que_transmitem: String,
@@ -134,15 +151,15 @@ pub enum Direcao {
 impl Sinal {
     /// Usa todos os brokers ao mesmo tempo: basta um funcionar.
     /// Fora de qualquer sala: não fala com ninguém.
-    pub fn mudo() -> Self {
-        Self { cofre: Arc::new(Cofre::novo(&[])), clientes: vec![], aos_que_assistem: String::new(), aos_que_transmitem: String::new(), conectados: Default::default(), fim: Default::default() }
+    pub fn mudo(sessao: Arc<Sessao>) -> Self {
+        Self { cofre: Arc::new(Cofre::novo(&[])), sessao, sala: String::new(), clientes: vec![], aos_que_assistem: String::new(), aos_que_transmitem: String::new(), conectados: Default::default(), fim: Default::default() }
     }
 
-    pub fn novo(segredo: &str, senha: &str, brokers: &[Broker], ao_receber: impl Fn(Direcao, Value) + Send + Sync + 'static) -> Result<Self> {
+    pub fn novo(segredo: &str, senha: &str, brokers: &[Broker], sessao: Arc<Sessao>, ao_receber: impl Fn(Direcao, Value) + Send + Sync + 'static) -> Result<Self> {
         let seg = semente(segredo)?;
         let cofre = Arc::new(Cofre::novo(&com_senha(&seg, senha)));
         let ilegivel = Arc::new(AtomicBool::new(false));
-        let sala: String = hash("topico:", &seg)[..16].iter().map(|b| format!("{b:02x}")).collect();
+        let sala = assunto(&seg);
         let (aos_que_transmitem, aos_que_assistem) = (format!("arq1/{sala}/h"), format!("arq1/{sala}/e"));
         let vistos = Arc::new(Mutex::new((VecDeque::<String>::new(), Horas::default())));
         let ao_receber = Arc::new(ao_receber);
@@ -164,6 +181,7 @@ impl Sinal {
             let (cliente, mut conexao) = Client::new(o, 256);
             clientes.push(cliente.clone());
             let servidor = host.to_string();
+            let assunto = sala.clone();
             let (cofre, ilegivel, vistos, ao_receber, entradas, conectados, fim) =
                 (cofre.clone(), ilegivel.clone(), vistos.clone(), ao_receber.clone(), [aos_que_transmitem.clone(), aos_que_assistem.clone()], conectados.clone(), fim.clone());
             std::thread::Builder::new().name("sinal".into()).spawn(move || {
@@ -189,12 +207,14 @@ impl Sinal {
                             ao_receber(Direcao::AQuemTransmite, json!({"t": "pronto"}));
                         }
                         Ok(Event::Incoming(Packet::Publish(p))) => {
-                            let Some(v) = cofre.abrir(&p.payload) else {
+                            let Some(texto) = cofre.abrir(&p.payload) else {
                                 if !ilegivel.swap(true, Ordering::Relaxed) {
                                     ao_receber(Direcao::AQuemTransmite, json!({"t": "ilegivel"}));
                                 }
                                 continue;
                             };
+                            let (direcao, letra) = if p.topic == entradas[0] { (Direcao::AQuemTransmite, "h") } else { (Direcao::AQuemAssiste, "e") };
+                            let Some(v) = identidade::conferir(&assunto, letra, &texto) else { continue };
                             let id = v["i"].as_str().unwrap_or_default().to_string();
                             let mut h = vistos.lock().unwrap();
                             if id.is_empty() || h.0.contains(&id) || !h.1.aceitar(&v, Instant::now()) {
@@ -205,7 +225,6 @@ impl Sinal {
                                 h.0.pop_front();
                             }
                             drop(h);
-                            let direcao = if p.topic == entradas[0] { Direcao::AQuemTransmite } else { Direcao::AQuemAssiste };
                             ao_receber(direcao, v);
                         }
                         Err(e) => {
@@ -220,7 +239,7 @@ impl Sinal {
                 }
             })?;
         }
-        Ok(Self { cofre, clientes, aos_que_assistem, aos_que_transmitem, conectados, fim })
+        Ok(Self { cofre, sessao, sala, clientes, aos_que_assistem, aos_que_transmitem, conectados, fim })
     }
 
     pub fn conectados(&self) -> usize {
@@ -230,17 +249,17 @@ impl Sinal {
     /// `para` vazio fala com a sala toda.
     pub fn enviar(&self, para: &str, mut v: Value) {
         v["p"] = json!(para);
-        self.publicar(&self.aos_que_assistem, v);
+        self.publicar(&self.aos_que_assistem, "e", v);
     }
 
     pub fn pedir(&self, v: Value) {
-        self.publicar(&self.aos_que_transmitem, v);
+        self.publicar(&self.aos_que_transmitem, "h", v);
     }
 
-    fn publicar(&self, topico: &str, mut v: Value) {
+    fn publicar(&self, topico: &str, letra: &str, mut v: Value) {
         v["i"] = json!(format!("{:016x}", rand::random::<u64>()));
         v["h"] = json!(hora());
-        let b = self.cofre.fechar(&v);
+        let b = self.cofre.fechar(&self.sessao.assinar(&self.sala, letra, v));
         for c in &self.clientes {
             let _ = c.try_publish(topico, QoS::AtMostOnce, false, b.clone());
         }
@@ -275,7 +294,7 @@ mod testes {
         // Conferido com outra implementação; a página faz a mesma conta.
         assert_eq!(com_senha(&s, "abacate").iter().map(|b| format!("{b:02x}")).collect::<String>(), "66ba38006f0d054f1418a9570fea64e73d81a09a87d266c38589573f3d53a792");
         let (certo, errado) = (Cofre::novo(&com_senha(&s, "abacate")), Cofre::novo(&com_senha(&s, "abacaxi")));
-        let m = certo.fechar(&json!({"t": "oi"}));
+        let m = certo.fechar("oi");
         assert!(certo.abrir(&m).is_some() && errado.abrir(&m).is_none() && Cofre::novo(&s).abrir(&m).is_none());
     }
 
@@ -332,7 +351,7 @@ mod testes {
                 }
             }
         });
-        let s = Sinal::novo("k7m2p-9xq4t", "", &[b], |_, _| {}).unwrap();
+        let s = Sinal::novo("k7m2p-9xq4t", "", &[b], Sessao::nova(identidade::Identidade::passageira()), |_, _| {}).unwrap();
         while s.conectados() == 0 {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -345,8 +364,8 @@ mod testes {
     #[test]
     fn cofre_abre_o_que_fechou_e_rejeita_o_resto() {
         let a = Cofre::novo(b"um");
-        let mut b = a.fechar(&json!({"t": "oi"}));
-        assert_eq!(a.abrir(&b).unwrap()["t"], "oi");
+        let mut b = a.fechar("oi");
+        assert_eq!(a.abrir(&b).unwrap(), b"oi");
         assert!(Cofre::novo(b"outro").abrir(&b).is_none());
         b[15] ^= 1;
         assert!(a.abrir(&b).is_none());

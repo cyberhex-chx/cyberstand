@@ -1,4 +1,8 @@
-use crate::ui::arranjo::{Livre, Modo};
+use crate::{
+    identidade::e_pessoa,
+    pessoas::{Conhecida, QuemVe, Regras},
+    ui::arranjo::{Livre, Modo},
+};
 use anyhow::Result;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
@@ -86,6 +90,9 @@ pub struct Config {
     pub discord: bool,
     /// Com o link da sala num botão, visível para quem vê o perfil dela.
     pub discord_entrar: bool,
+    /// Amigos e bloqueados.
+    pub pessoas: Vec<Conhecida>,
+    pub quem_ve: QuemVe,
     /// As salas que a pessoa criou e as em que já entrou, na ordem da lista.
     pub salas: Vec<Guardada>,
     /// Até a 1.2 só as últimas seis de amigos ficavam guardadas.
@@ -116,6 +123,10 @@ pub struct Guardada {
     pub cor: Option<crate::retrato::Cor>,
     /// Quando quem criou a sala mudou a foto ou a cor; zero se nunca. A mais nova vale.
     pub cara: u64,
+    /// Quem criou a sala: a primeira identidade que se disse dona, ou a que veio no link.
+    /// Outra que se diga dona depois não é ouvida.
+    pub dono: String,
+    pub regras: Regras,
 }
 
 impl Guardada {
@@ -146,6 +157,8 @@ pub struct Destino {
     pub avatar: Arc<str>,
     pub cor: Option<crate::retrato::Cor>,
     pub cara: u64,
+    pub dono: String,
+    pub regras: Regras,
 }
 
 /// Página do espectador publicada pelo GitHub Pages deste repositório.
@@ -237,6 +250,8 @@ impl Default for Config {
             teclas: crate::atalhos::padrao(),
             discord: false,
             discord_entrar: true,
+            pessoas: vec![],
+            quem_ve: QuemVe::default(),
             salas: vec![],
             recentes: vec![],
         }
@@ -246,6 +261,10 @@ impl Default for Config {
 /// Se o link diz que a sala tem senha.
 pub fn pede_senha(link: &str) -> bool {
     link.trim().trim_end_matches('/').split('&').skip(1).any(|p| p == "senha")
+}
+
+fn dono_no_link(link: &str) -> String {
+    link.trim().trim_end_matches('/').split('&').skip(1).find_map(|p| p.strip_prefix("d=")).filter(|d| e_pessoa(d)).unwrap_or_default().into()
 }
 
 /// Endereço da página quando o projeto se chamava Arquibancada.
@@ -269,6 +288,11 @@ pub fn caminho() -> PathBuf {
     std::env::var_os("CYBERSTAND_CONFIG").map(PathBuf::from).unwrap_or_else(|| {
         dirs::config_dir().unwrap_or_default().join("cyberspace/config.json")
     })
+}
+
+/// A chave que diz quem somos, ao lado dos ajustes e com o nome deles.
+pub fn arquivo_da_identidade() -> PathBuf {
+    caminho().with_extension("identidade")
 }
 
 /// Para o que se pode refazer: registro, lista de jogos, atualização baixada.
@@ -337,8 +361,11 @@ impl Config {
     }
 
     pub fn trocar_codigo(&mut self, velho: &str, novo: &str) {
-        for s in self.salas.iter_mut().map(|s| &mut s.segredo).chain([&mut self.segredo]).filter(|s| *s == velho) {
-            *s = novo.into();
+        for s in self.salas.iter_mut().filter(|s| s.segredo == velho) {
+            (s.segredo, s.link) = (novo.into(), s.link.replace(velho, novo));
+        }
+        if self.segredo == velho {
+            self.segredo = novo.into();
         }
     }
 
@@ -349,7 +376,7 @@ impl Config {
         // A da linha de comando é nossa mesmo fora da lista.
         let minha = g.minha || segredo == self.segredo;
         let brokers = if minha { self.brokers.clone() } else { brokers };
-        Ok(Destino { segredo, senha: senha.map_or(g.senha, |s| s.trim().into()), nome: g.nome, minha, brokers, avatar: g.avatar, cor: g.cor, cara: g.cara })
+        Ok(Destino { segredo, senha: senha.map_or(g.senha, |s| s.trim().into()), nome: g.nome, minha, brokers, avatar: g.avatar, cor: g.cor, cara: g.cara, dono: if g.dono.is_empty() { dono_no_link(link) } else { g.dono }, regras: g.regras })
     }
 
     pub fn salvar(&self) -> Result<()> {
@@ -409,6 +436,10 @@ impl Config {
         }
         if self.sala(segredo).is_some_and(|s| !s.senha.is_empty()) {
             l += "&senha";
+        }
+        // Quem chega a uma sala fechada precisa saber de quem são as regras.
+        if let Some(s) = self.sala(segredo).filter(|s| s.regras.fechada && !s.dono.is_empty()) {
+            l += &format!("&d={}", s.dono);
         }
         l
     }
@@ -509,6 +540,24 @@ mod testes {
         let de_novo = Config::ler(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!((de_novo.salas, de_novo.recentes.len()), (c.salas, 0));
         assert!(Config::ler(&serde_json::to_string(&Config::default()).unwrap()).unwrap().salas.is_empty(), "quem chega agora escolhe a sala");
+    }
+
+    #[test]
+    fn link_de_sala_fechada_diz_quem_a_criou() {
+        let mut c = Config::default();
+        let s = c.criar_sala("", "");
+        let ana = "0123456789abcdef0123456789abcdef";
+        let g = c.salas.iter_mut().find(|g| g.segredo == s).unwrap();
+        (g.dono, g.regras.fechada) = (ana.into(), true);
+        let l = c.link_de(1, &s);
+        assert!(l.ends_with(&format!("#{s}&d={ana}")));
+        let outro = Config::default();
+        assert_eq!((outro.destino(&l, None).unwrap().dono, outro.destino(&format!("cyberspace://sala/{s}&d={ana}/"), None).unwrap().dono), (ana.into(), ana.into()));
+        assert_eq!(outro.destino(&format!("{s}&d=<b>"), None).unwrap().dono, "");
+        // O código muda também no link guardado de um amigo.
+        let mut c = Config { salas: vec![Guardada { segredo: s.clone(), link: l, ..Default::default() }], ..Default::default() };
+        c.trocar_codigo(&s, "k7m2p-9xq4t");
+        assert!(c.salas[0].endereco().contains("#k7m2p-9xq4t&d="));
     }
 
     #[test]

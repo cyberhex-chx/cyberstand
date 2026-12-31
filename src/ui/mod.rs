@@ -1,6 +1,7 @@
 //! A janela do app: navegação à esquerda, conteúdo no meio, controles embaixo.
 
 mod ajustes;
+mod gente;
 pub mod arranjo;
 mod icones;
 mod mesa;
@@ -20,6 +21,7 @@ use crate::{
     discord,
     mesa::Mesa,
     palco::{self, Pintor},
+    pessoas::{relacao, Relacao},
     plataforma::{Janela, Qualidade},
     retrato::{Cor, Retrato},
     sala::{Evento, Painel, Pessoa, Sala, Transmissao, MINHA},
@@ -100,6 +102,8 @@ struct App {
     caneta: rabiscos::Caneta,
     jogo: Arc<Mutex<Option<crate::jogos::Aberto>>>,
     sugestao: jogo::Sugestao,
+    conversa: Option<gente::Conversa>,
+    chegadas: gente::Chegadas,
     meu_avatar: Option<Arc<Retrato>>,
     /// A cor que a sala já conhece.
     cor_avisada: Option<Cor>,
@@ -323,6 +327,8 @@ impl App {
             caneta: Default::default(),
             jogo: Default::default(),
             sugestao: Default::default(),
+            conversa: None,
+            chegadas: Default::default(),
             perfil: None,
             caras: Default::default(),
             cara_mudou: None,
@@ -384,6 +390,7 @@ impl App {
         self.editando_nome = false;
         self.receber_convites(ui);
         self.lembrar(&p);
+        self.seguir_o_codigo(&p);
         self.cuidar_das_caras();
         self.rostos.preparar(ui.ctx(), p.avatares.values().chain(&self.meu_avatar).chain(self.caras.values().filter_map(|(_, a)| a.as_ref())));
         self.vestir_a_cor(ui, &p);
@@ -430,9 +437,11 @@ impl App {
         if !(self.tela_cheia || self.painel_oculto) {
             self.aviso_de_versao(ui, area, &p);
         }
+        self.cartoes_das_pessoas(ui, &p);
         self.seletor(ui, &p);
         self.paineis_da_mesa(ui, &p);
         self.convite_pendente(ui, &p);
+        self.conversar(ui, &p);
         self.janela_do_perfil(ui);
         // Só depois da janela em que ele se edita: a sala não precisa de cada letra.
         if !self.editando_nome && self.cfg.nome != self.nome_avisado {
@@ -553,9 +562,13 @@ impl App {
                         format!("vê você, {:.0} ms", x.medicao.rtt_ms)
                     } else if !vendo.is_empty() {
                         format!("vê {}", vendo.join(" e "))
+                    } else if x.recusada {
+                        "não pode ver você".into()
                     } else {
                         "na sala".into()
                     };
+                    let amiga = relacao(&self.cfg.pessoas, &x.chave) == Some(Relacao::Amiga);
+                    let t = if amiga { format!("de amigos, {t}") } else { t };
                     if let Some(a) = ao_vivo {
                         let r = ao_vivo_na_lateral(ui, larga, x, a, &t, &self.rostos, &self.plateia_de(p, a));
                         self.menu_da_transmissao(&r, a, p);
@@ -564,19 +577,24 @@ impl App {
                         }
                         continue;
                     }
-                    ui.horizontal(|ui| {
+                    let linha = ui.scope_builder(egui::UiBuilder::new().id_salt(("pessoa", &x.id)).sense(Sense::click()), |ui| {
+                        // Texto que se pode selecionar ficaria com o botão direito.
+                        ui.style_mut().interaction.selectable_labels = false;
+                        ui.horizontal(|ui| {
                         ui.add_space(4.0);
-                        let r = self.rostos.mostrar(ui, 18.0, &x.nome, &x.rosto);
+                        self.rostos.mostrar(ui, 18.0, &x.nome, &x.rosto);
                         if !larga {
-                            r.on_hover_text(format!("{}: {t}", x.nome));
                             return;
                         }
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
                             ui.add(egui::Label::new(egui::RichText::new(&x.nome).color(cor_do_nome(&x.rosto))).truncate());
-                            ui.add(egui::Label::new(fraco(t)).truncate());
+                            ui.add(egui::Label::new(fraco(&t)).truncate());
+                        });
                         });
                     });
+                    self.menu_da_pessoa(&linha.response, x, p);
+                    linha.response.on_hover_text(format!("{}: {t}\nBotão direito para as opções", x.nome));
                 }
             });
         });
@@ -591,6 +609,10 @@ impl App {
             if !t.vendo {
                 if opcao_do_menu(ui, Icone::Sala, "Assistir") {
                     self.abrir_transmissao(t, p);
+                }
+                if let Some(x) = p.pessoas.iter().find(|x| x.id == t.id) {
+                    ui.separator();
+                    self.opcoes_da_pessoa(ui, x, p);
                 }
                 return;
             }
@@ -632,6 +654,10 @@ impl App {
             ui.separator();
             if opcao_do_menu(ui, Icone::Fechar, "Parar de ver") {
                 let _ = self.tx.send(ver(false));
+            }
+            if let Some(x) = p.pessoas.iter().find(|x| x.id == t.id) {
+                ui.separator();
+                self.opcoes_da_pessoa(ui, x, p);
             }
             if minha {
                 let (icone, nome) = if p.pausada { (Icone::Retomar, "Retomar a transmissão") } else { (Icone::Pausar, "Pausar a transmissão") };
@@ -1113,6 +1139,16 @@ impl App {
         if sala.senha_errada {
             return; // A faixa já diz o que falta.
         }
+        if sala.do_lado_de_fora {
+            ui.add_space(((area.height() - 200.0) / 2.0 - 30.0).max(0.0));
+            ui.vertical_centered(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
+                icones::no_centro(ui.painter(), r.center(), 52.0, Icone::Cadeado, tema().claro);
+                ui.add(egui::Label::new(forte("Esperando aprovação", 27.0)).wrap());
+                ui.add(egui::Label::new(egui::RichText::new("Só entra nesta sala quem a pessoa que a criou deixar. Fique por aqui: você entra assim que ela aprovar.").color(CINZA)).wrap());
+            });
+            return;
+        }
         let titulo = self.cfg.sala(&sala.segredo).map(|g| g.titulo()).unwrap_or_default();
         let no_ar = p.no_ar.is_some();
         ui.add_space(((area.height() - 250.0) / 2.0 - 30.0).max(0.0));
@@ -1228,8 +1264,10 @@ impl App {
             }
             let imagem = t.imagem.as_ref().map_or(r, |i| palco::lugar(r, i));
             rabiscos::mostrar(ui, imagem, &t.riscos);
-            if let Some(x) = t.problema.as_deref().or((!t.ligada).then_some("Conectando")) {
+            let esperando = t.esperando.then(|| format!("Esperando {} deixar você assistir", t.quem));
+            if let Some(x) = t.problema.as_deref().or(esperando.as_deref()).or((!t.ligada).then_some("Conectando")) {
                 let x = match t.tentativa {
+                    _ if t.esperando => x.to_string(),
                     0 | 1 => x.to_string(),
                     n => format!("Tentando conectar, {n}ª tentativa\n{}.{}", com_maiuscula(x), if x.contains("bloqueou") { " Insistir costuma resolver." } else { "" }),
                 };

@@ -70,7 +70,9 @@ await ate('página assiste de novo', vendo);
 const pausada = () => js(`!document.querySelector('.fonte .pausada').hidden`), repete = h => js(`repetida({t: 'sala', de: 'x', h: ${h}})`);
 assert.deepEqual([await repete(100000), await repete(100200), await repete(100150), await repete(100200)], [false, false, true, false], 'aviso atrasado não vale');
 assert(!await pausada());
-await js(`tratar({t: 'senha', de: 'dono'})`);
+await js(`tratar({t: 'senha', de: 'x'})`);
+assert.notEqual(await titulo(), 'A senha não confere', 'só quem criou a sala diz que a senha mudou');
+await js(`tratar({t: 'senha', de: 'dono', '#': donoDaSala})`);
 assert.deepEqual([await titulo(), await js('fontes.size'), await js(`$('entrar').hidden`)], ['A senha não confere', 0, false], 'quem criou a sala mudou a senha');
 
 await ate('app com a senha assiste', () => /[1-9][0-9]* fps, .*ligada true/.test(saidas.Certa));

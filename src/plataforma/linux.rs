@@ -663,10 +663,7 @@ fn encoder(q: Qualidade, gl: bool) -> Result<String> {
     let baixar = if gl { "video/x-raw(memory:GLMemory) ! gldownload ! " } else { "" };
     let tem = |n: &str| gst::ElementFactory::find(n).is_some();
     let k = q.kbps;
-    // Os drivers atuais só aceitam os modos p1 a p7. No GStreamer 1.24 quem os
-    // conhece é o nvcudah264enc; depois ele virou o próprio nvh264enc.
-    let nvidia = ["nvh264enc", "nvcudah264enc"].into_iter().find(|n| elemento(n, &[("preset", "p4".into())]).is_ok_and(|d| d.contains("p4")));
-    Ok(if let Some(nvidia) = nvidia {
+    Ok(if let Some(nvidia) = super::nvidia() {
         // VBV de ~2,5 quadros: evita rajadas que estouram a fila do roteador.
         let vbv = k * 5 / 2 / q.fps;
         let e = elemento(

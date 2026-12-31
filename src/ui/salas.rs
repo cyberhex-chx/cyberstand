@@ -35,6 +35,8 @@ pub(super) struct Edicao {
     pub segredo: String,
     pub nome: String,
     pub senha: String,
+    /// Só entra quem for aprovado.
+    pub fechada: bool,
     pub certeza: Option<Certeza>,
 }
 
@@ -70,6 +72,9 @@ fn detalhes(g: &Guardada, agora: u64) -> String {
     }
     if !g.senha.is_empty() {
         v.push("com senha".into());
+    }
+    if g.regras.fechada {
+        v.push("só aprovados".into());
     }
     if g.quando > 0 {
         v.push(ha_quanto(g.quando, agora));
@@ -163,6 +168,11 @@ impl App {
     /// Guarda o nome da sala e quem estava lá, que é como se reconhece uma depois.
     pub(super) fn lembrar(&mut self, p: &Painel) {
         let Some(o) = &p.sala else { return };
+        // Vale também para as nossas: quem foi aprovado continua depois de fechar o app.
+        if let Some(g) = self.cfg.salas.iter_mut().find(|g| g.segredo == o.segredo && !o.dono.is_empty() && (&g.dono, &g.regras) != (&o.dono, &o.regras)) {
+            (g.dono, g.regras) = (o.dono.clone(), o.regras.clone());
+            self.salvar();
+        }
         let Some(g) = self.cfg.salas.iter_mut().find(|g| g.segredo == o.segredo && !g.minha) else { return };
         let mut nomes: Vec<String> = p.transmissoes.iter().map(|t| &t.quem).chain(p.pessoas.iter().map(|x| &x.nome)).filter(|n| !n.trim().is_empty()).cloned().collect();
         nomes.sort();
@@ -271,7 +281,7 @@ impl App {
     /// Botão direito numa sala, na lateral ou na página.
     fn menu_da_sala(&self, r: &egui::Response, g: &Guardada, aqui: bool, no_ar: bool) -> Option<Pedido> {
         let mut pedido = None;
-        let editar = |certeza| Pedido::Abrir(Edicao { segredo: g.segredo.clone(), nome: g.nome.clone(), senha: g.senha.clone(), certeza });
+        let editar = |certeza| Pedido::Abrir(Edicao { segredo: g.segredo.clone(), nome: g.nome.clone(), senha: g.senha.clone(), fechada: g.regras.fechada, certeza });
         menu(r, |ui| {
             ui.add(egui::Label::new(fraco(g.titulo())).truncate());
             if opcao_do_menu(ui, Icone::Sala, if aqui { "Ver a sala" } else { "Entrar" }) {
@@ -314,11 +324,11 @@ impl App {
             Some(Pedido::Sair) => self.sair_da_sala(),
             Some(Pedido::Editar(s)) => {
                 let ja = self.edicao.as_ref().is_some_and(|e| e.segredo == s);
-                self.edicao = self.cfg.sala(&s).filter(|_| !ja).map(|g| Edicao { segredo: s.clone(), nome: g.nome.clone(), senha: g.senha.clone(), certeza: None });
+                self.edicao = self.cfg.sala(&s).filter(|_| !ja).map(|g| Edicao { segredo: s.clone(), nome: g.nome.clone(), senha: g.senha.clone(), fechada: g.regras.fechada, certeza: None });
             }
             Some(Pedido::Esquecer(s)) => {
                 let ja = self.edicao.as_ref().is_some_and(|e| e.segredo == s);
-                self.edicao = (!ja).then(|| Edicao { segredo: s, nome: String::new(), senha: String::new(), certeza: Some(Certeza::Apagar) });
+                self.edicao = (!ja).then(|| Edicao { segredo: s, nome: String::new(), senha: String::new(), fechada: false, certeza: Some(Certeza::Apagar) });
             }
             None => {}
         }
@@ -382,7 +392,7 @@ impl App {
                     });
                 });
                 if self.edicao.as_ref().is_some_and(|e| e.segredo == g.segredo) {
-                    self.editar(ui, &g, aqui);
+                    self.editar(ui, &g, aqui, &p.eu);
                 }
                 });
             });
@@ -454,7 +464,7 @@ impl App {
     }
 
     /// Nome, senha e código de uma sala nossa.
-    fn editar(&mut self, ui: &mut Ui, g: &Guardada, aqui: bool) {
+    fn editar(&mut self, ui: &mut Ui, g: &Guardada, aqui: bool, eu: &str) {
         let Some(mut e) = self.edicao.take() else { return };
         ui.add_space(6.0);
         if !g.minha {
@@ -465,6 +475,13 @@ impl App {
         let nova_senha = e.senha.trim() != g.senha;
         if nova_senha {
             paragrafo(ui, if e.senha.trim().is_empty() { "Sem senha, quem tiver o link entra. Quem está na sala é desconectado." } else { "Quem está na sala é desconectado e precisa da senha nova. Ela não vai no link: mande à parte." });
+        }
+        ui.horizontal(|ui| {
+            chave(ui, &mut e.fechada, "Só entra quem eu aprovar");
+            ui.label("Só entra quem eu aprovar");
+        });
+        if e.fechada {
+            paragrafo(ui, "Quem abre o link espera a sua resposta, que só chega com você na sala. Quem já está nela continua. Quem usa a versão 1.5 ou anterior não entra, e quem transmite por uma delas não segue esta regra.");
         }
         match e.certeza {
             None => {
@@ -518,6 +535,17 @@ impl App {
         }
         if let Some(s) = self.cfg.salas.iter_mut().find(|s| s.segredo == g.segredo) {
             (s.nome, s.senha) = (e.nome.trim().into(), e.senha.trim().into());
+            // Nesta sala agora, quem muda as regras é ela, que as assina.
+            if (!aqui || nova_senha) && s.regras.fechada != e.fechada {
+                s.regras.fechada = e.fechada;
+                s.regras.mudar(hoje());
+                if s.dono.is_empty() {
+                    s.dono = eu.into();
+                }
+            }
+        }
+        if aqui && !nova_senha && g.regras.fechada != e.fechada {
+            let _ = self.tx.send(Evento::Regras(crate::pessoas::Regras { fechada: e.fechada, ..g.regras.clone() }));
         }
         self.salvar();
         if aqui && nova_senha {

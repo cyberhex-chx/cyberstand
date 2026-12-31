@@ -70,6 +70,13 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
   Quem não a tem ouve que há gente e não entende nada. O link só leva o aviso
   `&senha`. Duas pessoas com a mesma senha errada se entendem entre si, então só quem
   criou a sala, ou quem já o ouviu (`certa`), prova que a senha confere.
+- **Identidade** (`src/identidade.rs`): cada instalação, e cada navegador, tem uma chave
+  P-256 e assina com ela tudo o que manda. O id de cada abertura sai da chave, então
+  ninguém fala por outro. Quem usa a 1.x não assina e aparece como "versão antiga".
+- **Em particular:** oferta, resposta, endereços e a senha do `turn` vão cifrados só para
+  quem vai se conectar, com ECDH de chaves que duram uma abertura.
+- **Regras da sala** (`src/pessoas.rs`): quem a criou assina "só entra quem eu aprovar" e a
+  lista de aprovados; os outros repassam e cada app as aplica por conta própria.
 - **Presença:** cada abertura do app ganha um id. O campo `c` das mensagens diz que
   dois ids são a mesma cópia, e o antigo sai na hora.
 - **Rostos:** cada um anuncia o resumo (SHA-256) da foto e a cor. Quem não tem a
@@ -93,7 +100,7 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
   tem senha (`src/discord.rs`). O outro botão leva à página sem sala, que oferece o
   app para o sistema de quem a abre.
 
-- **Links `cyberstand://sala/<segredo>`:** o instalador e o AppImage os registram.
+- **Links `cyberspace://sala/<segredo>`**, e os antigos `cyberstand://`: o instalador e o AppImage os registram.
   Se o app já está aberto, a nova cópia repassa o link a ele (`src/convite.rs`).
 
 - **Registro:** `src/registro.rs` guarda as duas últimas aberturas do app na pasta
@@ -110,12 +117,18 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
 ## Limites
 
 Se as duas pontas estiverem atrás de NAT simétrico/CGNAT sem IPv6, o P2P pode não
-fechar. Preencha `turn` em `~/.config/cyberstand/config.json` para esses casos.
+fechar. Preencha `turn` em `~/.config/cyberspace/config.json` para esses casos.
 
 ## Segurança
 
-- **Quem tem o link, e a senha se houver, é da sala.** Quem está nela pode ver o seu IP e se passar por
-  outra pessoa dela. Para tirar alguém, troque o código ou a senha em Salas.
+- **Quem tem o link, e a senha se houver, entra na sala**, salvo se ela só aceita quem você
+  aprovar. Quem está nela pode ver o seu IP.
+- **Pessoas:** o botão direito em alguém bloqueia, adiciona aos amigos, não deixa assistir,
+  tira da sala e mostra o código de segurança, que se compara por voz. "Tirar da sala" troca o
+  código e conta o novo, em particular, a quem fica.
+- **O que isso não faz:** bloquear não apaga o que já foi gravado nem o IP já visto; quem apaga
+  os ajustes ou cria outra identidade volta como outra pessoa; quem transmite pela 1.x não
+  segue as regras da sala. Pela página e pelo Android não há amigos nem bloqueados.
 - **Brokers:** só veem bytes cifrados (AES-GCM, chave derivada do código da sala). Eles
   sabem os IPs de quem se liga e quando. Mensagens repetidas por estranhos são
   descartadas (`Horas` em `src/sinal.rs`).

@@ -326,6 +326,16 @@ jobs:
       - name: Rabiscar na tela de quem transmite
         if: matrix.parte == 'pagina'
         run: node testes/rabiscos.mjs "$(command -v google-chrome)" squashfs-root/AppRun
+      - name: Identidade, com as mesmas contas no app e na página
+        if: matrix.parte == 'pagina'
+        run: node testes/identidade.mjs
+      - name: Quem assiste, quem entra e a 1.5.2
+        if: matrix.parte == 'pagina'
+        run: |
+          . testes/esperar.sh
+          a_1_5 cyberstand-linux-x86_64.AppImage 97afa04e9a1dd90e66b09871229d3a38505d132051cd9cba719a48132615821e
+          chmod +x velho-cyberstand-linux-x86_64.AppImage
+          node testes/pessoas.mjs "$(command -v google-chrome)" squashfs-root/AppRun ./velho-cyberstand-linux-x86_64.AppImage
       - name: Baixar o app para o sistema de quem vê a página
         if: matrix.parte == 'pagina'
         run: node testes/baixar.mjs "$(command -v google-chrome)"

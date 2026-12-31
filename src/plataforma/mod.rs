@@ -244,11 +244,19 @@ pub fn openh264(q: Qualidade) -> anyhow::Result<String> {
     Ok(format!("videoconvert ! video/x-raw,format=I420 ! {e}"))
 }
 
+/// Os drivers atuais só aceitam os modos p1 a p7. No GStreamer 1.24, o do AppImage, quem
+/// os conhece é o nvcudah264enc; depois ele virou o próprio nvh264enc.
+pub fn nvidia() -> Option<&'static str> {
+    ["nvh264enc", "nvcudah264enc"].into_iter().find(|n| elemento(n, &[("preset", "p4".into())]).is_ok_and(|d| d.contains("p4")))
+}
+
 pub fn video_de_teste(q: Qualidade, mesa: &Arc<crate::mesa::Mesa>) -> anyhow::Result<gst::Bin> {
     use gst::prelude::*;
     let tem = |n: &str| gst::ElementFactory::find(n).is_some();
-    let enc = if tem("nvh264enc") {
-        format!("nvh264enc name=enc preset=p4 tune=ultra-low-latency zerolatency=true rc-mode=cbr bitrate={} gop-size=-1 repeat-sequence-header=true", q.kbps)
+    let enc = if let Some(n) = nvidia() {
+        let k = q.kbps.to_string();
+        let o = [("name", "enc"), ("preset", "p4"), ("tune", "ultra-low-latency"), ("zerolatency", "true"), ("rc-mode", "cbr"), ("rate-control", "cbr"), ("bitrate", &k), ("gop-size", "-1"), ("bframes", "0"), ("b-frames", "0"), ("repeat-sequence-header", "true")];
+        elemento(n, &o.map(|(k, v)| (k, v.to_string())))?
     } else if tem("openh264enc") {
         openh264(q)?
     } else {

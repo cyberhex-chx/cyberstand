@@ -8,7 +8,17 @@
 
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
-**Novidades**
+**Novidades da 2.0**
+- **O cyberstand. agora se chama cyberspace.** Quem já tem o app recebe esta versão sozinho, com as salas e os ajustes de antes. Os links antigos continuam valendo. No Android, baixe de novo. Os arquivos `cyberstand-*` abaixo são os mesmos, para as versões antigas os acharem. Os clipes novos vão para a pasta Vídeos, cyberspace.
+- **Botão direito em alguém da sala:** adicionar aos amigos, não deixar assistir, bloquear e, na sua sala, tirar. Quem é bloqueado vê "lugares ocupados" e não é avisado.
+- **Quem pode me assistir**, em Ajustes, "Pessoas": todos da sala, perguntar antes, ou só amigos. Quando alguém pede, aparece um cartão para responder.
+- **Sala só para quem você aprovar:** liga-se ao mudar a sala. Quem abre o link espera a sua resposta.
+- **Tirar da sala** troca o código e conta o novo só a quem fica.
+- **Ninguém se passa por outro:** cada app tem uma identidade e assina o que manda. O código de segurança, igual nos dois lados, confere por voz com quem você está falando.
+- Os endereços para a conexão agora vão cifrados só para quem vai se conectar, e não para a sala toda.
+- A "Transmissão de teste" volta a funcionar no AppImage em placas NVIDIA.
+- **Licença GPL-3.0:** o código pode ser usado e mudado, desde que continue aberto.
+- Limites: bloquear não apaga o que já foi gravado nem o IP já visto. Quem cria outra identidade volta como outra pessoa. Quem ainda usa a 1.5 aparece como "versão antiga", não entra em sala fechada e, se transmitir, não segue as regras dela. Pela página e pelo Android dá para entrar nessas salas, mas não há amigos nem bloqueados.
 - **O jogo aberto aparece no canto:** abriu um jogo estando numa sala, e uma faixa com o nome e o ícone dele aparece acima do painel de baixo. Um clique e ele vai ao ar. O X dispensa até você abrir o jogo de novo.
 - A lista de jogos e os ícones são os do Discord. A busca é feita no seu computador, e o Discord só fica sabendo qual ícone foi pedido. Desliga-se em Ajustes, "Sugerir transmitir o jogo aberto".
 

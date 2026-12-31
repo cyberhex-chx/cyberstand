@@ -230,6 +230,7 @@ impl App {
                 }
             });
         });
+        secao(ui, "Pessoas", |ui| self.ajustes_das_pessoas(ui));
         secao(ui, "Aparência", |ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;

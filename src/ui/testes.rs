@@ -1088,6 +1088,118 @@ fn jogo_aberto_se_transmite_com_um_clique() {
     }
 }
 
+/// Ana e Bia com a versão nova; Edu com uma antiga.
+fn conhecidos() -> Painel {
+    let p = |id: &str, pessoa: &str, chave: &str| Pessoa { id: id.into(), nome: id.into(), pessoa: pessoa.into(), chave: chave.into(), ..Default::default() };
+    Painel { sinal_ok: true, eu: "e".repeat(32), pessoas: vec![p("Ana", &"a".repeat(32), &"a".repeat(32)), p("Bia", &"b".repeat(32), &"b".repeat(32)), p("Edu", "", "c:9")], ..Default::default() }
+}
+
+#[test]
+fn botao_direito_numa_pessoa() {
+    use crate::pessoas::{relacao, Relacao};
+    let (a, rx) = app(conhecidos());
+    let mut h = janela([1120.0, 720.0], a);
+    let onde = |h: &Harness<'static, App>, n: &str| h.get_all_by_label(n).map(|x| x.rect()).min_by(|a, b| a.left().total_cmp(&b.left())).unwrap().center();
+    let (ana, bia, edu) = (onde(&h, "Ana"), onde(&h, "Bia"), onde(&h, "Edu"));
+    botao_direito(&mut h, ana);
+    opcao(&mut h, "Adicionar aos amigos");
+    assert_eq!(relacao(&h.state().cfg.pessoas, &"a".repeat(32)), Some(Relacao::Amiga));
+    assert!(rx.try_iter().any(|e| matches!(e, Evento::Pessoas(v, _) if v.len() == 1)));
+    botao_direito(&mut h, bia);
+    opcao(&mut h, "Não deixar me assistir");
+    assert!(rx.try_iter().any(|e| matches!(e, Evento::TirarDaPlateia(i) if i == "Bia")));
+    botao_direito(&mut h, bia);
+    opcao(&mut h, "Código de segurança");
+    h.get_by_label(&crate::identidade::codigo_de_seguranca(&"e".repeat(32), &"b".repeat(32)));
+    clicar(&mut h, "Pronto");
+    // Tirar da sala não tem volta: pergunta antes.
+    botao_direito(&mut h, bia);
+    opcao(&mut h, "Tirar da sala…");
+    assert!(rx.try_recv().is_err());
+    clicar(&mut h, "Tirar da sala");
+    assert!(rx.try_iter().any(|e| matches!(e, Evento::Expulsar(i) if i == "Bia")));
+    // Sem identidade não há como ser de amigos, mas dá para bloquear.
+    botao_direito(&mut h, edu);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::MenuItem, "Adicionar aos amigos").is_none());
+    opcao(&mut h, "Bloquear");
+    assert_eq!(relacao(&h.state().cfg.pessoas, "c:9"), Some(Relacao::Bloqueada));
+}
+
+#[test]
+fn pedidos_se_respondem_no_cartao() {
+    let pedido = |id: &str, entrar| crate::sala::Pedido { id: id.into(), nome: id.into(), pessoa: id.to_lowercase(), chave: id.to_lowercase(), entrar, ..Default::default() };
+    let (a, rx) = app(Painel { pedidos: vec![pedido("Caio", false), pedido("Duda", true)], ..transmitindo() });
+    let mut h = janela([1120.0, 720.0], a);
+    clicar(&mut h, "Não deixar: Duda");
+    assert!(matches!(rx.try_iter().last(), Some(Evento::Decidir(i, false)) if i == "Duda"));
+    clicar(&mut h, "Deixar sempre: Caio");
+    let v: Vec<Evento> = rx.try_iter().collect();
+    assert!(matches!(&v[..], [Evento::Decidir(i, true), Evento::Pessoas(p, _)] if i == "Caio" && p[0].chave == "caio"));
+    assert!(h.query_by_label("Deixar: Caio").is_none());
+}
+
+#[test]
+fn quem_comeca_a_assistir_se_tira_na_hora() {
+    let (a, rx) = app(transmitindo());
+    let mut h = janela([1120.0, 720.0], a);
+    let leo = Pessoa { id: "l".into(), nome: "Leo".into(), assistindo: true, ..Default::default() };
+    h.state().painel.lock().unwrap().pessoas = vec![leo];
+    h.run_steps(4);
+    clicar(&mut h, "Não deixar Leo assistir");
+    assert!(rx.try_iter().any(|e| matches!(e, Evento::TirarDaPlateia(i) if i == "l")));
+    assert!(h.query_by_label("Não deixar Leo assistir").is_none());
+}
+
+#[test]
+fn ajustes_dizem_quem_ve_e_quem_esta_nas_listas() {
+    use crate::pessoas::{Conhecida, QuemVe, Relacao};
+    let (mut a, rx) = app(Painel::default());
+    a.pagina = Pagina::Ajustes;
+    a.cfg.pessoas = vec![Conhecida { chave: "z".into(), nome: "Zeca".into(), relacao: Relacao::Bloqueada }];
+    let mut h = janela([1120.0, 2400.0], a);
+    h.get_by_label("Só amigos").click();
+    h.run_steps(4);
+    assert!(rx.try_iter().any(|e| matches!(e, Evento::Pessoas(_, QuemVe::Amigos))));
+    clicar(&mut h, "Desbloquear Zeca");
+    assert!(h.state().cfg.pessoas.is_empty());
+    clicar(&mut h, "Criar nova identidade");
+    assert!(rx.try_iter().all(|e| matches!(e, Evento::Pessoas(..))), "ainda pergunta");
+    h.get_all_by_role_and_label(Button, "Criar nova identidade").last().unwrap().click();
+    h.run_steps(4);
+    assert!(rx.try_iter().any(|e| matches!(e, Evento::Identidade(_))));
+}
+
+#[test]
+fn sala_se_fecha_e_segue_o_codigo_novo() {
+    let (mut a, rx) = app(Painel { eu: "e".repeat(32), ..Default::default() });
+    let s = a.cfg.criar_sala("Filmes", "");
+    a.pagina = Pagina::Salas;
+    let mut h = janela([1120.0, 900.0], a);
+    clicar(&mut h, "Mudar a sala Filmes");
+    h.get_by_role_and_label(CheckBox, "Só entra quem eu aprovar").click();
+    h.run_steps(4);
+    clicar(&mut h, "Salvar");
+    let g = h.state().cfg.sala(&s).unwrap().clone();
+    assert!(g.regras.fechada && g.regras.v > 0 && g.dono == "e".repeat(32));
+    // Nela, quem muda as regras é a sala; e o código novo leva todos junto.
+    {
+        let p = h.state().painel.clone();
+        let mut p = p.lock().unwrap();
+        p.sala = Some(crate::sala::Onde { segredo: s.clone(), minha: true, dono: g.dono.clone(), regras: g.regras.clone(), ..Default::default() });
+        p.codigo_novo = Some("k7m2p-9xq4t".into());
+    }
+    h.run_steps(4);
+    assert!(entrou(&rx).is_some_and(|d| d.segredo == "k7m2p-9xq4t" && d.regras.fechada && d.minha));
+    assert!(h.state().cfg.sala(&s).is_none() && h.state().pagina == Pagina::Salas);
+}
+
+#[test]
+fn de_fora_da_sala_fechada_so_se_espera() {
+    let (a, _rx) = app(Painel { sinal_ok: true, sala: na_do_amigo().map(|o| crate::sala::Onde { do_lado_de_fora: true, ..o }), ..Default::default() });
+    let h = janela([1120.0, 720.0], a);
+    h.get_by_label("Esperando aprovação");
+}
+
 /// Gera imagens da interface sem abrir janela: ARQ_IMAGENS=/pasta cargo test
 #[test]
 fn imagens() {
@@ -1150,6 +1262,12 @@ fn imagens() {
         ("salas-com-cara", visita.clone(), Salas, false, [1120.0, 900.0]),
         ("menu-sala-minha", visita.clone(), Salas, false, [1120.0, 900.0]),
         ("perfil-da-sala", visita.clone(), Sala, false, g),
+        ("pedidos", Painel { pedidos: vec![crate::sala::Pedido { id: "e".into(), nome: "Edu".into(), pessoa: "e".into(), ..Default::default() }, crate::sala::Pedido { id: "f".into(), nome: "Fernanda".into(), entrar: true, ..Default::default() }], ..ao_vivo.clone() }, Sala, false, g),
+        ("p-pedidos", Painel { pedidos: vec![crate::sala::Pedido { id: "e".into(), nome: "Edu".into(), pessoa: "e".into(), ..Default::default() }], ..ao_vivo.clone() }, Sala, false, p),
+        ("chegou", ao_vivo.clone(), Sala, false, g),
+        ("fora", Painel { sala: na_do_amigo().map(|o| crate::sala::Onde { do_lado_de_fora: true, ..o }), ..parado.clone() }, Sala, false, g),
+        ("menu-pessoa", conhecidos(), Sala, false, g),
+        ("codigo-de-seguranca", conhecidos(), Sala, false, g),
         ("jogo", Painel { pessoas: gente.clone(), ..parado.clone() }, Sala, false, g),
         ("p-jogo", parado.clone(), Sala, false, p),
         ("tema-azul", ao_vivo.clone(), Ajustes, false, [1120.0, 1000.0]),
@@ -1207,8 +1325,8 @@ fn imagens() {
                 a.painel.lock().unwrap().sala = None;
                 a.cfg.salas.clear();
             }
-            "editar" => a.edicao = Some(salas::Edicao { segredo: "y".into(), nome: "Jogatina de sexta".into(), senha: "abacaxi".into(), certeza: None }),
-            "salas" => a.edicao = Some(salas::Edicao { segredo: SALA.into(), nome: String::new(), senha: String::new(), certeza: Some(salas::Certeza::Apagar) }),
+            "editar" => a.edicao = Some(salas::Edicao { segredo: "y".into(), nome: "Jogatina de sexta".into(), senha: "abacaxi".into(), fechada: true, certeza: None }),
+            "salas" => a.edicao = Some(salas::Edicao { segredo: SALA.into(), nome: String::new(), senha: String::new(), fechada: false, certeza: Some(salas::Certeza::Apagar) }),
             "pede-senha" => a.convite = Some(salas::Convite { link: LINK.into(), senha: String::new(), falta_senha: true }),
             _ => {}
         }
@@ -1282,8 +1400,15 @@ fn imagens() {
         if nome.ends_with("rabisco") && !nome.contains("controles") {
             h.state_mut().caneta.em = Some("Bia".into());
         }
-        if nome.starts_with("menu") {
+        if nome.starts_with("menu") && nome != "menu-pessoa" {
             botao_direito(&mut h, egui::pos2(700.0, match nome { "menu" => 250.0, "menu-sala-minha" => 395.0, _ => 520.0 }));
+        }
+        if nome == "menu-pessoa" {
+            let onde = h.get_by_label("Ana").rect().center();
+            botao_direito(&mut h, onde);
+        }
+        if nome == "codigo-de-seguranca" {
+            h.state_mut().conversa = Some(gente::Conversa::Codigo { nome: "Ana".into(), codigo: crate::identidade::codigo_de_seguranca("a", "b") });
         }
         h.run_steps(12);
         h.render().unwrap().save(std::path::Path::new(&pasta).join(format!("{nome}.png"))).unwrap();
