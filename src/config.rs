@@ -1,6 +1,6 @@
 use crate::{
     identidade::e_pessoa,
-    pessoas::{Conhecida, QuemVe, Regras},
+    pessoas::{Conhecida, QuemVe, Regras, Volume},
     ui::arranjo::{Livre, Modo},
 };
 use anyhow::Result;
@@ -93,6 +93,8 @@ pub struct Config {
     /// Amigos e bloqueados.
     pub pessoas: Vec<Conhecida>,
     pub quem_ve: QuemVe,
+    /// De cada transmissão de cada pessoa.
+    pub volumes: Vec<Volume>,
     /// As salas que a pessoa criou e as em que já entrou, na ordem da lista.
     pub salas: Vec<Guardada>,
     /// Até a 1.2 só as últimas seis de amigos ficavam guardadas.
@@ -252,6 +254,7 @@ impl Default for Config {
             discord_entrar: true,
             pessoas: vec![],
             quem_ve: QuemVe::default(),
+            volumes: vec![],
             salas: vec![],
             recentes: vec![],
         }

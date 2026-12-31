@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<!-- Só o script desta página roda. O teste `pagina_so_roda_o_proprio_script` diz o hash novo quando ele muda. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1zo17NSQo6Ufu0ufTjm6hU8oWLx9m5kpOCgFm+KUWuE='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
+<!-- Só rodam o script desta página e os dois de qr/, sem mudar um byte. O teste `pagina_so_roda_o_proprio_script` diz o hash novo quando ele muda. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-L50FnwC4rRUr85pL4P5Lu5NiW9fgmXYuxFm+jAJHmrI=' 'sha256-vEDIoVGWI2sjFNsIVvcsoLSZgM1UE7jIUqc0n1/uCFk=' 'sha256-eeyG+ChWAFsciHkFz8z8++w4Icphx/1alS+qX3ePeRw='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
 <title>cyberspace.</title>
 <meta name="theme-color" content="#702090">
 <meta name="description" content="Entre na sala e assista ao vivo pelo navegador, sem instalar nada.">
@@ -44,6 +44,7 @@ button:focus-visible{outline:0;box-shadow:inset 0 0 0 3px currentColor}
 h1{font-size:clamp(2.1rem,5vw,4.1rem);line-height:1.04;letter-spacing:-.025em;margin:0;text-wrap:balance}
 #detalhe{color:var(--cinza);margin:.8rem 0 1.4rem;max-width:42ch}
 #ponte{color:var(--cinza);margin:1rem 0 0}#ponte a,#baixar p a{color:var(--lilas);font-weight:700}
+#ponte.grande{margin-top:1.4rem}#ponte.grande a:first-child{display:block;width:max-content;margin:.5rem 0 .9rem;background:var(--roxo);color:var(--sobre);padding:.8rem 1.6rem;text-decoration:none;clip-path:var(--corte)}
 #baixar p{color:var(--cinza);margin:1rem 0 0;max-width:42ch}#baixar p a{margin-right:.8rem}
 .botao{display:inline-block;background:var(--roxo);color:var(--sobre);padding:.8rem 1.6rem;font-weight:700;text-decoration:none;clip-path:var(--corte)}.botao:hover{background:var(--vivo)}.botao:focus-visible{outline:0;box-shadow:inset 0 0 0 3px currentColor}
 form{display:flex;gap:.6rem;flex-wrap:wrap}
@@ -143,6 +144,8 @@ input[type=range]{width:7rem;accent-color:var(--lilas)}
 #novidade{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;padding:.8rem 1rem;background:var(--grafite);border-radius:6px}#novidade span{flex:1 1 12rem}#novidade a,#novidade button{padding:.5rem .9rem;font-size:.95rem}
 dialog section{margin-top:1.4rem;padding-top:1.1rem;border-top:1px solid var(--grafite)}dialog h3{margin:0 0 .3rem;font-size:1.05rem}
 dialog .campo{width:100%;margin:.35rem 0}
+#leitor video{aspect-ratio:1;height:auto;object-fit:cover;background:#000;border-radius:6px}
+#convite canvas{display:block;margin:0 auto;border-radius:6px;image-rendering:pixelated}#convite canvas[hidden]{display:none}
 .chave{display:flex;align-items:center;gap:1rem;margin:.9rem 0;cursor:pointer}.chave span{flex:1}.chave small{display:block;color:var(--cinza)}
 .chave input:not([type=range]){flex:none;appearance:none;width:3.1rem;height:1.8rem;padding:0;border:0;border-radius:1rem;background:#4a4256;position:relative;cursor:pointer}
 .chave input::after{content:'';position:absolute;top:.2rem;left:.2rem;width:1.4rem;height:1.4rem;border-radius:50%;background:#fff;transition:transform .15s}
@@ -167,6 +170,8 @@ dialog .campo{width:100%;margin:.35rem 0}
 #mais .lista button{width:auto;padding:.35rem .9rem}#mais .lista span{flex-direction:row;gap:.5rem;white-space:nowrap}
 #som{position:absolute;z-index:3;top:50%;left:50%;transform:translate(-50%,-50%);font-size:1.15rem;padding:.9rem 1.8rem}
 @media(max-width:720px),(max-aspect-ratio:1/1){
+  #mais{flex-direction:column;align-items:stretch;gap:.35rem;overflow:visible}#mais>span{color:var(--cinza);font-size:.95rem}#mais .lista{overflow-x:auto}#mais .lista button{flex:none;max-width:100%}
+  #tela>#sair{flex-wrap:nowrap}#tela>#sair button{flex:1 1 auto;padding:.75rem .6rem;white-space:nowrap}
   #mago{right:-14vw;bottom:auto;top:4.2rem;height:min(48vh,92vw)}
   #fala{margin-top:auto;padding-bottom:1.6rem}
 }
@@ -188,7 +193,7 @@ dialog .campo{width:100%;margin:.35rem 0}
       <h2>Entrar com um código</h2>
       <input id="codigo" maxlength="2000" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Código ou link da sala" aria-label="Código ou link da sala">
       <p id="codigoruim" role="alert" hidden>Não reconheci esse código ou link. O código tem 10 letras e números, como k7m2p-9xq4t.</p>
-      <button>Entrar</button>
+      <div class="linha"><button>Entrar</button><button type="button" id="lerqr" class="outro">Ler código QR</button></div>
     </form>
     <form id="criar">
       <h2>Criar uma sala</h2>
@@ -272,6 +277,18 @@ dialog .campo{width:100%;margin:.35rem 0}
   <h2 id="turmatitulo">Na sala</h2>
   <div id="turmalista"></div>
   <div class="linha"><button id="turmapronto">Pronto</button><button id="turmaconvidar" class="outro">Convidar</button></div>
+</dialog>
+<dialog id="leitor" aria-labelledby="leitortitulo">
+  <h2 id="leitortitulo">Ler código QR</h2>
+  <video playsinline muted></video>
+  <p role="status"></p>
+  <div class="linha"><button id="leitornao" class="outro">Cancelar</button></div>
+</dialog>
+<dialog id="convite" aria-labelledby="convitetitulo">
+  <h2 id="convitetitulo"></h2>
+  <canvas role="img" aria-label="Código QR com o link da sala"></canvas>
+  <p id="convitetexto"></p>
+  <div class="linha"><button id="convitemandar">Mandar o link</button><button id="convitecopiar" class="outro">Copiar o link</button><button id="convitepronto" class="outro">Pronto</button></div>
 </dialog>
 <dialog id="mudarsala" aria-labelledby="mudartitulo">
   <h2 id="mudartitulo"></h2>
@@ -922,12 +939,25 @@ class Lousa {
 addEventListener('keydown', k => { if (k.key === 'Escape') for (const f of fontes.values()) if (f.lousa.usando) f.lousa.usar(false); });
 const primeiro = Math.floor(Math.random() * 1e9);
 
+/* O volume de cada transmissão de cada pessoa, como `volume_guardado` em src/pessoas.rs.
+   Numa que nunca ouvimos, começa no último que demos a ela, por qualquer nome que a reconheça. */
+const deQuem = f => chaveDe(f.pessoa, f.copia) || f.quem;
+function guardarVolume(f) {
+  const c = deQuem(f), app = f.app || '', v = +f.faixa.value;
+  guardado('volumes', JSON.stringify([{c, app, v}, ...lido('volumes').filter(x => x.c !== c || x.app !== app)].slice(0, 300)));
+  guardado('volume:' + f.quem, v);
+}
+function volumeGuardado(f, chegando) {
+  const dela = lido('volumes').filter(x => x.c === deQuem(f));
+  return (dela.find(x => x.app === f.app) || (chegando ? dela[0] : null))?.v ?? (chegando ? guardado('volume:' + f.quem) : undefined);
+}
+
 class Fonte {
   constructor(id) {
     Object.assign(this, {id, quem: '', av: '', cor: '', vendo: [], app: null, quero: undefined, visto: 0, chegada: performance.now(), andou: 0, pc: null, sessao: 0, espera: [], ice: [], som: null, mudo: false, medida: null, nivel: {media: 0, ouvido: 0, ganho: 0}, antes: {}, demoras: [], voltas: [], captura: null, latencia: null, tentativas: 0, falhou: false, pedido: Date.now()});
     const e = this.el = document.importNode($('molde').content.firstElementChild, true), q = c => e.querySelector(c);
     this.v = q('video'); this.faixa = q('input');
-    this.faixa.oninput = () => { this.mudo = false; this.aplicarVolume(); guardado('volume:' + this.quem, this.faixa.value); };
+    this.faixa.oninput = () => { this.mudo = false; this.aplicarVolume(); guardarVolume(this); };
     q('.controle').ondblclick = () => { this.faixa.value = 100; this.faixa.oninput(); };
     q('.mudo').onclick = () => { this.mudo = !this.mudo; this.aplicarVolume(); };
     q('.nivelar').onclick = () => { mudarNivelar(!nivelando); };
@@ -943,9 +973,10 @@ class Fonte {
   chegou(m) {
     this.visto = Date.now();
     if (m.t !== 'sala') return;
-    if (this.quem !== (m.quem || '')) { this.quem = m.quem || ''; this.faixa.value = guardado('volume:' + this.quem) || 100; this.aplicarVolume(); }
+    this.quem = m.quem || '';
     if (!this.app) this.pedido = Date.now();
-    this.app = m.no_ar || null;
+    const antes = this.app; this.app = m.no_ar || null;
+    if (this.app && this.app !== antes) { this.faixa.value = volumeGuardado(this, !antes) ?? this.faixa.value; this.aplicarVolume(); }
     this.av = umHash(m.av); this.cor = umaCor(m.cor); this.vendo = umaPlateia(m.vendo);
     this.el.querySelector('.pausada').hidden = !m.pausa; this.lousa.permitir(this.app ? m.rab : null);
     this.stun = m.stun; if (!m['#']) this.turn = m.turn;
@@ -1641,7 +1672,7 @@ const camera = {
 };
 /* ---- O app do Android: salas guardadas, pessoas, avisos e ajustes, como no computador ---- */
 /* A última versão em que o app, e não só esta página, mudou. */
-const APK_ATUAL = '2.1.0', versaoDoApp = /cyberstand-android\/([\d.]+)/.exec(navigator.userAgent)?.[1] || '';
+const APK_ATUAL = '2.1.1', versaoDoApp = /cyberstand-android\/([\d.]+)/.exec(navigator.userAgent)?.[1] || '';
 const maisNova = (a, b) => { const [x, y] = [a, b].map(v => v.split('.').map(Number)); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
 const lido = k => { try { const v = JSON.parse(guardado(k)); return Array.isArray(v) ? v : []; } catch { return []; } };
 const ajuste = k => k === 'nivelar' ? nivelando : guardado('ajuste:' + k) !== 'nao';
@@ -1717,7 +1748,71 @@ async function copiar(t, dito) {
   torrada(dito);
 }
 function torrada(t) { const e = $('torrada'); (document.querySelector('dialog[open]') || document.body).append(e); e.textContent = t; e.hidden = false; clearTimeout(torrada.fim); torrada.fim = setTimeout(() => { e.hidden = true; document.body.append(e); }, 2500); }
-function convidar(g) { if (!g) return; if (ponte) ponte.compartilhar(convite(g)); else copiar(convite(g), g.senha ? 'Link copiado, sem a senha' : 'Link copiado'); }
+/* As bibliotecas do código QR só são baixadas quando se pede, e o navegador confere cada byte. */
+const LEITOR_QR = ['jsQR', 'qr/jsQR.js', 'sha256-vEDIoVGWI2sjFNsIVvcsoLSZgM1UE7jIUqc0n1/uCFk='], GERADOR_QR = ['qrcode', 'qr/qrcode.js', 'sha256-eeyG+ChWAFsciHkFz8z8++w4Icphx/1alS+qX3ePeRw='];
+const biblioteca = ([nome, src, integrity]) => window[nome] ? Promise.resolve(window[nome]) : new Promise((certo, errado) => {
+  const s = Object.assign(document.createElement('script'), {src, integrity, onload: () => certo(window[nome]), onerror: () => { s.remove(); errado(new Error('sem ' + src)); }});
+  document.head.append(s);
+});
+/* O link num código QR, para outro celular ler, e as outras maneiras de mandá-lo. */
+async function convidar(g) {
+  if (!g) return;
+  const link = convite(g), d = $('convite'), q = d.querySelector('canvas'), aqui = convidar.vez = {};
+  if ($('turma').open) $('turma').close();
+  $('convitetitulo').textContent = 'Convidar para ' + (g.segredo === segredo && nomeSala || salas.titulo(g));
+  $('convitetexto').textContent = 'Desenhando o código'; q.hidden = true; $('convitemandar').hidden = !ponte;
+  $('convitemandar').onclick = () => ponte.compartilhar(link);
+  $('convitecopiar').onclick = () => copiar(link, g.senha ? 'Link copiado, sem a senha' : 'Link copiado');
+  if (!d.open) d.showModal();
+  const senhaAParte = g.senha ? ' A senha não vai junto: diga à parte.' : '';
+  try {
+    const c = (await biblioteca(GERADOR_QR))(0, 'M'); c.addData(link); c.make();
+    if (convidar.vez !== aqui) return;
+    // Quatro quadradinhos de margem branca, sem os quais muitos leitores não o acham.
+    const n = c.getModuleCount(), lado = n + 8, k = 8, t = q.getContext('2d');
+    q.width = q.height = lado * k; t.fillStyle = '#fff'; t.fillRect(0, 0, q.width, q.height); t.fillStyle = '#000';
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (c.isDark(y, x)) t.fillRect((x + 4) * k, (y + 4) * k, k, k);
+    const cabe = Math.min(innerWidth - 80, innerHeight - 330, 320) * devicePixelRatio;
+    q.style.width = Math.max(2, Math.floor(cabe / lado)) * lado / devicePixelRatio + 'px'; q.hidden = false;
+    $('convitetexto').textContent = 'Leia com a câmera de outro celular ou com "Ler código QR", no app.' + senhaAParte;
+  } catch { if (convidar.vez === aqui) $('convitetexto').textContent = 'Não consegui desenhar o código. O link leva à mesma sala.' + senhaAParte; }
+}
+/* Um código QR qualquer só serve se for o link de uma sala, e não dez letras soltas. */
+const lerQr = t => /#|:\/\/sala\//.test(t) ? lerConvite(t) : '';
+const leitor = {
+  midia: null, vez: null,
+  dizer(t) { $('leitor').querySelector('p').textContent = t; },
+  async abrir() {
+    const v = $('leitor').querySelector('video'), vez = this.vez = {}, fechou = () => this.vez !== vez;
+    this.dizer('Abrindo a câmera'); $('leitor').showModal();
+    let ler;
+    try { ler = await biblioteca(LEITOR_QR); } catch { if (!fechou()) this.dizer('Não consegui baixar o leitor. Confira a internet e tente de novo.'); return; }
+    if (fechou()) return;
+    let midia;
+    try { midia = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment', width: {ideal: 1280}, height: {ideal: 720}}}); }
+    catch (e) { if (!fechou()) this.dizer(e.name === 'NotAllowedError' ? 'Sem permissão para usar a câmera. Libere-a para o cyberspace. nos ajustes do celular.' : 'Não consegui abrir a câmera. Veja se outro app a está usando.'); return; }
+    if (fechou()) { midia.getTracks().forEach(t => t.stop()); return; }
+    this.midia = midia; v.srcObject = midia; v.play().catch(() => {});
+    this.dizer('Aponte para o código QR da sala.');
+    const q = document.createElement('canvas'), t = q.getContext('2d', {willReadFrequently: true});
+    while (!fechou()) {
+      await new Promise(r => setTimeout(r, 120));
+      if (fechou() || v.readyState < 2 || !v.videoWidth) continue;
+      // Só o quadrado que aparece na tela, em tamanho que o celular lê depressa.
+      const l = Math.min(v.videoWidth, v.videoHeight), n = q.width = q.height = Math.min(l, 640);
+      t.drawImage(v, (v.videoWidth - l) / 2, (v.videoHeight - l) / 2, l, l, 0, 0, n, n);
+      const achado = ler(t.getImageData(0, 0, n, n).data, n, n, {inversionAttempts: 'attemptBoth'});
+      if (!achado?.data) continue;
+      const c = lerQr(achado.data);
+      if (c) { $('leitor').close(); irPara(c); return; }
+      this.dizer('Este código QR não é de uma sala.');
+    }
+  },
+  fechar() { this.vez = null; this.midia?.getTracks().forEach(t => t.stop()); this.midia = null; $('leitor').querySelector('video').srcObject = null; },
+};
+$('lerqr').hidden = !navigator.mediaDevices?.getUserMedia; $('lerqr').onclick = () => leitor.abrir();
+$('leitor').onclose = () => leitor.fechar(); $('leitornao').onclick = () => $('leitor').close(); $('convitepronto').onclick = () => $('convite').close();
+document.addEventListener('visibilitychange', () => { if (document.hidden && leitor.midia) $('leitor').close(); });
 function mostrarLar() {
   document.body.classList.add('nolar'); $('lar').hidden = $('abrirAjustes').hidden = false;
   $('novidade').hidden = !haNova() || guardado('dispensada') === APK_ATUAL;
@@ -1747,7 +1842,7 @@ function listarSalas() {
 }
 const opcoesDaSala = g => [
   g.segredo !== segredo && ['Entrar', () => irPara(salas.endereco(g))],
-  ponte && ['Convidar', () => convidar(g)],
+  ['Convidar', () => convidar(g)],
   [g.senha ? 'Copiar o link, sem a senha' : 'Copiar o link', () => copiar(convite(g), 'Link copiado')],
   ['Copiar só o código', () => copiar(g.segredo, 'Código copiado')],
   g.minha && ['Mudar nome ou senha', () => mudarSala(g)],
@@ -2039,7 +2134,7 @@ else if (!crypto.subtle) { $('entrar').hidden = true; dizer('Página sem HTTPS',
 // Onde não há app, ou dentro do próprio, não há o que oferecer.
 else if (sistema && !noAndroid) {
   linkDoApp($('baixarja'), sistema).textContent = 'Baixar para ' + sistema;
-  $('ponte').hidden = false; $('noapp').href = doApp;
+  $('ponte').hidden = false; $('noapp').href = doApp; $('ponte').classList.toggle('grande', sistema === 'Android');
   $('noapp').onclick = e => { e.preventDefault(); abrirNoApp(); };
   // Quem vem do Discord vai para o app, se tiver.
   if (!celular && new URLSearchParams(location.search).has('app')) abrirNoApp();

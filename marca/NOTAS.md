@@ -8,9 +8,16 @@
 
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
-**Novidades da 2.1: o app do Android**
+**Novidades da 2.1.1**
 
-No Android, baixe de novo; daqui em diante ele mesmo avisa quando sair outra versão. No Windows e no Linux nada muda.
+No Android, baixe de novo: o próprio app avisa.
+
+- **Convites abrem no app do Android**, e não mais no navegador. Se algum app insistir em abrir a página, ela traz um botão "Abrir no app".
+- **Entrar por código QR:** no celular, "Ler código QR" na lista de salas. Quem convida mostra o código no computador (na sala vazia ou com o botão direito nela) ou em "Convidar", no celular. A senha da sala nunca vai nele.
+- **O volume fica guardado** para cada transmissão de cada pessoa, no computador, no celular e no navegador. Um jogo novo começa no último volume que você deu àquela pessoa.
+- No celular, "Também na sala" fica em cima dos nomes, que ganham a largura toda.
+
+**Da 2.1: o app do Android**
 
 - **Suas salas ficam guardadas:** o app abre numa lista, e um toque entra, sem perguntar nome nem senha de novo. Dá para entrar por código ou link, criar uma sala com nome e senha, convidar e sair dela.
 - **Janela flutuante:** ao sair do app, o que você assiste continua numa janelinha.

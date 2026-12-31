@@ -44,6 +44,8 @@ enum Pedido {
     Ir(String),
     Sair,
     Copiar(String),
+    /// O link num código QR.
+    Qr(String),
     /// Mudar a foto e a cor.
     Cara(String),
     /// Abre a edição na página das salas, venha de onde vier.
@@ -290,6 +292,9 @@ impl App {
             if opcao_do_menu(ui, Icone::Link, if g.senha.is_empty() { "Copiar o link" } else { "Copiar o link, sem a senha" }) {
                 pedido = Some(Pedido::Copiar(self.cfg.link_de(self.porta, &g.segredo)));
             }
+            if opcao_do_menu(ui, Icone::Qr, "Mostrar código QR") {
+                pedido = Some(Pedido::Qr(g.segredo.clone()));
+            }
             if opcao_do_menu(ui, Icone::Chave, "Copiar só o código") {
                 pedido = Some(Pedido::Copiar(g.segredo.clone()));
             }
@@ -313,6 +318,7 @@ impl App {
     fn atender(&mut self, ctx: &egui::Context, pedido: Option<Pedido>) {
         match pedido {
             Some(Pedido::Copiar(t)) => ctx.copy_text(t),
+            Some(Pedido::Qr(s)) => self.mostrar_qr(&s),
             Some(Pedido::Cara(s)) => self.perfil = Some(Perfil::da_sala(s)),
             Some(Pedido::Abrir(e)) => {
                 self.edicao = Some(e);

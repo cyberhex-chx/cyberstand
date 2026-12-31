@@ -17,6 +17,8 @@ pub(super) enum Conversa {
     Codigo { nome: String, codigo: String },
     Expulsar { id: String, nome: String },
     NovaIdentidade,
+    /// O link da sala, que o celular lê.
+    Qr { sala: String, link: String, senha: bool },
 }
 
 /// Quem acabou de começar a nos assistir.
@@ -28,6 +30,39 @@ pub(super) struct Chegadas {
 
 const NOVIDADE: Duration = Duration::from_secs(8);
 const CARTOES: usize = 3;
+
+/// Quadradinhos de tamanho igual, alinhados ao pixel, com a margem branca que os leitores pedem.
+fn desenhar_qr(ui: &mut Ui, link: &str) {
+    let Ok(q) = qrcodegen::QrCode::encode_text(link, qrcodegen::QrCodeEcc::Medium) else {
+        paragrafo(ui, "O link é comprido demais para um código QR. Copie-o e mande por mensagem.");
+        return;
+    };
+    let (n, escala) = (q.size() + 8, ui.ctx().pixels_per_point());
+    // O resto da janelinha, com título, texto e botão, ocupa uns 230.
+    let cabe = ui.available_width().min(ui.ctx().content_rect().height() - 230.0).clamp(120.0, 340.0);
+    let k = (cabe * escala / n as f32).floor().max(1.0) / escala;
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), n as f32 * k), egui::Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Código QR com o link da sala"));
+    let no_pixel = |v: f32| (v * escala).round() / escala;
+    let canto = egui::pos2(no_pixel(r.center().x - n as f32 * k / 2.0), no_pixel(r.top()));
+    let p = ui.painter();
+    p.rect_filled(egui::Rect::from_min_size(canto, vec2(n as f32 * k, n as f32 * k)), 0, egui::Color32::WHITE);
+    let ponto = |x: i32, y: i32| canto + vec2((x + 4) as f32 * k, (y + 4) as f32 * k);
+    for y in 0..q.size() {
+        // Cada fileira de vizinhos vai inteira, para não haver emendas claras.
+        let mut x = 0;
+        while x < q.size() {
+            let de = x;
+            while x < q.size() && q.get_module(x, y) {
+                x += 1;
+            }
+            if x > de {
+                p.rect_filled(egui::Rect::from_min_max(ponto(de, y), ponto(x, y + 1)), 0, egui::Color32::BLACK);
+            }
+            x += 1;
+        }
+    }
+}
 
 impl App {
     fn mudar_relacao(&mut self, chave: &str, nome: &str, r: Option<Relacao>) {
@@ -75,6 +110,12 @@ impl App {
         }
     }
 
+    pub(super) fn mostrar_qr(&mut self, segredo: &str) {
+        let g = self.cfg.sala(segredo);
+        let (sala, senha) = g.map_or_else(|| ("a sala".into(), false), |g| (g.titulo(), !g.senha.is_empty()));
+        self.conversa = Some(Conversa::Qr { sala, senha, link: self.cfg.link_de(self.porta, segredo) });
+    }
+
     pub(super) fn conversar(&mut self, ui: &mut Ui, p: &Painel) {
         let Some(c) = self.conversa.take() else { return };
         let moldura = Frame::new().fill(CARVAO).stroke(Stroke::new(1.0, GRAFITE)).corner_radius(10).inner_margin(Margin::same(20));
@@ -84,11 +125,15 @@ impl App {
             let (titulo, texto, botao) = match &c {
                 Conversa::Codigo { nome, .. } => ("Código de segurança".into(), format!("Compare por voz com {nome}. Se os números forem iguais nos dois lados, é quem você pensa. Eles mudam se um de vocês trocar de identidade ou de aparelho."), ""),
                 Conversa::Expulsar { nome, .. } => (format!("Tirar {nome} da sala?"), "A sala ganha um código novo, contado em particular a quem fica. Quem não está aqui agora, ou usa a versão 1.5, vai precisar do link novo. Os antigos param de funcionar.".into(), "Tirar da sala"),
+                Conversa::Qr { sala, senha, .. } => (format!("Entrar em {sala}"), format!("Leia com a câmera do celular ou, no app do Android, em \"Ler código QR\".{}", if *senha { " A senha não vai junto: diga à parte." } else { "" }), ""),
                 Conversa::NovaIdentidade => ("Criar nova identidade?".into(), "Para todos, você passa a ser outra pessoa: some das listas de amigos e das salas em que foi aprovado. Nas salas que você criou, o app dos amigos deixa de aceitar mudanças suas de nome, foto e regras, até eles entrarem por um link novo. Não tem volta.".into(), "Criar nova identidade"),
             };
             ui.add(egui::Label::new(forte(titulo, 19.0)).wrap());
             if let Conversa::Codigo { codigo, .. } = &c {
                 ui.add(egui::Label::new(forte(codigo, 22.0)).wrap());
+            }
+            if let Conversa::Qr { link, .. } = &c {
+                desenhar_qr(ui, link);
             }
             paragrafo(ui, texto);
             ui.add_space(6.0);

@@ -21,7 +21,7 @@ use crate::{
     discord,
     mesa::Mesa,
     palco::{self, Pintor},
-    pessoas::{relacao, Relacao},
+    pessoas::{guardar_volume, relacao, Relacao},
     plataforma::{Janela, Qualidade},
     retrato::{Cor, Retrato},
     sala::{Evento, Painel, Pessoa, Sala, Transmissao, MINHA},
@@ -1187,6 +1187,9 @@ impl App {
             if secundario(ui, Some(icone), nome).clicked() {
                 self.copiar_link(ui, &sala.segredo);
             }
+            if secundario(ui, Some(Icone::Qr), "Mostrar código QR").on_hover_text("Para entrar pelo celular").clicked() {
+                self.mostrar_qr(&sala.segredo);
+            }
         });
     }
 
@@ -1464,7 +1467,13 @@ impl App {
             v = 100.0;
         }
         if s.changed() || s.double_clicked() {
-            let _ = self.tx.send(Evento::Volume(t.id.clone(), v as f64 / 100.0));
+            let v = v as f64 / 100.0;
+            guardar_volume(&mut self.cfg.volumes, &t.chave, &t.app, v);
+            let _ = self.tx.send(Evento::Volume(t.id.clone(), v));
+        }
+        // Arrastando, só grava ao soltar.
+        if s.drag_stopped() || ((s.changed() || s.double_clicked()) && !s.dragged()) {
+            self.salvar();
         }
     }
 

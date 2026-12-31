@@ -23,7 +23,7 @@ use crate::{
     riscos::Lousa,
     espectador::{Espectador, Medicao},
     identidade::{conferir_regra, Identidade, Par, Sessao, PESSOA},
-    pessoas::{chave_de, relacao, Conhecida, QuemVe, Regras, Relacao},
+    pessoas::{chave_de, guardar_volume, relacao, volume_guardado, Conhecida, QuemVe, Regras, Relacao},
     plataforma::{self, Janela, Qualidade},
     sinal::{copia_na_sala, sala_de, Direcao, Sinal},
 };
@@ -148,6 +148,8 @@ pub struct Transmissao {
     pub imagem: Option<Arc<Imagem>>,
     pub medidor: Option<Arc<Medidor>>,
     pub volume: f64,
+    /// Como se guarda quem transmite; veja `chave_de`.
+    pub chave: String,
     pub mudo: bool,
     pub problema: Option<String>,
     /// Quantas vezes já se tentou conectar, enquanto não conecta.
@@ -946,6 +948,7 @@ impl Motor {
             Evento::Volume(de, v) => {
                 if let Some(o) = self.outros.get_mut(&de) {
                     o.volume = v.clamp(0.0, 3.0);
+                    guardar_volume(&mut self.cfg.volumes, &chave_de(&o.pessoa, &o.copia), o.no_ar.as_deref().unwrap_or_default(), o.volume);
                     o.mudo = false;
                     if let Some(r) = &o.recepcao {
                         r.volume(o.ganho());
@@ -2075,7 +2078,15 @@ impl Motor {
                 o.rosto = Rosto::da_sala(&v);
                 o.cara = Rosto::da_sala(&v["cara"]).avatar;
                 o.pausada = v["pausa"].as_bool().unwrap_or(false);
-                o.no_ar = v["no_ar"].as_str().map(|_| limpo(&v["no_ar"], 60));
+                let antes = std::mem::replace(&mut o.no_ar, v["no_ar"].as_str().map(|_| limpo(&v["no_ar"], 60)));
+                if let Some(app) = o.no_ar.as_deref().filter(|a| antes.as_deref() != Some(a)) {
+                    if let Some(x) = volume_guardado(&self.cfg.volumes, &chave_de(&o.pessoa, &o.copia), app, antes.is_none()) {
+                        o.volume = x;
+                        if let Some(r) = &o.recepcao {
+                            r.volume(o.ganho());
+                        }
+                    }
+                }
                 let dura = v["rab"].as_u64().filter(|_| no_ar);
                 o.rabiscavel = dura.is_some();
                 {
@@ -2290,6 +2301,7 @@ impl Motor {
                     imagem: o.recepcao.as_ref().map(|r| r.imagem.clone()),
                     medidor: o.recepcao.as_ref().map(|r| r.medidor.clone()),
                     volume: o.volume,
+                    chave: chave_de(&o.pessoa, &o.copia),
                     mudo: o.mudo,
                     problema: o.problema.clone(),
                     tentativa: o.insistencia.vezes,
@@ -2721,6 +2733,37 @@ mod testes {
         m.tratar(Evento::Parar);
         m.avisar_plateia();
         assert_eq!(tocados(), [Aviso::Encerrei]);
+    }
+
+    #[test]
+    fn cada_transmissao_de_cada_pessoa_volta_no_volume_que_demos() {
+        let (mut m, _rx) = motor();
+        let sala = |m: &mut Motor, id: &str, c: &str, app: Option<&str>| m.de_quem_transmite(json!({"t": "sala", "de": id, "quem": c, "no_ar": app, "c": c}));
+        let volume = |m: &Motor, id: &str| m.outros[id].volume;
+        sala(&mut m, "a1", "ana", Some("Elden Ring"));
+        assert_eq!(volume(&m, "a1"), 1.0);
+        m.tratar(Evento::Volume("a1".into(), 1.5));
+        // Trocar de janela para algo que nunca ouvimos não muda nada.
+        sala(&mut m, "a1", "ana", Some("Valorant"));
+        assert_eq!(volume(&m, "a1"), 1.5);
+        m.tratar(Evento::Volume("a1".into(), 0.4));
+        sala(&mut m, "a1", "ana", Some("Elden Ring"));
+        assert_eq!(volume(&m, "a1"), 1.5);
+        // Outra pessoa com o mesmo jogo tem o volume dela.
+        sala(&mut m, "b1", "bia", Some("Elden Ring"));
+        assert_eq!(volume(&m, "b1"), 1.0);
+        // Dias depois, em outra sessão: cada uma no seu, e o que é novo no último.
+        m.outros.clear();
+        sala(&mut m, "a9", "ana", None);
+        sala(&mut m, "a9", "ana", Some("Elden Ring"));
+        assert_eq!(volume(&m, "a9"), 1.5);
+        sala(&mut m, "a9", "ana", None);
+        sala(&mut m, "a9", "ana", Some("Minecraft"));
+        assert_eq!(volume(&m, "a9"), 0.4);
+        // O aviso que se repete não desfaz o que a pessoa acabou de mudar.
+        m.tratar(Evento::Volume("a9".into(), 2.0));
+        sala(&mut m, "a9", "ana", Some("Minecraft"));
+        assert_eq!(volume(&m, "a9"), 2.0);
     }
 
     #[test]

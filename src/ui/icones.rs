@@ -43,6 +43,7 @@ pub enum Icone {
     Borracha,
     Pessoa,
     Bloquear,
+    Qr,
 }
 
 pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
@@ -259,6 +260,13 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
         Icone::Bloquear => {
             arco((12.0, 12.0), 8.5, 0.0, 360.0);
             linha(&[(6.0, 6.0), (18.0, 18.0)]);
+        }
+        Icone::Qr => {
+            for (x, y) in [(3.5, 3.5), (14.0, 3.5), (3.5, 14.0)] {
+                quadro(x, y, x + 6.5, y + 6.5);
+            }
+            linha(&[(14.0, 14.0), (14.0, 17.0), (17.5, 17.0)]);
+            linha(&[(20.5, 13.5), (20.5, 20.5), (14.0, 20.5)]);
         }
         Icone::Relogio => {
             arco((12.0, 12.0), 8.5, 0.0, 360.0);

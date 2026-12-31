@@ -374,8 +374,10 @@ mod testes {
         use base64::Engine;
         let p = include_str!("../web/index.html").replace("\r\n", "\n");
         let script = p.split_once("<script>").unwrap().1.split_once("</script>").unwrap().0;
-        let hash = base64::engine::general_purpose::STANDARD.encode(<sha2::Sha256 as sha2::Digest>::digest(script));
-        assert!(p.contains(&format!("script-src 'sha256-{hash}';")), "em web/index.html, use script-src 'sha256-{hash}'");
+        let hash = |t: &[u8]| base64::engine::general_purpose::STANDARD.encode(<sha2::Sha256 as sha2::Digest>::digest(t));
+        let (h, ler, gerar) = (hash(script.as_bytes()), hash(include_bytes!("../web/qr/jsQR.js")), hash(include_bytes!("../web/qr/qrcode.js")));
+        assert!(p.contains(&format!("script-src 'sha256-{h}' 'sha256-{ler}' 'sha256-{gerar}';")), "em web/index.html, use script-src 'sha256-{h}'");
+        assert!(p.contains(&format!("'qr/jsQR.js', 'sha256-{ler}'")) && p.contains(&format!("'qr/qrcode.js', 'sha256-{gerar}'")));
         assert_eq!(p.matches("<script").count(), 1);
     }
 

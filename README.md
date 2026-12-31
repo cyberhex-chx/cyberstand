@@ -8,7 +8,7 @@ ou uma câmera. O som pode levar também outros programas, um aparelho inteiro o
 microfone (`src/mesa.rs`), e a câmera pode ir num canto (`src/canto.rs`).
 Eles assistem pelo navegador ou pelo app, por um link, e quem está no app pode
 transmitir na mesma sala. Cada um escolhe quais transmissões ver, várias ao mesmo
-tempo se quiser, com volume próprio para cada uma.
+tempo se quiser, com volume próprio para cada uma, que fica guardado.
 
 ## Usar
 
@@ -108,7 +108,8 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
   passe a ela nome de pessoa ou título de janela.
 
 - **Android** (`android/`): a página oficial numa janela própria, que abre os links
-  `cyberstand://`. As salas guardadas, as pessoas e os ajustes são da página, que só os
+  `cyberstand://` e os convites `https`: o Android confere a posse deles no `assetlinks.json` do
+  repositório `cyberhex-chx.github.io`. As salas guardadas, as pessoas e os ajustes são da página, que só os
   mostra dentro do app (`noAndroid` em `web/index.html`) e segue as regras de `src/`. O
   Java faz o que ela não alcança, por uma ponte de dois métodos (`Ponte` em
   `Principal.java`): compartilhar, a janela flutuante e o serviço que mantém o som com a
@@ -163,4 +164,6 @@ antigo, Arquibancada, mantém os ajustes e o link da sala.
 
 GPL-3.0 (`LICENSE`): use, estude, mude e repasse; quem distribuir uma versão mudada
 entrega o código dela nos mesmos termos. As bibliotecas têm as próprias licenças, que
-vão na pasta `licencas` de cada pacote. Em `terceiros/` está o que alteramos dos outros.
+vão na pasta `licencas` de cada pacote. Em `terceiros/` está o que alteramos dos outros,
+e em `web/qr/`, sem nenhuma mudança, jsQR (Apache-2.0) e qrcode-generator (MIT), que leem e
+desenham os códigos QR; a página só os baixa quando se pede e confere o hash deles.

@@ -24,6 +24,13 @@
         <data android:scheme="cyberstand" android:host="sala" />
         <data android:scheme="cyberspace" android:host="sala" />
       </intent-filter>
+      <!-- O link do convite. O Android só o traz para cá porque o assetlinks.json na raiz do site (repositório cyberhex-chx.github.io) diz que a chave deste app é a certa. -->
+      <intent-filter android:autoVerify="true">
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="https" android:host="cyberhex-chx.github.io" android:path="/cyberstand/" />
+      </intent-filter>
       <intent-filter>
         <action android:name="android.intent.action.SEND" />
         <category android:name="android.intent.category.DEFAULT" />

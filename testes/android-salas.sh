@@ -24,7 +24,10 @@ abrir
 ate 60 "lista das salas" achar 'Criar uma sala'
 ate 30 "no ar" no_ar dona.log
 sala=$(link dona.log); sala=${sala#*#}
-adb shell "am start -W -a android.intent.action.VIEW -d 'cyberspace://sala/$sala'" > /dev/null
+# O link do convite, tocado em outro app. Este .apk não tem a chave que o site reconhece: a confirmação é dada aqui.
+adb shell pm set-app-links --package $pacote 1 cyberhex-chx.github.io
+adb shell "am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://cyberhex-chx.github.io/cyberstand/#$sala'" > convite.log
+grep -q "$pacote/.Principal" convite.log
 ate 60 "página da sala" achar 'Seu nome'
 entrar
 ate 30 "pessoas na sala" achar 'Pessoas \(2\)'
@@ -80,6 +83,11 @@ ate 20 "voltar fecha a lista" nao achar 'Opções de Dona'
 achar 'Transmitir câmera' > /dev/null
 adb shell input keyevent BACK
 ate 20 "voltar sai da sala" achar 'Criar uma sala'
+adb shell pm grant $pacote android.permission.CAMERA
+ate 20 "ler código QR" tocar 'Ler código QR'
+ate 30 "câmera do leitor" achar 'Aponte para o código QR'
+adb shell input keyevent BACK
+ate 20 "voltar fecha o leitor" nao achar 'Aponte para o código QR'
 adb shell input keyevent BACK
 ate 20 "voltar sai do app" nao na_frente
 ! adb logcat -d -b crash | grep -A15 "$pacote"

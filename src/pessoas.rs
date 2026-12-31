@@ -18,6 +18,35 @@ pub struct Conhecida {
     pub relacao: Relacao,
 }
 
+/// O volume que demos a uma transmissão de alguém.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Volume {
+    /// A mesma de `Conhecida`.
+    pub chave: String,
+    pub app: String,
+    pub volume: f64,
+}
+
+/// Bem mais do que se assiste em meses; passou disso, sai o que há mais tempo não muda.
+const VOLUMES: usize = 300;
+
+/// O mais recente fica na frente.
+pub fn guardar_volume(v: &mut Vec<Volume>, chave: &str, app: &str, volume: f64) {
+    if chave.is_empty() {
+        return;
+    }
+    v.retain(|x| x.chave != chave || x.app != app);
+    v.insert(0, Volume { chave: chave.into(), app: app.into(), volume: volume.clamp(0.0, 3.0) });
+    v.truncate(VOLUMES);
+}
+
+/// Quem começa a transmitir algo que nunca ouvimos vem no último volume que demos a
+/// ela. Já uma troca de janela só muda o volume se o desse app estiver guardado.
+pub fn volume_guardado(v: &[Volume], chave: &str, app: &str, chegando: bool) -> Option<f64> {
+    let mut dela = v.iter().filter(|x| !chave.is_empty() && x.chave == chave);
+    dela.clone().find(|x| x.app == app).or_else(|| dela.next().filter(|_| chegando)).map(|x| x.volume.clamp(0.0, 3.0))
+}
+
 /// Quem pode assistir às nossas transmissões, em qualquer sala.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -91,6 +120,21 @@ pub fn guardar(v: &mut Vec<Conhecida>, chave: &str, nome: &str, r: Option<Relaca
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn volumes_guardados_nao_crescem_sem_fim() {
+        let mut v = vec![];
+        guardar_volume(&mut v, "", "Jogo", 0.5);
+        assert!(v.is_empty(), "sem saber de quem é, não há o que guardar");
+        for i in 0..VOLUMES + 5 {
+            guardar_volume(&mut v, "ana", &format!("Jogo {i}"), 9.0);
+        }
+        guardar_volume(&mut v, "ana", "Jogo 40", 0.5);
+        assert_eq!((v.len(), v[0].app.as_str()), (VOLUMES, "Jogo 40"));
+        assert_eq!(volume_guardado(&v, "ana", "Jogo 41", false), Some(3.0));
+        assert_eq!((volume_guardado(&v, "ana", "Jogo 0", false), volume_guardado(&v, "ana", "Jogo 0", true)), (None, Some(0.5)));
+        assert_eq!(volume_guardado(&v, "", "Jogo 41", true), None);
+    }
 
     #[test]
     fn regras_deixam_so_quem_foi_aprovado() {

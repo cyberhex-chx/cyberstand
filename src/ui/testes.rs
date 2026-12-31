@@ -1243,6 +1243,8 @@ fn imagens() {
         ("p-salas", visita.clone(), Salas, false, [520.0, 1100.0]),
         ("larga", parado.clone(), Sala, false, [1810.0, 1020.0]),
         ("larga-salas", parado.clone(), Salas, false, [1810.0, 1020.0]),
+        ("qr", parado.clone(), Sala, false, g),
+        ("p-qr", parado.clone(), Sala, false, p),
         ("sem-sala", parado.clone(), Salas, false, g),
         ("editar", parado.clone(), Salas, false, [1120.0, 1000.0]),
         ("pede-senha", ao_vivo.clone(), Sala, false, g),
@@ -1409,6 +1411,9 @@ fn imagens() {
         }
         if nome == "codigo-de-seguranca" {
             h.state_mut().conversa = Some(gente::Conversa::Codigo { nome: "Ana".into(), codigo: crate::identidade::codigo_de_seguranca("a", "b") });
+        }
+        if nome.ends_with("qr") {
+            h.state_mut().mostrar_qr(SALA);
         }
         h.run_steps(12);
         h.render().unwrap().save(std::path::Path::new(&pasta).join(format!("{nome}.png"))).unwrap();

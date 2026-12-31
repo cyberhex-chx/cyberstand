@@ -7,11 +7,12 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import {abrirNavegador} from './abrir-navegador.mjs';
 
 const [,, navegador, app, imagens] = process.argv;
 const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'arq-')), dorme = ms => new Promise(r => setTimeout(r, ms));
-const servidor = http.createServer((q, r) => { r.writeHead(200, {'content-type': 'text/html; charset=utf-8'}); r.end(fs.readFileSync('web/index.html')); }).listen(0, '127.0.0.1');
+const servidor = http.createServer((q, r) => { const lib = /^\/qr\/(jsQR|qrcode)\.js$/.test(q.url); r.writeHead(200, {'content-type': lib ? 'text/javascript' : 'text/html; charset=utf-8'}); r.end(fs.readFileSync(lib ? 'web' + q.url : 'web/index.html')); }).listen(0, '127.0.0.1');
 await new Promise(r => servidor.on('listening', r));
 const base = `http://localhost:${servidor.address().port}/`, filhos = {}, saidas = {};
 process.on('exit', c => { Object.values(filhos).forEach(f => f.kill()); if (c) for (const [n, t] of Object.entries(saidas)) console.log(`--- ${n}\n${t.split('\n').slice(-12).join('\n').slice(0, 3000)}`); });
@@ -25,7 +26,17 @@ async function ate(oque, f, limite = 40) {
   while (!(r = await f())) { assert(Date.now() - t < limite * 1000, `passou de ${limite} s esperando: ${oque}`); await dorme(150); }
   console.log(`${oque}: ${((Date.now() - t) / 1000).toFixed(1)} s`); return r;
 }
-const api = abrirNavegador(navegador, `${pasta}/p`, ['--mute-audio', '--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+// A câmera de mentira mostra primeiro um código QR qualquer e depois o de uma sala.
+const qrcode = vm.runInNewContext(fs.readFileSync('web/qr/qrcode.js', 'utf8') + ';qrcode');
+function quadro(texto) {
+  const [l, a, k] = [320, 240, 5], c = qrcode(0, 'M'); c.addData(texto); c.make();
+  const n = c.getModuleCount(), y = Buffer.alloc(l * a, 200), x0 = (l - n * k) >> 1, y0 = (a - n * k) >> 1;
+  for (let j = 0; j < n * k; j++) for (let i = 0; i < n * k; i++) if (c.isDark(Math.floor(j / k), Math.floor(i / k))) y[(y0 + j) * l + x0 + i] = 30;
+  return Buffer.concat([Buffer.from('FRAME\n'), y, Buffer.alloc(l * a / 2, 128)]);
+}
+const [outroQr, salaQr] = ['https://outro.com/1234567890', 'https://cyberhex-chx.github.io/cyberstand/#k7m2p-9xq4t'].map(quadro);
+fs.writeFileSync(`${pasta}/camera.y4m`, Buffer.concat([Buffer.from('YUV4MPEG2 W320 H240 F10:1 Ip A1:1 C420\n'), ...Array(20).fill(outroQr), ...Array(60).fill(salaQr)]));
+const api = abrirNavegador(navegador, `${pasta}/p`, ['--mute-audio', '--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${pasta}/camera.y4m`, '--use-fake-ui-for-media-stream',
   '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows']);
 async function pagina(agente, comPonte) {
   let a;
@@ -55,7 +66,7 @@ const web = await pagina('', false);
 await web.ir(base);
 assert(await web.js(`$('lar').hidden && !$('baixar').hidden && ['paraSalas', 'convidar', 'abrirAjustes', 'pessoasja', 'meunome'].every(b => $(b).hidden) && !document.body.classList.contains('nolar')`), 'nada do app no navegador');
 
-const cel = await pagina('cyberstand-android/2.1.0', true), {js} = cel;
+const cel = await pagina('cyberstand-android/2.1.1', true), {js} = cel;
 await cel.ir(base);
 assert(await js(`!$('lar').hidden && !salas.lista.length && $('novidade').hidden && !voltar()`), 'abre nas salas, vazias, e voltar sai do app');
 await js(`$('codigo').value = 'oi'; $('porcodigo').requestSubmit()`);
@@ -70,6 +81,12 @@ await js(`$('nome').value = 'Celular'; $('entrar').requestSubmit()`);
 await ate('na sala criada', () => js(`$('titulo').textContent === 'Jogatina' && camera.linhas.some(l => l.pronto)`));
 await cel.imagem('sala-vazia');
 await js(`$('convidar').click()`);
+await ate('código QR desenhado', () => js(`!$('convite').querySelector('canvas').hidden`));
+await cel.imagem('convite');
+assert(await js(`$('convitetitulo').textContent === 'Convidar para Jogatina' && /A senha não vai junto/.test($('convitetexto').textContent)`));
+const lido = await js(`biblioteca(LEITOR_QR).then(ler => { const q = $('convite').querySelector('canvas'), d = q.getContext('2d').getImageData(0, 0, q.width, q.height); return ler(d.data, q.width, q.height)?.data; })`);
+await js(`$('convitemandar').click(); $('convitepronto').click()`);
+assert.equal(lido, await js('ditos[0]'), 'o código leva o mesmo link');
 const convite = await js('ditos[0]'), sala = convite.split('#')[1];
 assert(/^[0-9a-z]{5}-[0-9a-z]{5}&senha$/.test(sala), sala);
 assert(!convite.includes('ma'), 'a senha não vai no convite');
@@ -150,6 +167,16 @@ const daAna = base + '#' + (await ate('link da Ana', () => /https?:\S+#\S+/.exec
 
 // Voltar vai para a lista; a sala continua nela, e um toque entra.
 await cel.recarrega('voltar()');
+// Ler um código QR com a câmera. Voltar desliga a câmera.
+await js(`window.ditas = []; window.falar0 = leitor.dizer; leitor.dizer = t => { ditas.push(t); falar0.call(leitor, t); }; $('lerqr').click()`);
+await ate('câmera do leitor', () => js(`!!leitor.midia && $('leitor').querySelector('video').videoWidth > 0`));
+await cel.imagem('leitor');
+assert(await js(`(() => { const t = leitor.midia.getTracks()[0]; return voltar() && new Promise(r => setTimeout(() => r(t.readyState === 'ended' && !leitor.midia && !$('leitor').open), 200)); })()`), 'voltar desliga a câmera');
+await js(`ditas.length = 0; $('lerqr').click()`);
+await ate('recusa outro código', () => js(`ditas.includes('Este código QR não é de uma sala.')`));
+await ate('entra na sala do código', () => js(`segredo === 'k7m2p-9xq4t' && !!chave`).catch(() => false));
+await cel.recarrega('voltar()');
+await js(`salas.esquecer(salas.achar('k7m2p-9xq4t')); listarSalas()`);
 assert.deepEqual(await js(`[$('lar').hidden, salas.lista.length, document.querySelector('.sala b').textContent, document.querySelector('.sala small').textContent]`), [false, 1, 'Cinema', 'Criada por você, com senha, há pouco']);
 await ate('Ana no ar', () => /sinal true/.test(saidas.Ana));
 await cel.recarrega(`$('codigo').value = ${JSON.stringify(daAna)}; $('porcodigo').requestSubmit()`);
@@ -161,6 +188,23 @@ await cel.imagem('escolha');
 await js(`document.querySelector('#escolha button').click()`);
 await ate('assiste', () => js(`[...fontes.values()].some(f => f.ligada && f.v.videoWidth > 0) && dito.assiste && dito.l > 0 && dito.flutua && dito.fundo`));
 await dorme(500); await cel.imagem('assistindo');
+// O volume fica guardado para esta pessoa com este jogo.
+await js(`(f => { f.faixa.value = 150; f.faixa.oninput(); })([...fontes.values()].find(f => f.ligada))`);
+await cel.recarrega('location.reload()');
+await ate('a Ana volta no volume dela', () => js(`[...fontes.values()].some(f => f.app && f.faixa.value === '150')`));
+assert.deepEqual(await js(`(() => {
+  const nova = (pessoa, quem, app) => { const f = new Fonte('t'); f.pessoa = pessoa; f.chegou({t: 'sala', quem, no_ar: app}); return f; };
+  const muda = (f, v) => { f.faixa.value = v; f.faixa.oninput(); };
+  const a = nova('p1', 'Zé', 'Elden Ring'), r = [a.faixa.value]; muda(a, 60);
+  a.chegou({t: 'sala', quem: 'Zé', no_ar: 'Valorant'}); r.push(a.faixa.value); muda(a, 200);
+  a.chegou({t: 'sala', quem: 'Zé', no_ar: 'Elden Ring'}); r.push(a.faixa.value);
+  r.push(nova('p1', 'José', 'Valorant').faixa.value, nova('p1', 'José', 'Minecraft').faixa.value, nova('p2', 'Bia', 'Valorant').faixa.value); return r;
+})()`), ['100', '60', '60', '200', '200', '100'], 'volume por pessoa e por jogo');
+// A lista de quem mais está no ar não espreme o rótulo.
+await js(`(f => { f.pessoa = 'p9'; fontes.set('t9', f); f.chegou({t: 'sala', quem: 'Ana', no_ar: 'VALORANT'}); })(new Fonte('t9')); [...fontes.values()].find(f => f.id !== 't9').ver(true)`);
+await ate('rótulo em cima dos nomes', () => js(`(() => { const [r, l] = [...$('mais').children].map(e => e.getBoundingClientRect()); return !$('mais').hidden && r.height > 0 && r.height < 40 && r.bottom <= l.top; })()`));
+await cel.imagem('tambem-na-sala');
+await js(`fechar(fontes.get('t9'))`);
 await js(`$('pessoasja').click(); flutuar(true)`);
 assert(await js(`!$('turma').open && getComputedStyle($('sair')).display === 'none' && getComputedStyle(document.querySelector('.barra')).display === 'none'`), 'na janela flutuante só há imagem');
 await cel.imagem('flutuante');
