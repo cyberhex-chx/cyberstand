@@ -36,6 +36,8 @@ anunciar() {
   done
   echo '{"tag_name":"v'"$versao"'","assets":['"${itens#,}"']}' > "$pasta/latest.json"
   export CYBERSTAND_CHAVE CYBERSTAND_ATUALIZACAO=http://127.0.0.1:8123/latest.json
+  # Uma chave que comece com "/" pareceria um caminho ao bash do Windows, que o traduziria.
+  export MSYS2_ENV_CONV_EXCL=CYBERSTAND_CHAVE
   CYBERSTAND_CHAVE=$(openssl pkey -in "$d/k" -pubout -outform DER | tail -c 32 | base64 | tr -d '\r\n')
   rm -r "$d"
 }

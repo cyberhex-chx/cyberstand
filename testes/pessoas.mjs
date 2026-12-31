@@ -64,7 +64,7 @@ await ate('Bia assiste', () => assiste('Bia'));
 await entrar(link); await escolher();
 await ate('página pede', () => /"Leo", false/.test(pedidos('Ana')));
 await ate('página sabe que espera', () => js(`/^Esperando/.test(document.querySelector('.fonte .recado span')?.textContent || document.querySelector('.fonte .recado')?.textContent || '')`));
-const [pessoa, par] = await js(`(() => { const f = [...fontes.values()][0]; return [f.pessoa, !!fichas.get(f.id)?.par]; })()`);
+const [pessoa, par] = await js(`(() => { const f = [...fontes.values()].find(f => f.quem === 'Ana'); return [f.pessoa, !!fichas.get(f.id)?.par]; })()`);
 assert(/^[0-9a-f]{32}$/.test(pessoa) && par, 'a página sabe quem é a Ana e fala com ela em particular');
 mandar('Ana', 'recusar');
 await ate('página ouve que não há lugar', () => js(`[...lotadas.values()].join() === 'lugares ocupados'`));
@@ -80,7 +80,7 @@ if (velho) {
   await ate('a nova assiste à 1.5.2', () => assiste('Caco'));
   await entrar(dela); await escolher();
   await ate('a página assiste à 1.5.2', vendo);
-  assert.equal(await js(`[...fontes.values()][0].pessoa`), '');
+  assert.equal(await js(`[...fontes.values()].find(f => f.quem === 'Vera').pessoa`), '');
 }
 
 // Sala fechada: quem estava fica; quem chega espera.
