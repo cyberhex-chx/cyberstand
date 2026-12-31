@@ -160,11 +160,11 @@ impl Catalogo {
 }
 
 fn pasta() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("cyberstand").join("jogos")
+    crate::config::pasta_de_cache().join("jogos")
 }
 
 fn cliente() -> ureq::Agent {
-    ureq::Agent::config_builder().user_agent("cyberstand").timeout_connect(Some(Duration::from_secs(20))).timeout_global(Some(Duration::from_secs(300))).build().into()
+    ureq::Agent::config_builder().user_agent("cyberspace").timeout_connect(Some(Duration::from_secs(20))).timeout_global(Some(Duration::from_secs(300))).build().into()
 }
 
 /// Escreve por inteiro ou não escreve.

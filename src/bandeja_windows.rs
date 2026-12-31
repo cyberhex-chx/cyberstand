@@ -60,7 +60,7 @@ fn desenho(e: &Estado) -> Result<Icon> {
 }
 
 fn dica(e: &Estado) -> String {
-    format!("cyberstand.\n{}", e.texto())
+    format!("cyberspace.\n{}", e.texto())
 }
 
 /// Os cliques chegam como mensagens à thread que criou o ícone.

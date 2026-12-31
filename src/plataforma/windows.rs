@@ -677,7 +677,7 @@ pub fn captar(f: &Fonte, j: &Janela, canal: Arc<Canal>) -> Result<()> {
 /// O programa não tem console no Windows; sem isto um erro ao abrir seria mudo.
 pub fn mostrar_erro(texto: &str) {
     use windows::{core::HSTRING, Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR}};
-    unsafe { MessageBoxW(None, &HSTRING::from(texto), &HSTRING::from("cyberstand."), MB_ICONERROR) };
+    unsafe { MessageBoxW(None, &HSTRING::from(texto), &HSTRING::from("cyberspace."), MB_ICONERROR) };
 }
 
 #[cfg(test)]

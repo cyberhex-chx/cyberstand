@@ -23,10 +23,10 @@ node testes/mesa.mjs "$edge" "$app"
 unset CYBERSTAND_CONFIG
 export MSYS2_ARG_CONV_EXCL='*'
 taskkill /F /IM cyberstand.exe > /dev/null 2>&1 || true
-registros() { find "$(cygpath "$LOCALAPPDATA")" -path '*cyberstand/registro/atual.txt' 2>/dev/null; }
+registros() { find "$(cygpath "$LOCALAPPDATA")" -path '*cyberspace/registro/atual.txt' 2>/dev/null; }
 sleep 1
 registros | while read -r f; do rm "$f"; done
-powershell -Command "Start-Process 'cyberstand://sala/AAECAwQFBgcICQoLDA0ODw'"
+powershell -Command "Start-Process 'cyberspace://sala/AAECAwQFBgcICQoLDA0ODw'"
 abriu() { registros | xargs -d '\n' cat | grep -E 'placa:|opengl'; }
 ate 30 "aberto pelo link" abriu
 registros | xargs -d '\n' cat | tee link.log

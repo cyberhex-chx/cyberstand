@@ -9,7 +9,7 @@ adb reverse tcp:8000 tcp:8000 > /dev/null
 sala=$(python3 -c 'import secrets; c=lambda: "".join(secrets.choice("0123456789abcdefghjkmnpqrstvwxyz") for _ in range(5)); print(c() + "-" + c())')
 adb uninstall $pacote > /dev/null 2>&1 || true
 adb install "$apk"
-adb shell "am start -W -a android.intent.action.VIEW -d 'cyberstand://sala/$sala'" > /dev/null
+adb shell "am start -W -a android.intent.action.VIEW -d 'cyberspace://sala/$sala'" > /dev/null
 ate 60 "página aberta" achar 'Entrar'
 entrar
 ate 30 "botão da câmera" tocar 'Transmitir câmera'

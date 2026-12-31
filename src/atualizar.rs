@@ -12,11 +12,14 @@ use std::{
     time::Duration,
 };
 
-const REPOSITORIO: &str = "cyberhex-chx/cyberstand";
+/// Onde procurar, nesta ordem. O primeiro ainda não existe: quando o projeto mudar de
+/// endereço, quem já tiver a 2.0 vai junto. Nada fora desta lista é aceito.
+const REPOSITORIOS: [&str; 2] = ["cyberhex-chx/cyberspace", "cyberhex-chx/cyberstand"];
 pub const VERSAO: &str = env!("CARGO_PKG_VERSION");
 /// Metade pública da chave que assina os releases. A outra não fica no GitHub:
 /// quem tomar a conta ou o repositório não consegue mandar um programa a ninguém.
 const CHAVE: &str = "Woy12MFeEGIetEpwmi4LHs/sdt1vFB38tMdEi1hnShI=";
+const CODIGO: &str = "https://github.com/cyberhex-chx/cyberstand/";
 const INTERVALO: Duration = Duration::from_secs(6 * 3600);
 const TAMANHO_MAX: u64 = 400 << 20;
 
@@ -96,7 +99,7 @@ pub fn appimage() -> Option<PathBuf> {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Pacote {
-    nome: &'static str,
+    nome: String,
     versao: String,
     url: String,
     sha256: String,
@@ -117,17 +120,19 @@ fn escolher(release: &Value, atual: &str, windows: bool) -> Result<Option<Pacote
     if release["draft"] == true || release["prerelease"] == true || Some(nova) <= numeros(atual) {
         return Ok(None);
     }
-    let nome = if windows { "cyberstand-windows-x64.exe" } else { "cyberstand-linux-x86_64.AppImage" };
-    let a = release["assets"].as_array().into_iter().flatten().find(|a| a["name"] == nome).ok_or_else(|| anyhow!("o release {tag} não tem {nome}"))?;
+    // Cada release leva o mesmo arquivo com os dois nomes; as 1.x só conhecem o antigo.
+    let resto = if windows { "windows-x64.exe" } else { "linux-x86_64.AppImage" };
+    let achar = |nome: &str| release["assets"].as_array().into_iter().flatten().find(|a| a["name"] == nome);
+    let (nome, a) = ["cyberspace", "cyberstand"].iter().map(|n| format!("{n}-{resto}")).find_map(|n| achar(&n).map(|a| (n, a))).ok_or_else(|| anyhow!("o release {tag} não tem o arquivo deste sistema"))?;
     let sha256 = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|d| d.len() == 64).context("release sem o hash do arquivo")?;
     let onde = |a: &Value| -> Result<String> {
         let url = a["browser_download_url"].as_str().context("release sem o endereço do arquivo")?;
-        if origem_de_teste().is_none() && !url.starts_with(&format!("https://github.com/{REPOSITORIO}/releases/download/")) {
+        if origem_de_teste().is_none() && !REPOSITORIOS.iter().any(|r| url.starts_with(&format!("https://github.com/{r}/releases/download/"))) {
             bail!("endereço de download inesperado: {url}");
         }
         Ok(url.into())
     };
-    let s = release["assets"].as_array().into_iter().flatten().find(|a| a["name"] == format!("{nome}.assinatura")).with_context(|| format!("o release {tag} não está assinado"))?;
+    let s = achar(&format!("{nome}.assinatura")).with_context(|| format!("o release {tag} não está assinado"))?;
     Ok(Some(Pacote { nome, versao: tag.trim_start_matches('v').into(), url: onde(a)?, sha256: sha256.to_lowercase(), assinatura: onde(s)? }))
 }
 
@@ -146,12 +151,12 @@ fn origem_de_teste() -> Option<String> {
 }
 
 pub fn pagina_do_release() -> String {
-    format!("https://github.com/{REPOSITORIO}/releases/latest")
+    format!("{}releases/latest", CODIGO)
 }
 
 fn cliente() -> ureq::Agent {
     ureq::Agent::config_builder()
-        .user_agent("cyberstand")
+        .user_agent("cyberspace")
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
         .timeout_global(Some(Duration::from_secs(30 * 60)))
@@ -159,9 +164,21 @@ fn cliente() -> ureq::Agent {
         .into()
 }
 
+/// Do primeiro endereço que existir. Só "não existe" passa ao seguinte: qualquer outro
+/// erro é uma falha, e não motivo para ficar com um endereço que já foi abandonado.
+fn ultimo_release(c: &ureq::Agent, origens: &[String]) -> Result<String> {
+    for o in origens {
+        match c.get(o).header("Accept", "application/vnd.github+json").call() {
+            Err(ureq::Error::StatusCode(404)) => {}
+            r => return Ok(r?.body_mut().read_to_string()?),
+        }
+    }
+    bail!("nenhum release publicado")
+}
+
 fn procurar(c: &ureq::Agent) -> Result<Option<Pacote>> {
-    let url = origem_de_teste().unwrap_or_else(|| format!("https://api.github.com/repos/{REPOSITORIO}/releases/latest"));
-    let t = c.get(&url).header("Accept", "application/vnd.github+json").call()?.body_mut().read_to_string()?;
+    let origens = origem_de_teste().map_or_else(|| REPOSITORIOS.iter().map(|r| format!("https://api.github.com/repos/{r}/releases/latest")).collect(), |o| vec![o]);
+    let t = ultimo_release(c, &origens)?;
     let Some(p) = escolher(&serde_json::from_str(&t)?, VERSAO, cfg!(windows))? else { return Ok(None) };
     let assinatura = c.get(&p.assinatura).call()?.body_mut().with_config().limit(1024).read_to_string()?;
     let de_teste = origem_de_teste().and_then(|_| std::env::var("CYBERSTAND_CHAVE").ok());
@@ -210,7 +227,7 @@ fn baixar(c: &ureq::Agent, p: &Pacote, destino: &Path) -> Result<()> {
 }
 
 fn pasta_do_instalador() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("cyberstand").join("atualizacao")
+    crate::config::pasta_de_cache().join("atualizacao")
 }
 
 /// O AppImage novo fica ao lado do atual: a troca precisa ser no mesmo disco.
@@ -320,6 +337,8 @@ fn verificar(mudar: &impl Fn(Estado), ocupado: &impl Fn() -> bool, pronto: &Mute
     let Some(p) = procurar(&c)? else {
         // Sobra da atualização que acabou de entrar.
         let _ = std::fs::remove_dir_all(pasta_do_instalador());
+        // A 1.x baixou a 2.0 para a pasta do nome dela.
+        let _ = std::fs::remove_dir_all(dirs::cache_dir().unwrap_or_default().join("cyberstand/atualizacao"));
         mudar(Estado::EmDia);
         return Ok(());
     };
@@ -331,7 +350,7 @@ fn verificar(mudar: &impl Fn(Estado), ocupado: &impl Fn() -> bool, pronto: &Mute
         Instalacao::AppImage(a) => novo_ao_lado(&a),
         Instalacao::Windows => {
             std::fs::create_dir_all(pasta_do_instalador())?;
-            pasta_do_instalador().join(format!("cyberstand-{}.exe", p.versao))
+            pasta_do_instalador().join(format!("cyberspace-{}.exe", p.versao))
         }
     };
     while !pedido && ocupado() {
@@ -364,7 +383,7 @@ mod testes {
 
     fn release(tag: &str) -> Value {
         let a = |n: &str| json!({"name": n, "digest": format!("sha256:{}", "a".repeat(64)),
-            "browser_download_url": format!("https://github.com/{REPOSITORIO}/releases/download/{tag}/{n}")});
+            "browser_download_url": format!("https://github.com/{}/releases/download/{tag}/{n}", REPOSITORIOS[1])});
         json!({"tag_name": tag, "draft": false, "prerelease": false, "assets": [a("cyberstand-linux-x86_64.AppImage"), a("cyberstand-windows-x64.exe"), a("cyberstand-linux-x86_64.AppImage.assinatura"), a("cyberstand-windows-x64.exe.assinatura")]})
     }
 
@@ -395,6 +414,36 @@ mod testes {
         assert!(escolher(&r, "0.4.0", false).is_err());
         r["assets"].as_array_mut().unwrap().remove(2);
         assert!(escolher(&r, "0.4.0", false).unwrap_err().to_string().contains("não está assinado"));
+    }
+
+    #[test]
+    fn prefere_o_nome_novo_e_se_vira_com_o_antigo() {
+        let mut r = release("v9.0.0");
+        assert_eq!(escolher(&r, "2.0.0", true).unwrap().unwrap().nome, "cyberstand-windows-x64.exe");
+        let todos = r["assets"].as_array_mut().unwrap();
+        // Do endereço novo, quando ele existir.
+        let novos: Vec<Value> = todos.iter().map(|a| serde_json::from_str(&a.to_string().replace("cyberstand", "cyberspace")).unwrap()).collect();
+        todos.extend(novos);
+        let p = escolher(&r, "2.0.0", true).unwrap().unwrap();
+        assert_eq!((p.nome.as_str(), p.url.as_str()), ("cyberspace-windows-x64.exe", "https://github.com/cyberhex-chx/cyberspace/releases/download/v9.0.0/cyberspace-windows-x64.exe"));
+        assert!(p.assinatura.ends_with("/cyberspace-windows-x64.exe.assinatura"));
+        // Sem a assinatura do nome novo, a do antigo não serve para ele.
+        r["assets"].as_array_mut().unwrap().retain(|a| a["name"] != "cyberspace-windows-x64.exe.assinatura");
+        assert!(escolher(&r, "2.0.0", true).is_err());
+    }
+
+    #[test]
+    fn so_um_endereco_que_nao_existe_passa_ao_seguinte() {
+        let responder = |codigo: u16, corpo: &'static str| {
+            let s = tiny_http::Server::http("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/", s.server_addr());
+            std::thread::spawn(move || s.incoming_requests().for_each(|r| drop(r.respond(tiny_http::Response::from_string(corpo).with_status_code(codigo)))));
+            url
+        };
+        let (nada, fora, bom) = (responder(404, ""), responder(503, ""), responder(200, "este"));
+        assert_eq!(ultimo_release(&cliente(), &[nada.clone(), bom.clone()]).unwrap(), "este");
+        assert!(ultimo_release(&cliente(), &[fora, bom]).is_err());
+        assert!(ultimo_release(&cliente(), &[nada]).is_err());
     }
 
     #[test]
@@ -430,7 +479,7 @@ mod testes {
         std::fs::create_dir_all(&pasta).unwrap();
         let destino = pasta.join("novo");
         let certo: String = Sha256::digest(b"programa").iter().map(|b| format!("{b:02x}")).collect();
-        let mut p = Pacote { nome: "x", versao: "9.0.0".into(), url: servir(b"programa"), sha256: "b".repeat(64), assinatura: String::new() };
+        let mut p = Pacote { nome: "x".into(), versao: "9.0.0".into(), url: servir(b"programa"), sha256: "b".repeat(64), assinatura: String::new() };
         assert!(baixar(&cliente(), &p, &destino).is_err());
         assert_eq!(std::fs::read_dir(&pasta).unwrap().count(), 0);
         p.sha256 = certo;

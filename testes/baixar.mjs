@@ -24,7 +24,7 @@ async function abrir(url, userAgent) {
   for (let i = 0; i < 100 && !(await js(`typeof sistema !== 'undefined' && document.readyState === 'complete'`).catch(() => false)); i++) await dorme(50);
 }
 const visivel = id => js(`$('${id}').getClientRects().length > 0`);
-const arquivo = {Windows: 'cyberstand-windows-x64.exe', Linux: 'cyberstand-linux-x86_64.AppImage', Android: 'cyberstand-android.apk'};
+const arquivo = {Windows: 'cyberspace-windows-x64.exe', Linux: 'cyberspace-linux-x86_64.AppImage', Android: 'cyberspace-android.apk'};
 const onde = s => 'https://github.com/cyberhex-chx/cyberstand/releases/latest/download/' + arquivo[s];
 
 const casos = [
@@ -37,7 +37,7 @@ const casos = [
 ];
 for (const [s, ua] of casos) {
   await abrir(base, ua);
-  assert.equal(await js(`$('titulo').textContent`), 'Baixe o cyberstand.');
+  assert.equal(await js(`$('titulo').textContent`), 'Baixe o cyberspace.');
   assert.equal(await visivel('nome'), false, 'sem sala não há onde entrar');
   assert.equal(await visivel('baixarbotao'), !!s);
   if (s) assert.deepEqual(await js(`[$('baixarbotao').textContent, $('baixarbotao').href]`), ['Baixar para ' + s, onde(s)]);

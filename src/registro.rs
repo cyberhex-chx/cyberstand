@@ -45,7 +45,7 @@ pub fn hora(formato: &str) -> String {
 }
 
 fn pasta() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("cyberstand").join("registro")
+    crate::config::pasta_de_cache().join("registro")
 }
 
 pub fn esconder(texto: &str, apelido: &'static str) {
@@ -187,7 +187,7 @@ pub fn iniciar(c: &Config) {
         antes(p);
     }));
     ouvir_gstreamer();
-    anotar!("cyberstand {} ({}) aberto em {}", crate::atualizar::VERSAO, crate::atualizar::instalacao(), hora("%d/%m/%Y %H:%M:%S %z"));
+    anotar!("cyberspace {} ({}) aberto em {}", crate::atualizar::VERSAO, crate::atualizar::instalacao(), hora("%d/%m/%Y %H:%M:%S %z"));
     anotar!("sistema: {}", crate::plataforma::sistema());
     anotar!("processador: {} linhas; {}", std::thread::available_parallelism().map_or(0, |n| n.get()), gst::version_string());
     let tem: Vec<&str> = [
@@ -269,7 +269,7 @@ fn relatorio_de(pasta: &Path) -> String {
     let secretos = diario().secretos.clone();
     let limpo = |t: &str| t.lines().map(|l| limpar(l, &secretos)).collect::<Vec<_>>().join("\r\n");
     format!(
-        "Registro do cyberstand. Links de sala, endereços IP e nomes foram retirados.\r\n\r\n===== esta abertura =====\r\n{}\r\n\r\n===== abertura anterior =====\r\n{}\r\n",
+        "Registro do cyberspace. Links de sala, endereços IP e nomes foram retirados.\r\n\r\n===== esta abertura =====\r\n{}\r\n\r\n===== abertura anterior =====\r\n{}\r\n",
         limpo(&ler("atual.txt")),
         limpo(&anterior[corte..])
     )
@@ -278,7 +278,7 @@ fn relatorio_de(pasta: &Path) -> String {
 /// Grava o relatório em Downloads e mostra a pasta.
 pub fn salvar() -> Result<PathBuf> {
     let pasta = dirs::download_dir().or_else(dirs::home_dir).context("não achei a pasta Downloads")?;
-    let p = pasta.join(format!("cyberstand-registro-{}.txt", hora("%Y-%m-%d-%H%M%S")));
+    let p = pasta.join(format!("cyberspace-registro-{}.txt", hora("%Y-%m-%d-%H%M%S")));
     std::fs::write(&p, relatorio())?;
     mostrar(&p);
     Ok(p)

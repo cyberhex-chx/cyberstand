@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=cyberstand.
+Name=cyberspace.
 GenericName=Transmissão de tela
 Comment=Transmite uma janela ou jogo, com o som dele, para os amigos
 Exec=cyberstand %u
-MimeType=x-scheme-handler/cyberstand;
+MimeType=x-scheme-handler/cyberstand;x-scheme-handler/cyberspace;
 Icon=cyberstand
 Terminal=false
 Categories=AudioVideo;

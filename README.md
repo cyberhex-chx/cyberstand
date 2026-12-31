@@ -1,4 +1,4 @@
-# cyberstand.
+# cyberspace.
 
 Um projeto da cyberhex.
 

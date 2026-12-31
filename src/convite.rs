@@ -1,4 +1,4 @@
-//! Links `cyberstand://sala/<segredo>`: o navegador entrega ao app instalado, e
+//! Links `cyberstand://sala/<segredo>` e, desde a 2.0, `cyberspace://…`: o navegador entrega ao app instalado, e
 //! uma segunda cópia repassa o link à que já está aberta em vez de duplicá-la.
 
 use crate::config::Config;
@@ -6,7 +6,13 @@ use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::{path::PathBuf, time::Duration};
 
-pub const ESQUEMA: &str = "cyberstand://sala/";
+/// A página chama pelo primeiro, que as versões 1.x também conhecem.
+pub const ESQUEMAS: [&str; 2] = ["cyberstand://sala/", "cyberspace://sala/"];
+
+/// O que vem depois do esquema, se for um dos nossos.
+pub fn sem_esquema(link: &str) -> Option<&str> {
+    ESQUEMAS.iter().find_map(|e| link.strip_prefix(e))
+}
 
 /// Endereço para o botão do Discord: a página tenta o app antes do navegador.
 pub fn que_prefere_o_app(link: &str) -> String {
@@ -55,7 +61,7 @@ pub fn registrar() -> Result<()> {
     let Some(app) = crate::atualizar::appimage() else { return Ok(()) };
     let dados = dirs::data_dir().context("pasta de dados")?;
     let Some(nome) = apresentar(&dados, &app.to_string_lossy())? else { return Ok(()) };
-    let _ = std::process::Command::new("xdg-mime").args(["default", nome, "x-scheme-handler/cyberstand"]).status();
+    let _ = std::process::Command::new("xdg-mime").args(["default", nome, "x-scheme-handler/cyberstand", "x-scheme-handler/cyberspace"]).status();
     let _ = std::process::Command::new("update-desktop-database").arg(dados.join("applications")).status();
     Ok(())
 }
@@ -102,7 +108,7 @@ fn entrada(app: &str, icone: &str, oculta: bool) -> String {
 
 /// O argumento veio do navegador ou da pessoa: só passa se for mesmo uma sala.
 pub fn e_convite(cfg: &Config, a: &str) -> bool {
-    (a.starts_with(ESQUEMA) || a.contains('#')) && cfg.ler_link(a).is_ok()
+    (sem_esquema(a).is_some() || a.contains('#')) && cfg.ler_link(a).is_ok()
 }
 
 #[cfg(test)]
@@ -115,6 +121,7 @@ mod testes {
         assert_eq!(c.ler_link("cyberstand://sala/AAECAwQFBgcICQoLDA0ODw").unwrap().0, c.segredo);
         assert_eq!(c.ler_link("cyberstand://sala/AAECAwQFBgcICQoLDA0ODw/").unwrap().0, c.segredo);
         assert!(e_convite(&c, "cyberstand://sala/AAECAwQFBgcICQoLDA0ODw"));
+        assert!(e_convite(&c, "cyberspace://sala/k7m2p-9xq4t/"));
         for ruim in ["cyberstand://sala/", "cyberstand://outra/AAECAwQFBgcICQoLDA0ODw", "cyberstand://sala/../../x", "--transmitir", "cyberstand://sala/--listar"] {
             assert!(!e_convite(&c, ruim), "{ruim}");
         }

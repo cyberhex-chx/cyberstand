@@ -2,9 +2,9 @@
 
 **Quer transmitir?**
 
-- **Windows** (10 versão 2004 ou mais novo): baixe e abra `cyberstand-windows-x64.exe`. Se o Windows avisar sobre editor desconhecido, clique em "Mais informações" e "Executar assim mesmo" (o programa não tem assinatura digital).
-- **Linux**: baixe `cyberstand-linux-x86_64.AppImage`, permita a execução (`chmod +x`) e abra. Assiste em qualquer ambiente; por enquanto só transmite no Hyprland.
-- **Android** (11 ou mais novo): baixe e abra `cyberstand-android.apk`, permitindo instalar de fonte desconhecida. Assiste e transmite a câmera do celular; a tela dele, não.
+- **Windows** (10 versão 2004 ou mais novo): baixe e abra `cyberspace-windows-x64.exe`. Se o Windows avisar sobre editor desconhecido, clique em "Mais informações" e "Executar assim mesmo" (o programa não tem assinatura digital).
+- **Linux**: baixe `cyberspace-linux-x86_64.AppImage`, permita a execução (`chmod +x`) e abra. Assiste em qualquer ambiente; por enquanto só transmite no Hyprland.
+- **Android** (11 ou mais novo): baixe e abra `cyberspace-android.apk`, permitindo instalar de fonte desconhecida. Assiste e transmite a câmera do celular; a tela dele, não.
 
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
@@ -54,7 +54,7 @@ Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
 **Da 1.3**
 - **Jogos em tela cheia que se minimizam**, como o Valorant, já podem ser transmitidos. Escolha o jogo, clique em "Transmitir" e volte para ele: a transmissão começa sozinha.
-- **Baixar em um clique.** A página reconhece o sistema de quem a abre e oferece o arquivo certo para Windows, Linux ou Android. Quem mostra a atividade no Discord ganha também o botão "Baixar o cyberstand.", que leva a ela.
+- **Baixar em um clique.** A página reconhece o sistema de quem a abre e oferece o arquivo certo para Windows, Linux ou Android. Quem mostra a atividade no Discord ganha também o botão "Baixar o cyberspace.", que leva a ela.
 - **Você escolhe a quem assistir.** Quando alguém começa a transmitir, o app e a página só avisam. Antes, a única transmissão da sala abria sozinha.
 - **Transmissão em placas AMD.** Em algumas, como a RX 7900 XTX, ela caía no mesmo segundo em que começava, com "falha na captura".
 - **Salas** com nome e senha opcionais, quantas você quiser, e a lista de todas em que você já entrou. O app abre fora de qualquer sala. Desconectar (a porta) mantém a sala na lista; a lixeira a tira de vez. A senha não vai no link: mande à parte. Para entrar em uma sala com senha, todos precisam da 1.3 ou mais nova.

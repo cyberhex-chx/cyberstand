@@ -204,7 +204,7 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
         ..Default::default()
     };
     eframe::run_native(
-        "cyberstand.",
+        "cyberspace.",
         opcoes,
         Box::new(move |cc| {
             vestir(&cc.egui_ctx);
@@ -517,7 +517,7 @@ impl App {
                 if larga {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.label(forte("cyberstand.", 19.0));
+                        ui.label(forte("cyberspace.", 19.0));
                         ui.label(fraco("Um projeto da cyberhex."));
                     });
                 }

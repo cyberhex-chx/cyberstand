@@ -51,7 +51,7 @@ fn atividade(p: &Painel, e: &Escolha, desde: u64) -> Value {
         "type": if p.no_ar.is_none() && !vendo.is_empty() { 3 } else { 0 },
         "details": texto(&titulo),
         "timestamps": {"start": desde},
-        "assets": {"large_image": IMAGEM, "large_text": "cyberstand."},
+        "assets": {"large_image": IMAGEM, "large_text": "cyberspace."},
     });
     let mut botoes = vec![];
     if let Some(sala) = &p.sala {
@@ -65,7 +65,7 @@ fn atividade(p: &Painel, e: &Escolha, desde: u64) -> Value {
     }
     // Sem sala no endereço, a página oferece o app para o sistema de quem a abre.
     // O Discord aceita no máximo dois botões.
-    botoes.push(json!({"label": "Baixar o cyberstand.", "url": crate::config::PAGINA}));
+    botoes.push(json!({"label": "Baixar o cyberspace.", "url": crate::config::PAGINA}));
     a["buttons"] = json!(botoes);
     a
 }

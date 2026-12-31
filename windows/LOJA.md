@@ -2,7 +2,7 @@
 
 O pacote sai pronto de cada rodada de testes (`loja-windows`). Falta só a identidade.
 
-1. Crie a conta de desenvolvedor no Partner Center (partner.microsoft.com) e reserve o nome **cyberstand.**
+1. Crie a conta de desenvolvedor no Partner Center (partner.microsoft.com) e reserve o nome **cyberspace.**
 2. Em "Identidade do produto", copie para `windows/loja.json`: `Package/Identity/Name` em `nome`, `Package/Identity/Publisher` em `editor` e `PublisherDisplayName` em `editor_visivel`.
 3. Mande a mudança para o GitHub, espere os testes e baixe `loja-windows` da rodada.
 4. Num envio novo, suba o `.msix` (sem assinatura mesmo: a Store assina) e preencha com os textos abaixo.

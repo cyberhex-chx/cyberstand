@@ -39,7 +39,7 @@ impl Janelinha {
             // Já registrada por outra transmissão, a chamada só falha.
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(responder), lpszClassName: w!("cyberstand-rabiscos"), ..Default::default() });
             let estilo = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
-            let h = CreateWindowExW(estilo, w!("cyberstand-rabiscos"), w!("Rabiscos do cyberstand."), WS_POPUP, 0, 0, 1, 1, None, None, None, None)?;
+            let h = CreateWindowExW(estilo, w!("cyberstand-rabiscos"), w!("Rabiscos do cyberspace."), WS_POPUP, 0, 0, 1, 1, None, None, None, None)?;
             if fora_da_captura {
                 // Antes do Windows 10 2004 não há como; os riscos caem no mesmo lugar.
                 let _ = SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);

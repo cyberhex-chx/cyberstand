@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
 /** Assiste a uma sala e transmite a câmera: a página oficial numa janela própria, que abre os links cyberstand://. */
 public class Principal extends Activity {
     static final String PAGINA = "https://cyberhex-chx.github.io/cyberstand/";
-    static final Pattern LINK = Pattern.compile("(?:cyberstand://sala/|cyberhex-chx\\.github\\.io/cyberstand/[^#\\s]*#)([\\w\\-=&%.~:,/+]+)");
+    static final Pattern LINK = Pattern.compile("(?:cyber(?:stand|space)://sala/|cyberhex-chx\\.github\\.io/cyberstand/[^#\\s]*#)([\\w\\-=&%.~:,/+]+)");
 
     FrameLayout raiz;
     WebView pagina;
@@ -109,7 +109,7 @@ public class Principal extends Activity {
         b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff702090));
         b.setOnClickListener(v -> {
             String sala = sala(e.getText().toString());
-            if (sala == null) e.setError("Este não é um link do cyberstand."); else assistir(sala);
+            if (sala == null) e.setError("Este não é um link do cyberspace."); else assistir(sala);
         });
         c.addView(t);
         c.addView(e, new LinearLayout.LayoutParams(-1, -2));

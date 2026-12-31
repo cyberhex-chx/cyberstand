@@ -57,7 +57,7 @@ cat > "$d/AppRun" <<'R'
 d=$(dirname "$(readlink -f "$0")")
 export GST_PLUGIN_SYSTEM_PATH_1_0="$d/plugins" GST_PLUGIN_PATH_1_0= GST_PLUGIN_SCANNER_1_0="$d/gst-plugin-scanner"
 # Registro próprio: o do sistema lista plugins de outra versão.
-export GST_REGISTRY_1_0="${XDG_CACHE_HOME:-$HOME/.cache}/cyberstand/plugins-appimage.bin"
+export GST_REGISTRY_1_0="${XDG_CACHE_HOME:-$HOME/.cache}/cyberspace/plugins-appimage.bin"
 mkdir -p "$(dirname "$GST_REGISTRY_1_0")"
 exec "$d/cyberstand" "$@"
 R

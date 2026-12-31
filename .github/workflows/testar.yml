@@ -277,19 +277,21 @@ jobs:
         if: matrix.parte == 'transmissao'
         run: |
           . testes/esperar.sh
-          mkdir at && cp cyberstand-linux-x86_64.AppImage at/meu.AppImage && cp cyberstand-linux-x86_64.AppImage at/novo && echo >> at/novo
-          h=$(sha256sum at/novo | cut -d' ' -f1)
-          echo '{"tag_name":"v99.0.0","assets":[{"name":"cyberstand-linux-x86_64.AppImage","digest":"sha256:'$h'","browser_download_url":"http://127.0.0.1:8123/novo"},{"name":"cyberstand-linux-x86_64.AppImage.assinatura","browser_download_url":"http://127.0.0.1:8123/assinatura"}]}' > at/latest.json
+          f=cyberstand-linux-x86_64.AppImage
+          mkdir at && cp $f at/meu.AppImage && cp $f at/$f && echo >> at/$f
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          anunciar at 99.0.0 $f
+          servir python3 at
           # Assinado por outra chave, não troca; pela certa, troca.
-          export CYBERSTAND_ATUALIZACAO=http://127.0.0.1:8123/latest.json APPIMAGE_EXTRACT_AND_RUN=1
-          assinar_teste cyberstand-linux-x86_64.AppImage $h at/assinatura
-          python3 -m http.server 8123 --bind 127.0.0.1 -d at > /dev/null 2>&1 &
-          ate 20 "servidor" curl -sf http://127.0.0.1:8123/latest.json
           nao env -u CYBERSTAND_CHAVE at/meu.AppImage --atualizar
-          cmp at/meu.AppImage cyberstand-linux-x86_64.AppImage
+          cmp at/meu.AppImage $f
           at/meu.AppImage --atualizar
-          cmp at/meu.AppImage at/novo
+          cmp at/meu.AppImage at/$f
           at/meu.AppImage --versao
+          kill %1
+      - name: Atualizar da 1.5.2 publicada
+        if: matrix.parte == 'transmissao'
+        run: bash testes/da-1.5.sh cyberstand-linux-x86_64.AppImage
       - name: Assistir no app
         if: matrix.parte == 'transmissao'
         run: |

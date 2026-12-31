@@ -76,6 +76,9 @@ jobs:
         # linux/assinar-release.sh.
         # O GitHub guardou exatamente os arquivos testados: quem assina confia nisso.
         run: |
-          gh release create "$GITHUB_REF_NAME" pacotes/* --draft --title "cyberstand. $GITHUB_REF_NAME" --notes-file marca/NOTAS.md
+          # O mesmo arquivo com os dois nomes: as versões 1.x só se atualizam pelo antigo.
+          for f in cyberstand-android.apk cyberstand-linux-x86_64.AppImage cyberstand-windows-x64.exe; do cp "pacotes/$f" "pacotes/cyberspace-${f#cyberstand-}"; done
+          [ "$(ls pacotes | wc -l)" = 6 ]
+          gh release create "$GITHUB_REF_NAME" pacotes/* --draft --title "cyberspace. $GITHUB_REF_NAME" --notes-file marca/NOTAS.md
           gh release download "$GITHUB_REF_NAME" -D guardados
           diff -r pacotes guardados

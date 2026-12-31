@@ -251,12 +251,13 @@ pub fn pede_senha(link: &str) -> bool {
 /// Endereço da página quando o projeto se chamava Arquibancada.
 const PAGINA_ANTIGA: &str = "https://ignis-iso.github.io/arquibancada";
 
-/// Traz os ajustes do nome antigo, para o link da sala continuar o mesmo.
+/// Traz os ajustes dos nomes antigos, para as salas e o resto continuarem iguais.
+/// Os de antes ficam onde estão: quem voltar a uma versão antiga os encontra.
 fn migrar(pasta: &Path) -> Result<()> {
-    let (antiga, nova) = (pasta.join("arquibancada/config.json"), pasta.join("cyberstand/config.json"));
-    if nova.exists() || !antiga.exists() {
+    let nova = pasta.join("cyberspace/config.json");
+    let Some(antiga) = ["cyberstand", "arquibancada"].iter().map(|n| pasta.join(n).join("config.json")).find(|p| p.exists()).filter(|_| !nova.exists()) else {
         return Ok(());
-    }
+    };
     let mut c = Config::ler(&std::fs::read_to_string(antiga)?)?;
     if c.pagina.trim().trim_end_matches('/') == PAGINA_ANTIGA {
         c.pagina.clear();
@@ -266,8 +267,13 @@ fn migrar(pasta: &Path) -> Result<()> {
 
 pub fn caminho() -> PathBuf {
     std::env::var_os("CYBERSTAND_CONFIG").map(PathBuf::from).unwrap_or_else(|| {
-        dirs::config_dir().unwrap_or_default().join("cyberstand/config.json")
+        dirs::config_dir().unwrap_or_default().join("cyberspace/config.json")
     })
+}
+
+/// Para o que se pode refazer: registro, lista de jogos, atualização baixada.
+pub fn pasta_de_cache() -> PathBuf {
+    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("cyberspace")
 }
 
 /// Grava o que é só da pessoa, como o código da sala: outros usuários do
@@ -288,7 +294,7 @@ pub fn guardar(p: &Path, conteudo: &[u8]) -> Result<()> {
 impl Config {
     pub fn carregar() -> Result<Self> {
         if std::env::var_os("CYBERSTAND_CONFIG").is_none() {
-            migrar(&dirs::config_dir().unwrap_or_default()).map_err(|e| anyhow::anyhow!("ajustes do Arquibancada: {e}"))?;
+            migrar(&dirs::config_dir().unwrap_or_default()).map_err(|e| anyhow::anyhow!("ajustes do nome antigo: {e}"))?;
         }
         let p = caminho();
         let c = match std::fs::read_to_string(&p) {
@@ -360,14 +366,14 @@ impl Config {
     /// Lê o código ou o link que um amigo mandou: o segredo da sala e os brokers dela.
     pub fn ler_link(&self, link: &str) -> Result<(String, Vec<Broker>)> {
         let link = link.trim();
-        let resto = match link.strip_prefix(crate::convite::ESQUEMA) {
+        let resto = match crate::convite::sem_esquema(link) {
             Some(r) => r.trim_end_matches('/'),
             None => link.rsplit_once('#').map_or(link, |(_, r)| r),
         };
         let mut partes = resto.split('&');
         let texto = partes.next().unwrap_or_default();
         let Some(segredo) = codigo_curto(texto).or_else(|| e_antigo(texto).then(|| texto.to_string())) else {
-            anyhow::bail!("este código ou link não é de uma sala do cyberstand");
+            anyhow::bail!("este código ou link não é de uma sala do cyberspace.");
         };
         let webs: Vec<&str> = partes.filter_map(|p| p.strip_prefix("b=")).collect();
         if webs.is_empty() {
@@ -452,7 +458,7 @@ mod testes {
     #[test]
     fn migracao_mantem_a_sala_e_nao_sobrescreve() {
         let pasta = std::env::temp_dir().join(format!("cyberstand-teste-{:016x}", rand::random::<u64>()));
-        let ler = || serde_json::from_str::<Config>(&std::fs::read_to_string(pasta.join("cyberstand/config.json")).unwrap()).unwrap();
+        let ler = || serde_json::from_str::<Config>(&std::fs::read_to_string(pasta.join("cyberspace/config.json")).unwrap()).unwrap();
         let antiga = pasta.join("arquibancada/config.json");
         let mut c = Config { segredo: "abc".into(), pagina: format!("{PAGINA_ANTIGA}/"), kbps: 5000, ..Default::default() };
         c.salvar_em(&antiga).unwrap();
@@ -462,6 +468,13 @@ mod testes {
         c.salvar_em(&antiga).unwrap();
         migrar(&pasta).unwrap();
         assert_eq!(ler().segredo, "abc");
+        // Da 1.x, que vale mais que a do primeiro nome e fica intacta.
+        std::fs::remove_dir_all(pasta.join("cyberspace")).unwrap();
+        let da_1 = pasta.join("cyberstand/config.json");
+        Config { segredo: "da 1.5".into(), ..Default::default() }.salvar_em(&da_1).unwrap();
+        let antes = std::fs::read(&da_1).unwrap();
+        migrar(&pasta).unwrap();
+        assert_eq!((ler().segredo.as_str(), std::fs::read(&da_1).unwrap()), ("da 1.5", antes));
         std::fs::remove_dir_all(&pasta).unwrap();
     }
 
@@ -471,7 +484,7 @@ mod testes {
         let c = Config { pagina: "https://exemplo.com/".into(), ..Default::default() };
         c.salvar_em(&pasta.join("arquibancada/config.json")).unwrap();
         migrar(&pasta).unwrap();
-        let t = std::fs::read_to_string(pasta.join("cyberstand/config.json")).unwrap();
+        let t = std::fs::read_to_string(pasta.join("cyberspace/config.json")).unwrap();
         assert!(t.contains("https://exemplo.com/"));
         std::fs::remove_dir_all(&pasta).unwrap();
     }

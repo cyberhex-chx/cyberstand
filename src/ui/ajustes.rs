@@ -259,7 +259,7 @@ impl App {
                     self.salvar();
                 }
             });
-            linha(ui, "Pasta dos clipes", "Em Vídeos, cyberstand.", |ui| {
+            linha(ui, "Pasta dos clipes", "Em Vídeos, cyberspace.", |ui| {
                 if secundario(ui, None, "Abrir a pasta").clicked() {
                     match crate::clipe::pasta() {
                         Ok(p) => crate::registro::mostrar(&p),
@@ -285,7 +285,7 @@ impl App {
         if discord::aplicativo().is_some() {
             secao(ui, "Discord", |ui| {
                 let antes = (self.cfg.discord, self.cfg.discord_entrar);
-                linha(ui, "Mostrar minha atividade", "O que você está transmitindo ou vendo aparece no seu perfil, com um botão para baixar o cyberstand.", |ui| {
+                linha(ui, "Mostrar minha atividade", "O que você está transmitindo ou vendo aparece no seu perfil, com um botão para baixar o cyberspace.", |ui| {
                     chave(ui, &mut self.cfg.discord, "Mostrar minha atividade no Discord");
                 });
                 if self.cfg.discord {

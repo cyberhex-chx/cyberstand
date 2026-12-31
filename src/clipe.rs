@@ -169,12 +169,12 @@ fn escrever(video: &[gst::Sample], audio: &[gst::Sample], arquivo: &Path) -> Res
 }
 
 pub fn pasta() -> Result<PathBuf> {
-    let p = dirs::video_dir().or_else(dirs::home_dir).context("não achei a pasta Vídeos")?.join("cyberstand");
+    let p = dirs::video_dir().or_else(dirs::home_dir).context("não achei a pasta Vídeos")?.join("cyberspace");
     std::fs::create_dir_all(&p)?;
     Ok(p)
 }
 
-/// `Vídeos/cyberstand/Elden Ring 2026-12-28 21-30-05.mp4`
+/// `Vídeos/cyberspace/Elden Ring 2026-12-28 21-30-05.mp4`
 pub fn novo_arquivo(app: &str) -> Result<PathBuf> {
     Ok(pasta()?.join(format!("{} {}.mp4", nome_de_arquivo(app), crate::registro::hora("%Y-%m-%d %H-%M-%S"))))
 }

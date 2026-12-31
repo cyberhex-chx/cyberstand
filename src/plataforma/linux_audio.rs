@@ -386,7 +386,7 @@ fn rodar(filtro: &Filtro, canal: Arc<Canal>) -> Result<Fim> {
     let mut propriedades = properties! {
         *pw::keys::MEDIA_TYPE => "Audio",
         *pw::keys::MEDIA_CATEGORY => "Capture",
-        *pw::keys::NODE_NAME => "cyberstand",
+        *pw::keys::NODE_NAME => "cyberspace",
         *pw::keys::NODE_LATENCY => "480/48000",
         *pw::keys::NODE_AUTOCONNECT => if padrao { "true" } else { "false" },
     };
@@ -394,7 +394,7 @@ fn rodar(filtro: &Filtro, canal: Arc<Canal>) -> Result<Fim> {
         propriedades.insert("stream.capture.sink", "true");
     }
     let chegou = Arc::new(AtomicBool::new(false));
-    let fluxo = pw::stream::StreamRc::new(core.clone(), "cyberstand", propriedades)?;
+    let fluxo = pw::stream::StreamRc::new(core.clone(), "cyberspace", propriedades)?;
     let _ouvinte_fluxo = fluxo
         .add_local_listener_with_user_data((canal.clone(), chegou.clone()))
         .process(|f, (canal, chegou)| {

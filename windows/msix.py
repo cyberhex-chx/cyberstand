@@ -34,7 +34,7 @@ for nome, lado, desenho in [("loja", 50, 50), ("150", 150, 100), ("44", 44, 44)]
   IgnorableNamespaces="uap uap3 desktop rescap">
   <Identity Name={quoteattr(loja["nome"])} Publisher={quoteattr(loja["editor"])} Version="{versao}.0" ProcessorArchitecture="x64"/>
   <Properties>
-    <DisplayName>cyberstand.</DisplayName>
+    <DisplayName>cyberspace.</DisplayName>
     <PublisherDisplayName>{escape(loja["editor_visivel"])}</PublisherDisplayName>
     <Logo>imagens\\loja.png</Logo>
   </Properties>
@@ -48,11 +48,14 @@ for nome, lado, desenho in [("loja", 50, 50), ("150", 150, 100), ("44", 44, 44)]
   </Capabilities>
   <Applications>
     <Application Id="App" Executable="cyberstand.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="cyberstand." Description="Transmita uma janela ou jogo, só com o som dele, direto para os amigos."
+      <uap:VisualElements DisplayName="cyberspace." Description="Transmita uma janela ou jogo, só com o som dele, direto para os amigos."
         BackgroundColor="transparent" Square150x150Logo="imagens\\150.png" Square44x44Logo="imagens\\44.png"/>
       <Extensions>
         <uap3:Extension Category="windows.protocol">
-          <uap3:Protocol Name="cyberstand" Parameters="&quot;%1&quot;"><uap:DisplayName>cyberstand.</uap:DisplayName></uap3:Protocol>
+          <uap3:Protocol Name="cyberstand" Parameters="&quot;%1&quot;"><uap:DisplayName>cyberspace.</uap:DisplayName></uap3:Protocol>
+        </uap3:Extension>
+        <uap3:Extension Category="windows.protocol">
+          <uap3:Protocol Name="cyberspace" Parameters="&quot;%1&quot;"><uap:DisplayName>cyberspace.</uap:DisplayName></uap3:Protocol>
         </uap3:Extension>
         <uap3:Extension Category="windows.appExecutionAlias" Executable="cyberstand.exe" EntryPoint="Windows.FullTrustApplication">
           <uap3:AppExecutionAlias><desktop:ExecutionAlias Alias="cyberstand.exe"/></uap3:AppExecutionAlias>

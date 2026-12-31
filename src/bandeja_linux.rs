@@ -16,7 +16,7 @@ impl Tray for Icone {
         "cyberstand".into()
     }
     fn title(&self) -> String {
-        "cyberstand.".into()
+        "cyberspace.".into()
     }
     fn icon_pixmap(&self) -> Vec<Icon> {
         [32, 64]
@@ -30,7 +30,7 @@ impl Tray for Icone {
             .collect()
     }
     fn tool_tip(&self) -> ToolTip {
-        ToolTip { title: "cyberstand.".into(), description: self.estado.texto(), ..Default::default() }
+        ToolTip { title: "cyberspace.".into(), description: self.estado.texto(), ..Default::default() }
     }
     fn activate(&mut self, _x: i32, _y: i32, _token: Option<String>) {
         (self.agir)(Pedido::Abrir);

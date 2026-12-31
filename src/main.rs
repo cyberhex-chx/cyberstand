@@ -89,7 +89,7 @@ fn abrir_janela(link: Option<String>) -> Result<()> {
 fn usar_plugins_do_pacote() {
     let Some(p) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("plugins"))) else { return };
     if p.is_dir() {
-        let registro = dirs::cache_dir().unwrap_or_default().join("cyberstand");
+        let registro = config::pasta_de_cache();
         let _ = std::fs::create_dir_all(&registro);
         // Seguro: nenhuma outra thread existe ainda.
         unsafe {
