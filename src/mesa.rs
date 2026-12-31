@@ -149,6 +149,16 @@ impl Canal {
         })
     }
 
+    #[cfg(test)]
+    pub fn de_teste() -> Arc<Self> {
+        Self::novo(Fonte::Escolhida, plataforma::TESTE, 1.0)
+    }
+
+    #[cfg(test)]
+    pub fn parar(&self) {
+        self.parar.store(true, Ordering::Relaxed);
+    }
+
     pub fn parou(&self) -> bool {
         self.parar.load(Ordering::Relaxed)
     }

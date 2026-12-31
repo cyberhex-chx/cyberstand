@@ -213,15 +213,16 @@ mod testes {
 
     #[test]
     fn so_a_janelinha_certa_entrega_som() {
-        let mesa = crate::mesa::Mesa::default();
-        LIGADO.store(true, Ordering::Relaxed);
-        mesa.no_ar(&Janela::de_teste());
+        // Direto, sem ligar `LIGADO`: ele é de todos, e outro teste que transmitisse
+        // nessa hora trocaria o código da janelinha. O caminho todo é de `aba.mjs`.
+        let canal = Canal::de_teste();
+        let c = canal.clone();
+        let captura = std::thread::spawn(move || captar(&Janela::de_teste(), c));
         let t = Instant::now();
         while situacao() != Situacao::Esperando {
             assert!(t.elapsed() < Duration::from_secs(5));
             std::thread::sleep(Duration::from_millis(10));
         }
-        LIGADO.store(false, Ordering::Relaxed);
         let (url, codigo) = {
             let e = ESTADO.lock().unwrap();
             let e = e.as_ref().unwrap();
@@ -240,11 +241,8 @@ mod testes {
         assert_eq!(situacao(), Situacao::Enviando);
         c.post(format!("{url}fechou")).header("X-Cyberstand", &codigo).send_empty().unwrap();
         assert_eq!(situacao(), Situacao::SemJanela);
-        mesa.fora_do_ar();
-        let t = Instant::now();
-        while situacao() != Situacao::Desligada {
-            assert!(t.elapsed() < Duration::from_secs(5));
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        canal.parar();
+        captura.join().unwrap().unwrap();
+        assert_eq!(situacao(), Situacao::Desligada);
     }
 }

@@ -219,8 +219,8 @@ impl App {
             });
             linha(ui, "Mostrar o cursor", "Quem assiste vê o ponteiro do seu mouse. Vale na hora.", |ui| self.chave_do_cursor(ui));
             linha(ui, "Navegador: só o som de uma aba", "Uma janelinha do próprio navegador pergunta qual. Desligado, vai o som de todas as abas e janelas dele.", |ui| self.chave_da_aba(ui, p));
-            linha(ui, "Sugerir o jogo aberto", "Quando você abre um jogo, ele aparece no canto para transmitir com um clique. A lista de jogos e os ícones vêm do Discord, que só vê qual ícone foi pedido.", |ui| {
-                if chave(ui, &mut self.cfg.sugerir_jogo, "Sugerir o jogo aberto").changed() {
+            linha(ui, "Sugerir transmitir o jogo aberto", "Quando você abre um jogo, ele aparece no canto para transmitir com um clique. A lista de jogos e os ícones vêm do Discord, que só vê qual ícone foi pedido.", |ui| {
+                if chave(ui, &mut self.cfg.sugerir_jogo, "Sugerir transmitir o jogo aberto").changed() {
                     self.mudou_sugerir_jogo();
                 }
             });

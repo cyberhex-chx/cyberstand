@@ -1074,9 +1074,6 @@ fn jogo_aberto_se_transmite_com_um_clique() {
         h.state().painel.lock().unwrap().no_ar = None;
         h.run_steps(4);
         assert!(h.query_by_label("Transmitir ELDEN RING").is_some());
-        if tam[0] < 1000.0 {
-            continue;
-        }
         clicar(&mut h, "Agora não. Volta quando você abrir o jogo de novo");
         assert!(rx.try_iter().next().is_none(), "dispensar não transmite");
         assert!(h.query_by_label("Transmitir ELDEN RING").is_none());

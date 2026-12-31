@@ -389,6 +389,13 @@ mod testes {
         let abrir = |steam: &str| std::process::Command::new("sleep").arg0(r"Z:\jogos\ELDEN RING\Game\eldenring.exe").arg("20").env("SteamAppId", steam).spawn().unwrap();
         for (steam, numero) in [("1245620", Some("1245620")), ("0", None)] {
             let mut p = abrir(steam);
+            // Logo que nasce, o processo ainda não tem linha de comando.
+            let t = Instant::now();
+            let tem = |n: &str, t: &str| String::from_utf8_lossy(&std::fs::read(format!("/proc/{}/{n}", p.id())).unwrap()).contains(t);
+            while !tem("cmdline", "eldenring") || !tem("environ", "SteamAppId=") {
+                assert!(t.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(5));
+            }
             let (caminhos, n) = plataforma::processo_do_jogo(p.id());
             let _ = p.kill();
             let _ = p.wait();

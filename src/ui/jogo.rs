@@ -15,6 +15,7 @@ pub struct Sugestao {
     dispensado: Option<String>,
 }
 
+const AGORA_NAO: &str = "Agora não. Volta quando você abrir o jogo de novo";
 pub const ALTURA: f32 = 60.0;
 pub const ALTURA_ESTREITA: f32 = 48.0;
 
@@ -47,7 +48,16 @@ impl App {
             cortado(ui, egui::pos2(x, area.top() + 29.0), largura, "Transmitir jogo", egui::FontId::proportional(13.5), tema().claro);
             let onde = Rect::from_center_size(egui::pos2(area.right() - 19.0, area.center().y), vec2(34.0, 34.0));
             let mut canto = ui.new_child(egui::UiBuilder::new().max_rect(onde).id_salt("dispensar o jogo"));
-            fechar = Some(so_icone(&mut canto, Icone::Fechar, "Agora não. Volta quando você abrir o jogo de novo", false).clicked());
+            fechar = Some(so_icone(&mut canto, Icone::Fechar, AGORA_NAO, false).clicked());
+        }
+        if !larga {
+            // Na lateral estreita ele fica na beirada do ícone.
+            let onde = Rect::from_center_size(area.right_top() + vec2(-7.0, 7.0), vec2(18.0, 18.0));
+            let x = ui.interact(onde, ui.scope_id().with("dispensar o jogo"), Sense::click());
+            x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, AGORA_NAO));
+            ui.painter().circle_filled(onde.center(), 9.0, if x.hovered() || x.has_focus() { CHUMBO } else { PRETO });
+            icones::no_centro(ui.painter(), onde.center(), 12.0, Icone::Fechar, BRANCO);
+            fechar = Some(x.on_hover_text(AGORA_NAO).on_hover_cursor(egui::CursorIcon::PointingHand).clicked());
         }
         foco(ui, &resp);
         menu(&resp, |ui| {
