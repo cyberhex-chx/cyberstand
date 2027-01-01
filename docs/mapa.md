@@ -22,6 +22,7 @@ Nomes em vez de números de linha, que mudam. Para achar: `grep -n 'fn transmiti
 | Som de uma aba do navegador | `aba.rs`, `aba.html` | |
 | Câmera, e câmera no canto | `plataforma/camera.rs`, `canto.rs` | `camera` |
 | Nivelador e volume guardado | `nivelador.rs`; `pessoas.rs`: `guardar_volume` | `nivelar`, `guardarVolume` |
+| Zoom no que se assiste | `ui/zoom.rs`; `palco.rs` desenha só o pedaço à vista | `Zoom` |
 | Rabiscos | `riscos.rs`, `ui/rabiscos.rs`; por cima da tela, `camada/` | `Lousa` |
 | Clipes de 30 segundos | `clipe.rs` | |
 | Foto e cor de pessoa e de sala | `retrato.rs`, `ui/rosto.rs` | `receberFoto`, `rosto`, `recorte` |

@@ -19,7 +19,7 @@ Para compilar numa Ubuntu 24.04: `linux/dependencias.sh`. Os roteiros de ponta a
 | som, microfone, pausa, câmera no canto | `mesa.mjs`, `aba.mjs` |
 | câmera pela página | `camera.mjs` |
 | telas do Android | `celular.mjs`; num emulador, `android*.sh` |
-| arranjos, botão de baixar | `arranjos.mjs`, `baixar.mjs` |
+| arranjos, zoom, botão de baixar | `arranjos.mjs`, `baixar.mjs` |
 | atualização | `da-1.5.sh`, `windows/instalador.sh` |
 
 Variáveis de teste: `CYBERSTAND_CONFIG` (sempre, com arquivo temporário), `CYBERSTAND_SOM=fakesink`,
