@@ -74,5 +74,47 @@ await js(`fontes.get('x').el.querySelector('.nivelar').click()`);
 for (let i = 0; i < 40 && !(await js(`fontes.get('x').nivel.ganho === 0`)); i++) await dorme(100);
 assert.deepEqual(await js(`[fontes.get('x').nivel.ganho, localStorage.nivelar, document.querySelectorAll('.nivelar[aria-pressed=false]').length]`), [0, 'nao', 3]);
 await foto('nivelar');
+
+// O zoom, numa imagem 16:9 de verdade: segue o ponteiro, não passa da borda, e os
+// rabiscos acompanham a imagem. Com esta janela, as faixas pretas são em cima e embaixo.
+await cdp('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
+await modo('grade');
+await js(`(()=>{const c=document.createElement('canvas');c.width=640;c.height=360;const g=c.getContext('2d');let i=0;setInterval(()=>{for(let y=0;y<9;y++)for(let x=0;x<16;x++){g.fillStyle='hsl('+(x*22)+' 60% '+(25+y*5+(x+y)%2*10)+'%)';g.fillRect(x*40,y*40,40,40)}g.fillStyle='#fff';g.fillRect(i++%640,0,4,4)},50);const f=fontes.get('x');f.v.srcObject=c.captureStream();f.v.muted=true;return f.v.play().then(()=>1)})()`);
+for (let i = 0; i < 60 && !(await js(`fontes.get('x').v.videoWidth === 640`)); i++) await dorme(100);
+const ana = async () => (await lugares()).Ana, zoom = () => js(`fontes.get('x').zoom.vezes`);
+// Onde a imagem está mesmo na tela: a caixa do vídeo, já transformada, sem as faixas.
+const imagem = () => js(`(()=>{const r=fontes.get('x').v.getBoundingClientRect(),w=Math.min(r.width,r.height*16/9),h=w*9/16;return [r.x+(r.width-w)/2,r.y+(r.height-h)/2,w,h]})()`);
+const fracao = (r, [x, y]) => [(x - r[0]) / r[2], (y - r[1]) / r[3]], igual = (a, b, oque, folga = .003) => assert(a.every((v, i) => Math.abs(v - b[i]) < folga), `${oque}: ${a} e ${b}`);
+const roda = (x, y, deltaY) => cdp('Input.dispatchMouseEvent', {type: 'mouseWheel', x, y, deltaX: 0, deltaY});
+const a = await ana(), sem = await imagem(), em = [a[0] + a[2] * .7, a[1] + a[3] * .5];
+for (let i = 0; i < 5; i++) await roda(...em, -100);
+const com = await imagem(); assert(await zoom() > 2.5, 'a roda aproxima');
+assert(Math.abs(fracao(com, em)[0] - fracao(sem, em)[0]) < .003, 'o que está sob o ponteiro não sai dele');
+assert(com[1] <= a[1] + 1 && com[1] + com[3] >= a[1] + a[3] - 1, 'ela passa a ocupar as faixas pretas');
+assert.deepEqual(await ana(), a, 'o espaço dela não muda');
+await foto('zoom');
+// O rabisco cai no mesmo ponto da imagem, com ou sem zoom.
+await js(`(()=>{const f=fontes.get('x');f.lousa.permitir(60);f.lousa.usar(true)})()`);
+await arrastar(em, [em[0] + 40, em[1] + 20]);
+igual(await js(`(()=>{const f=fontes.get('x');const p=f.lousa.riscos[0].partes.get(0);f.lousa.usar(false);return [p[0]/1e4,p[1]/1e4]})()`), fracao(com, em), 'rabisco');
+await modo('livre'); const sitio = await ana(), la = meio(sitio), preso = await imagem();
+await arrastar(la, [la[0] + 50, la[1]]); igual([(await imagem())[0]], [preso[0] + 50], 'arrastar passeia', 1.5);
+for (let i = 0; i < 8; i++) await arrastar(la, [la[0] + 250, la[1]]); igual([(await imagem())[0]], [sitio[0]], 'até a borda', 1.5);
+assert.deepEqual(await ana(), sitio, 'aproximada, ela não troca de lugar');
+await js(`fontes.get('x').el.querySelector('.zoom').click()`);
+assert(await zoom() === 1 && await js(`!fontes.get('x').v.style.transform && fontes.get('x').el.querySelector('.zoom').hidden`), 'a placa tira o zoom');
+// A pinça, com dois dedos, sem trocar as transmissões de lugar.
+const toque = (type, ...p) => cdp('Input.dispatchTouchEvent', {type, touchPoints: p.map(([x, y], id) => ({x, y, id}))});
+await cdp('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 2});
+const dedos = d => [[la[0] - d, la[1]], [la[0] + d, la[1]]];
+await toque('touchStart', dedos(20)[0]); await toque('touchStart', ...dedos(20)); for (const d of [30, 40, 50, 60]) await toque('touchMove', ...dedos(d)); await toque('touchEnd');
+assert(Math.abs(await zoom() - 3) < .1, 'a pinça triplica: ' + await zoom());
+assert.deepEqual(await ana(), sitio, 'a pinça não troca de lugar');
+assert.deepEqual(await js(`[fontes.get('x').zoom.dedos.size, document.querySelectorAll('.arrastada,.passeando').length]`), [0, 0]);
+await cdp('Emulation.setTouchEmulationEnabled', {enabled: false});
+// Numa pequena a imagem aparece inteira; de volta à grande, como estava.
+await modo('destaque'); await js(`grande='y';arrumar()`); assert(await js(`!fontes.get('x').v.style.transform`), 'pequena sem zoom');
+await js(`grande='x';arrumar()`); assert(await js(`!!fontes.get('x').v.style.transform`), 'grande com o zoom que tinha');
+await js(`fontes.get('x').ver(false)`); assert(await zoom() === 1, 'parar de ver esquece o zoom');
 console.log('arranjos da página: OK');
 process.exit(0);
