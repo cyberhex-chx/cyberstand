@@ -997,7 +997,7 @@ fn discord_so_liga_com_um_clique_e_avisa() {
     let (mut a, _rx) = app(Painel::default());
     assert!(!a.cfg.discord && !escolha_do_discord(&a.cfg, 1).mostrar);
     a.pagina = Pagina::Ajustes;
-    let mut h = janela([1120.0, 2200.0], a);
+    let mut h = janela([1120.0, 2400.0], a);
     h.get_by_role_and_label(CheckBox, "Mostrar minha atividade no Discord").click();
     h.run_steps(4);
     let e = h.state().no_discord.lock().unwrap().clone();
