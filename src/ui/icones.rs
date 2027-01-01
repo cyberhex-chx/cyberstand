@@ -44,6 +44,8 @@ pub enum Icone {
     Pessoa,
     Bloquear,
     Qr,
+    /// Seta descendo até uma linha: menos dados.
+    Leve,
 }
 
 pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
@@ -260,6 +262,11 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
         Icone::Bloquear => {
             arco((12.0, 12.0), 8.5, 0.0, 360.0);
             linha(&[(6.0, 6.0), (18.0, 18.0)]);
+        }
+        Icone::Leve => {
+            linha(&[(12.0, 4.0), (12.0, 15.0)]);
+            linha(&[(7.0, 10.5), (12.0, 15.5), (17.0, 10.5)]);
+            linha(&[(5.0, 20.0), (19.0, 20.0)]);
         }
         Icone::Qr => {
             for (x, y) in [(3.5, 3.5), (14.0, 3.5), (3.5, 14.0)] {

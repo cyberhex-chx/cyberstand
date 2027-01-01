@@ -58,6 +58,12 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
 - **Envio:** codifica uma vez e manda o mesmo H.264 a cada pessoa por WebRTC.
   O upload é o bitrate vezes o número de pessoas. O bitrate recua quando
   alguém perde pacotes, até 30% do escolhido.
+- **Segunda qualidade** (`src/leve.rs`), desligada por padrão em Ajustes: codifica a
+  mesma imagem também em até 720p, 30 fps e 2,5 Mbps, só enquanto alguém a recebe.
+  Quem perde pacotes por uns segundos passa para ela sozinho, e volta quando a
+  conexão melhora; quem assiste também pode pedi-la. Cada uma tem o próprio bitrate,
+  então uma conexão ruim não piora a imagem dos outros. Se a segunda codificação
+  falhar, todos seguem na principal.
 - **Sala:** não tem dono nem servidor. Cada app anuncia o que transmite, e quem
   quer ver pede só a ele; o que ninguém escolheu não gasta rede.
 - **Recepção no app:** decodifica na placa de vídeo quando há suporte e desenha o

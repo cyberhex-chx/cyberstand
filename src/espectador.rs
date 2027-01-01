@@ -3,6 +3,7 @@
 //! codificado; aqui só se empacota e envia.
 
 use crate::{
+    leve::Faixa,
     registro::{curto, rota},
     sala::Evento,
 };
@@ -11,7 +12,6 @@ use gst::prelude::*;
 use gst_webrtc::*;
 use serde_json::json;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     mpsc::Sender,
     Arc, Mutex,
 };
@@ -23,12 +23,20 @@ pub struct Medicao {
     pub rtt_ms: f64,
 }
 
+/// Qual codificação este amigo recebe. A troca acontece num quadro-chave da nova;
+/// até lá ele segue vendo a outra.
+struct Envio {
+    alvo: Faixa,
+    atual: Option<Faixa>,
+    ultimo: Option<gst::ClockTime>,
+}
+
 pub struct Espectador {
     pipeline: gst::Pipeline,
     webrtc: gst::Element,
     video: gst_app::AppSrc,
     audio: gst_app::AppSrc,
-    sincronizado: AtomicBool,
+    envio: Arc<Mutex<Envio>>,
     pub medicao: Arc<Mutex<Medicao>>,
 }
 
@@ -94,11 +102,13 @@ impl Espectador {
         webrtc.connect_notify(Some("connection-state"), move |w, _| {
             let _ = t.send(Evento::Conexao(eu.clone(), sessao, w.property("connection-state")));
         });
+        let envio = Arc::new(Mutex::new(Envio { alvo: Faixa::Cheia, atual: None, ultimo: None }));
+        let ev = envio.clone();
         // O navegador pede quadro-chave quando perde a imagem.
         video.static_pad("src").unwrap().add_probe(gst::PadProbeType::EVENT_UPSTREAM, move |_, i| {
             if let Some(gst::PadProbeData::Event(e)) = &i.data {
                 if gst_video::UpstreamForceKeyUnitEvent::parse(e).is_ok() {
-                    let _ = tx.send(Evento::QuadroChave);
+                    let _ = tx.send(Evento::QuadroChave(ev.lock().unwrap().atual.unwrap_or(Faixa::Cheia)));
                 }
             }
             gst::PadProbeReturn::Ok
@@ -133,20 +143,44 @@ impl Espectador {
             .build();
         audio.push_sample(&gst::Sample::builder().buffer(&b).caps(&caps).build())?;
 
-        Ok(Arc::new(Self { pipeline, webrtc, video, audio, sincronizado: AtomicBool::new(false), medicao: Default::default() }))
+        Ok(Arc::new(Self { pipeline, webrtc, video, audio, envio, medicao: Default::default() }))
     }
 
     /// Devolve falso enquanto espera um quadro-chave para começar.
-    pub fn enviar_video(&self, s: &gst::Sample) -> bool {
-        let chave = s.buffer().is_some_and(|b| !b.flags().contains(gst::BufferFlags::DELTA_UNIT));
-        if chave {
-            self.sincronizado.store(true, Ordering::Relaxed);
+    pub fn enviar_video(&self, faixa: Faixa, s: &gst::Sample) -> bool {
+        let Some(b) = s.buffer() else { return true };
+        let mut e = self.envio.lock().unwrap();
+        if e.atual != Some(faixa) {
+            // Sem nada ainda, serve a que chegar primeiro.
+            if faixa != e.alvo && e.atual.is_some() {
+                return true;
+            }
+            if b.flags().contains(gst::BufferFlags::DELTA_UNIT) {
+                return false;
+            }
+            e.atual = Some(faixa);
         }
-        if !self.sincronizado.load(Ordering::Relaxed) {
-            return false;
+        // As duas não saem juntas do codificador: na troca, o tempo não pode voltar.
+        let minimo = e.ultimo.map(|u| u + gst::ClockTime::from_mseconds(1));
+        e.ultimo = b.pts().max(minimo);
+        if b.pts() < minimo {
+            let mut b = b.copy();
+            b.make_mut().set_pts(minimo);
+            let _ = self.video.push_sample(&gst::Sample::builder().buffer(&b).caps_if_some(s.caps_owned().as_ref()).build());
+        } else {
+            let _ = self.video.push_sample(s);
         }
-        let _ = self.video.push_sample(s);
         true
+    }
+
+    /// Passa a mandar esta assim que houver um quadro-chave dela. Diz se mudou.
+    pub fn mirar(&self, faixa: Faixa) -> bool {
+        std::mem::replace(&mut self.envio.lock().unwrap().alvo, faixa) != faixa
+    }
+
+    /// A que ele recebe agora.
+    pub fn faixa(&self) -> Faixa {
+        self.envio.lock().unwrap().atual.unwrap_or(Faixa::Cheia)
     }
 
     pub fn enviar_audio(&self, s: &gst::Sample) {
@@ -190,5 +224,44 @@ impl Drop for Espectador {
         std::thread::spawn(move || {
             let _ = p.set_state(gst::State::Null);
         });
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    /// A troca só acontece num quadro-chave da outra, sem buraco e sem o tempo voltar.
+    #[test]
+    fn troca_de_qualidade_sem_buraco() {
+        gst::init().unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let relogio = gst::SystemClock::obtain();
+        let e = Espectador::novo("a", 1, "", "", &relogio, relogio.time(), tx).unwrap();
+        let caps = gst::Caps::builder("video/x-h264").field("stream-format", "byte-stream").field("alignment", "au").build();
+        let quadro = |ms: u64, chave: bool| {
+            let mut b = gst::Buffer::from_slice([0u8, 0, 0, 1, 0x65]);
+            let r = b.get_mut().unwrap();
+            r.set_pts(gst::ClockTime::from_mseconds(ms));
+            if !chave {
+                r.set_flags(gst::BufferFlags::DELTA_UNIT);
+            }
+            gst::Sample::builder().buffer(&b).caps(&caps).build()
+        };
+        let ultimo = || e.envio.lock().unwrap().ultimo.unwrap().mseconds();
+        assert!(!e.enviar_video(Faixa::Cheia, &quadro(0, false)), "começa num quadro-chave");
+        assert!(e.enviar_video(Faixa::Cheia, &quadro(16, true)));
+        assert!(e.enviar_video(Faixa::Leve, &quadro(17, true)) && ultimo() == 16, "ninguém pediu a leve");
+        assert!(e.mirar(Faixa::Leve) && !e.mirar(Faixa::Leve));
+        assert!(!e.enviar_video(Faixa::Leve, &quadro(20, false)), "pede o quadro-chave");
+        assert!(e.enviar_video(Faixa::Cheia, &quadro(50, false)) && ultimo() == 50, "até lá segue a cheia");
+        assert!(e.enviar_video(Faixa::Leve, &quadro(33, true)));
+        assert_eq!((e.faixa(), ultimo()), (Faixa::Leve, 51));
+        assert!(e.enviar_video(Faixa::Cheia, &quadro(66, false)) && ultimo() == 51);
+        assert!(e.enviar_video(Faixa::Leve, &quadro(66, false)) && ultimo() == 66);
+        // A leve acabou: a cheia assume no primeiro quadro-chave.
+        e.mirar(Faixa::Cheia);
+        assert!(!e.enviar_video(Faixa::Cheia, &quadro(83, false)) && e.enviar_video(Faixa::Cheia, &quadro(100, true)));
+        assert_eq!((e.faixa(), ultimo()), (Faixa::Cheia, 100));
     }
 }

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <!-- Só rodam o script desta página e os dois de qr/, sem mudar um byte. O teste `pagina_so_roda_o_proprio_script` diz o hash novo quando ele muda. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Xwh0trcfhGilV4TW8MQBXHybYYCDY7Z7a7ndNGUt3p0=' 'sha256-vEDIoVGWI2sjFNsIVvcsoLSZgM1UE7jIUqc0n1/uCFk=' 'sha256-eeyG+ChWAFsciHkFz8z8++w4Icphx/1alS+qX3ePeRw='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ZcwBO2CukwMxJy8xvZLr8ixYau8T687uCffV96Uwd7M=' 'sha256-vEDIoVGWI2sjFNsIVvcsoLSZgM1UE7jIUqc0n1/uCFk=' 'sha256-eeyG+ChWAFsciHkFz8z8++w4Icphx/1alS+qX3ePeRw='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
 <title>cyberspace.</title>
 <meta name="theme-color" content="#702090">
 <meta name="description" content="Entre na sala e assista ao vivo pelo navegador, sem instalar nada.">
@@ -345,6 +345,7 @@ dialog .campo{width:100%;margin:.35rem 0}
       <button class="mudo" aria-pressed="false">Silenciar</button>
       <label class="controle"><span class="nivel">100%</span><input type="range" min="0" max="300" step="5" value="100" list="marcas"></label>
       <button class="rabiscar" title="Desenhar por cima desta tela" hidden>Rabiscar</button>
+      <button class="leve" aria-pressed="false" title="Chega menor e com menos quadros, e gasta menos internet" hidden>Mais leve</button>
       <button class="nivelar" title="Aumenta sozinho o som de quem transmite baixo e segura o de quem transmite alto">Nivelar</button>
       <button class="ampliar" aria-pressed="false">Ampliar</button>
       <button class="fechar">Parar de ver</button>
@@ -793,7 +794,7 @@ function ler(b, tratar, dir) {
 const fontes = new Map(), SUMIU = 35000, PRAZO = 15000;
 /* Antes da 0.3 só havia uma transmissão por sala, sem identificação. */
 const UNICA = 'unica';
-const oi = () => enviar({t: 'oi', dh: sessao?.dhPublica, nome, c: copia, av: minha.av, cor: minha.cor, ver: [...fontes.values()].filter(f => f.quero).map(f => f.id)});
+const oi = () => enviar({t: 'oi', dh: sessao?.dhPublica, nome, c: copia, av: minha.av, cor: minha.cor, ver: [...fontes.values()].filter(f => f.quero).map(f => f.id), leve: [...fontes.values()].filter(f => f.quero && f.leve).map(f => f.id)});
 /* O <video> só vai até 100%. Acima disso o som passa por um amplificador do
    Web Audio, com um limitador no fim para não estourar nos picos do jogo. */
 let ctx = null;
@@ -964,6 +965,7 @@ class Fonte {
     this.faixa.oninput = () => { this.mudo = false; this.aplicarVolume(); guardarVolume(this); };
     q('.controle').ondblclick = () => { this.faixa.value = 100; this.faixa.oninput(); };
     q('.mudo').onclick = () => { this.mudo = !this.mudo; this.aplicarVolume(); };
+    q('.leve').onclick = () => this.pedirLeve(!this.leve);
     q('.nivelar').onclick = () => { mudarNivelar(!nivelando); };
     q('.recado button').onclick = () => this.ver(false);
     q('.fechar').onclick = () => { this.ver(false); };
@@ -983,6 +985,7 @@ class Fonte {
     if (this.app && this.app !== antes) { this.faixa.value = volumeGuardado(this, !antes) ?? this.faixa.value; this.aplicarVolume(); }
     this.av = umHash(m.av); this.cor = umaCor(m.cor); this.vendo = umaPlateia(m.vendo);
     this.el.querySelector('.pausada').hidden = !m.pausa; this.lousa.permitir(this.app ? m.rab : null);
+    this.temLeve = !!this.app && m.leve === true; this.el.querySelector('.leve').hidden = !this.temLeve;
     this.stun = m.stun; if (!m['#']) this.turn = m.turn;
     this.faixa.setAttribute('aria-label', 'Volume de ' + this.nome);
   }
@@ -1009,6 +1012,7 @@ class Fonte {
       this.faixa.value !== '100' && ['Volume em 100%', () => { this.faixa.value = 100; this.faixa.oninput(); }],
       mini ? ['Destacar', () => this.el.click()] : [this.el.classList.contains('destaque') ? 'Voltar ao tamanho normal' : 'Ampliar', () => this.ampliar()],
       [document.fullscreenElement ? 'Sair da tela cheia' : 'Tela cheia', () => alternar(this.el)],
+      this.temLeve && [this.leve ? 'Voltar à imagem normal' : 'Pedir a imagem mais leve', () => this.pedirLeve(!this.leve)],
       document.pictureInPictureEnabled && this.ligada && ['Janela flutuante', () => v.requestPictureInPicture().catch(() => {})],
       this.pessoa && ['Código de segurança', () => mostrarSeguranca(this)],
       ['Parar de ver', () => this.ver(false)], ['Sua foto e cor', abrirPerfil]];
@@ -1027,6 +1031,8 @@ class Fonte {
     if (!sim) { this.desligar(); this.el.classList.remove('destaque'); }
     oi(); desenhar();
   }
+  /* Uma versão menor da mesma imagem, se quem transmite a oferece. */
+  pedirLeve(sim) { this.leve = sim; this.el.querySelector('.leve').setAttribute('aria-pressed', sim); oi(); }
   ampliar() {
     const sim = this.el.classList.toggle('destaque');
     for (const f of fontes.values()) { if (f !== this) f.el.classList.remove('destaque'); f.el.querySelector('.ampliar').setAttribute('aria-pressed', f === this && sim); }
@@ -1172,7 +1178,7 @@ async function tratar(m) {
       fontes.set(id, f = new Fonte(id));
       // O mesmo app de volta com outro id: a transmissão nova assume o lugar.
       const v = m.c && [...fontes.values()].find(v => v !== f && v.copia === m.c && (!v.pessoa || v.pessoa === m['#']));
-      if (v) { f.noAr = v.noAr; f.quero = v.quero; f.mudo = v.mudo; partiram.add(v.id); fechar(v); f.aplicarVolume(); }
+      if (v) { f.noAr = v.noAr; f.quero = v.quero; if (v.leve) f.pedirLeve(true); f.mudo = v.mudo; partiram.add(v.id); fechar(v); f.aplicarVolume(); }
       f.copia = m.c; f.pessoa = m['#'] || '';
       // Sumiu enquanto assistíamos e voltou: continua valendo a escolha.
       if (saudades.delete(id)) f.quero = true;

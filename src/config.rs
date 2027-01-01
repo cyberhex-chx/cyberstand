@@ -43,6 +43,9 @@ pub struct Config {
     pub altura_max: u32,
     pub fps: u32,
     pub kbps: u32,
+    /// Codificar também uma versão leve, para quem tem a conexão lenta. Pesa mais no
+    /// computador, então fica desligado até a pessoa pedir.
+    pub leve: bool,
     pub max_espectadores: usize,
     /// `host:porta`
     pub stun: String,
@@ -225,6 +228,7 @@ impl Default for Config {
             altura_max: 1080,
             fps: 60,
             kbps: 10_000,
+            leve: false,
             max_espectadores: 8,
             stun: "stun.l.google.com:19302".into(),
             turn: String::new(),
