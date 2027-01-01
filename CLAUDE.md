@@ -28,6 +28,10 @@ Ignore nas buscas: `terceiros/`, `web/qr/`, `Cargo.lock`, `docs/telas/`.
 - **Mudou o script da página,** o hash da CSP muda: `cargo test` diz qual usar.
 - **Mudou algo em `android/`,** atualize `APK_ATUAL` na página.
 - **Teste novo em `testar.yml`** entra também em `testes/aprovada.py`, se for um trabalho novo.
+- **Nomes que o Pedro lê no GitHub** dizem o assunto. Ramo novo: `claude/<assunto-em-poucas-palavras>`,
+  como `claude/segunda-qualidade`, mesmo que a sessão sugira `claude/project-thread-xxxxxx`; não
+  renomeie ramo com PR aberto. Rodada manual de `testar.yml`: preencha `assunto`
+  (`docs/testar-e-publicar.md`).
 - **`anotar!` nunca recebe** nome de pessoa nem título de janela.
 - **Ao rodar o app em teste,** use sempre `CYBERSTAND_CONFIG=<arquivo temporário>`: sem isso ele entra
   nas salas de verdade da pessoa.

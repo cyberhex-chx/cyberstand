@@ -2,6 +2,7 @@
 # testar.yml inteira aprovada, publica os arquivos dela; senão, compila e testa
 # tudo antes. Rodado à mão, faz o mesmo caminho sem publicar.
 name: Release
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Ensaio de publicação, sem publicar ({0})', github.ref_name) || '' }}
 on:
   push:
     tags: ['v*']
