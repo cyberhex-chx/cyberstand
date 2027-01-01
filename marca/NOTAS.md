@@ -24,7 +24,8 @@ No Android, baixe de novo: o próprio app avisa.
 - **Som com a tela apagada:** a sala continua tocando, com uma notificação para voltar ou sair. As duas coisas se desligam em Ajustes.
 - **Pessoas:** quem está na sala, com amigos, bloqueados e código de segurança, e a escolha de quem pode assistir à sua câmera: todos, perguntar antes ou só amigos.
 - **Avisos sonoros e Ajustes**, com a cor do app, como no computador.
-- Limites: numa sala criada no celular, fechar a entrada, trocar o código e mudar a foto ainda não dá. A câmera para com a tela apagada, por regra do Android. Alguns celulares fecham apps em segundo plano para poupar bateria; se o som parar, tire o cyberspace. dessa economia nos ajustes do aparelho.
+- **Salas criadas no celular** já fecham a entrada, trocam o código e mudam a foto e a cor, no ⋯ da sala.
+- Limites: a câmera para com a tela apagada, por regra do Android. Alguns celulares fecham apps em segundo plano para poupar bateria; se o som parar, tire o cyberspace. dessa economia nos ajustes do aparelho.
 
 **Da 2.0**
 - **O cyberstand. agora se chama cyberspace.** Quem já tem o app recebe esta versão sozinho, com as salas e os ajustes de antes. Os links antigos continuam valendo. No Android, baixe de novo. Os arquivos `cyberstand-*` abaixo são os mesmos, para as versões antigas os acharem. Os clipes novos vão para a pasta Vídeos, cyberspace.
