@@ -19,6 +19,7 @@ Em 1/1/2027. Versão publicada: **2.2.0** (1/1/2027). Detalhe de cada versão: `
 
 Com o Pedro:
 - Trocar o nome do aplicativo para "cyberspace." no portal de desenvolvedor do Discord.
+- Próxima versão: `android/` mudou depois da 2.2.0 ("Sair" na notificação fecha a janela flutuante), então suba também `APK_ATUAL`.
 - Conferir num celular de verdade: som por 10 minutos com a tela apagada, Bluetooth, convite abrindo no app.
 - Conferir com amigos na 2.x: bloquear, pedir para assistir, sala fechada. E rabiscos sobre um jogo no Windows.
 

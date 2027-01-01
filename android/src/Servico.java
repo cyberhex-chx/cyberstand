@@ -28,7 +28,7 @@ public class Servico extends Service {
     @Override
     public int onStartCommand(Intent i, int f, int id) {
         if (SAIR.equals(i.getAction())) {
-            if (Principal.aberta != null) Principal.aberta.pedir("sairDaSala()");
+            if (Principal.aberta != null) Principal.aberta.sair();
             stopSelf();
             return START_NOT_STICKY;
         }
