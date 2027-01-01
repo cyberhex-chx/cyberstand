@@ -17,6 +17,7 @@ mod espectador;
 mod identidade;
 mod jogos;
 mod latencia;
+mod leve;
 mod mesa;
 mod nivelador;
 mod palco;
@@ -178,6 +179,8 @@ fn obedecer(linha: &str, sala: &Sala, j: &plataforma::Janela) -> Result<()> {
             }
         }
         "clipe" => sala.tx.send(Evento::Clipe(Some(qual.into())))?,
+        "refazer" => sala.tx.send(Evento::Refazer)?,
+        "leve" => sala.tx.send(Evento::OferecerLeve(qual != "nao"))?,
         "rabiscos" => sala.tx.send(Evento::Rabiscos(qual.parse().ok()))?,
         // Quem assiste: `quem-ve <todos | perguntar | amigos>`, `deixar`, `recusar`.
         "quem-ve" => sala.tx.send(Evento::Pessoas(vec![], serde_json::from_value(qual.into())?))?,
@@ -301,11 +304,16 @@ fn executar() -> Result<()> {
             }
             latencia::CONFERIR.store(true, std::sync::atomic::Ordering::Relaxed);
             let mut antes = std::collections::HashMap::new();
-            // `clipe <arquivo>` salva o que se está vendo; `riscar` desenha nele.
+            // `clipe <arquivo>` salva o que se está vendo; `riscar` desenha nele;
+            // `leve` e `cheia` escolhem a qualidade.
             let (tx, painel) = (sala.tx.clone(), sala.painel.clone());
             std::thread::spawn(move || {
                 std::io::stdin().lines().map_while(Result::ok).try_for_each(|l| match l.strip_prefix("clipe ") {
                     Some(p) => tx.send(Evento::Clipe(Some(p.into()))),
+                    None if l == "leve" || l == "cheia" => {
+                        let quem: Vec<String> = painel.lock().unwrap().transmissoes.iter().map(|t| t.id.clone()).collect();
+                        quem.into_iter().try_for_each(|t| tx.send(Evento::PedirLeve(t, l == "leve")))
+                    }
                     None if l == "riscar" => {
                         let quem: Vec<String> = painel.lock().unwrap().transmissoes.iter().filter(|t| t.rabiscavel).map(|t| t.id.clone()).collect();
                         quem.into_iter().try_for_each(|t| tx.send(Evento::Pedir(t, riscos::mensagem(1, 0, [0, 255, 0], 90, &[[2000, 2000], [3000, 2500], [4000, 2000]]))))

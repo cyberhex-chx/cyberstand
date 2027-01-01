@@ -9,6 +9,8 @@ use crate::{
 use eframe::egui::{self, Frame, Margin, Ui};
 use std::sync::atomic::Ordering;
 
+const LEVE: &str = "Oferecer uma segunda qualidade, mais leve";
+
 fn secao(ui: &mut Ui, titulo: &str, conteudo: impl FnOnce(&mut Ui)) {
     ui.add_space(14.0);
     ui.label(forte(titulo, 18.0));
@@ -216,6 +218,15 @@ impl App {
                 ui.label("Resolução, quadros e qualidade");
                 self.qualidade_de_envio(ui, p);
                 paragrafo(ui, format!("Com {n} assistindo, usa até {} Mbps do seu upload.", n * self.cfg.kbps / 1000));
+            });
+            let l = crate::leve::qualidade(self.qualidade());
+            let mega = format!("{:.1}", l.kbps as f32 / 1000.0).replace('.', ",");
+            let explica = format!("Codifica também em {}p, a {} fps e até {mega} Mbps. Quem está perdendo pacotes passa para ela sozinho, sem piorar a imagem dos outros, e qualquer um pode pedi-la. Pesa mais no seu computador enquanto alguém a usa.", l.altura_max, l.fps);
+            linha(ui, LEVE, &explica, |ui| {
+                if chave(ui, &mut self.cfg.leve, LEVE).changed() {
+                    self.salvar();
+                    let _ = self.tx.send(Evento::OferecerLeve(self.cfg.leve));
+                }
             });
             linha(ui, "Mostrar o cursor", "Quem assiste vê o ponteiro do seu mouse. Vale na hora.", |ui| self.chave_do_cursor(ui));
             linha(ui, "Navegador: só o som de uma aba", "Uma janelinha do próprio navegador pergunta qual. Desligado, vai o som de todas as abas e janelas dele.", |ui| self.chave_da_aba(ui, p));

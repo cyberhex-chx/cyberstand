@@ -7,6 +7,7 @@ Em 1/1/2027. Versão publicada: **2.1.1** (31/12/2026). Detalhe de cada versão:
 - **Transmitir:** janela, tela inteira ou câmera; 720p a 2160p, 30, 60 ou 120 fps. Padrão: 1080p, 60 fps,
   10 Mbps, até 8 pessoas. Som só do jogo, mais programas, aparelho, aba ou microfone. Câmera no canto,
   pausa, clipe de 30 s, rabiscos, atalhos globais, sugestão do jogo aberto.
+- **Segunda qualidade:** até 720p, 30 fps e 2,5 Mbps, para quem perde pacotes ou a pede. Desligada por padrão.
 - **Assistir:** várias ao mesmo tempo, volume guardado por pessoa e por transmissão, nivelador, três
   arranjos de tela, latência à mostra, zoom (já na página; no app, a partir da próxima versão).
 - **Salas:** nome, senha, foto e cor; código QR; só para aprovados; expulsar trocando o código.
@@ -26,8 +27,9 @@ de sinal próprio, termos de uso, contato para abuso.
 
 Limites conhecidos:
 - No Linux só transmite no Hyprland. No Windows, falta ver em placas NVIDIA e Intel de verdade.
+- A segunda qualidade só foi testada com codificação por software; falta medir o peso numa placa de verdade.
 - Sem servidor de repasse: NAT dos dois lados sem IPv6 pode não conectar, salvo com `turn` próprio.
-- Cada pessoa assistindo soma um bitrate inteiro ao upload de quem transmite.
+- Cada pessoa assistindo soma ao upload de quem transmite o bitrate inteiro da qualidade que recebe.
 - No Android não dá para tirar uma pessoa da sala, só trocar o código para todos. Não transmite a tela.
 - Na página comum não há amigos nem bloqueados.
 
@@ -46,6 +48,7 @@ Limites conhecidos:
 | Sem botão "denunciar" | Não há quem receba |
 | Sem servidor de repasse | O Pedro não pretende ter um; por isso o IP fica visível a quem está na sala |
 | GPL-3.0 | Versões derivadas continuam abertas |
+| Segunda qualidade desligada | Não se sabe a rede nem a placa de vídeo de quem transmite; codificar duas vezes pesa |
 | Rabiscos desligados, e escolhidos junto do que transmitir | A camada por cima do jogo pode incomodar anti-cheat |
 | A cor escolhida é aplicada exata | O texto por cima é que vira branco ou preto |
 | Câmera do celular até 15 Mbps | Ele codifica uma vez por pessoa; o Pedro preferiu manter |

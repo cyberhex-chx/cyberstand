@@ -997,7 +997,7 @@ fn discord_so_liga_com_um_clique_e_avisa() {
     let (mut a, _rx) = app(Painel::default());
     assert!(!a.cfg.discord && !escolha_do_discord(&a.cfg, 1).mostrar);
     a.pagina = Pagina::Ajustes;
-    let mut h = janela([1120.0, 2200.0], a);
+    let mut h = janela([1120.0, 2400.0], a);
     h.get_by_role_and_label(CheckBox, "Mostrar minha atividade no Discord").click();
     h.run_steps(4);
     let e = h.state().no_discord.lock().unwrap().clone();
@@ -1033,6 +1033,31 @@ fn foto(ctx: &egui::Context, l: usize, a: usize, n: usize) -> egui::TextureHandl
         Color32::from_rgb((cor[0] as f32 * k) as u8, (cor[1] as f32 * k) as u8, (cor[2] as f32 * k) as u8)
     });
     ctx.load_texture("t", egui::ColorImage::new([l, a], px.collect()), egui::TextureOptions::LINEAR)
+}
+
+#[test]
+fn qualidade_leve_se_oferece_nos_ajustes_e_se_pede_assistindo() {
+    let (mut a, rx) = app(Painel::default());
+    assert!(!a.cfg.leve, "desligada por padrão");
+    a.pagina = Pagina::Ajustes;
+    let mut h = janela([1120.0, 1900.0], a);
+    h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Oferecer uma segunda qualidade, mais leve").click();
+    h.run_steps(4);
+    assert!(h.state().cfg.leve && matches!(rx.try_iter().last(), Some(Evento::OferecerLeve(true))));
+
+    let t = |tem_leve, leve| Transmissao { ligada: true, tem_leve, leve, ..fonte("Bia", "Bia", true) };
+    for (tem, leve, nome) in [(false, false, None), (true, false, Some("Pedir a imagem mais leve")), (true, true, Some("Voltar à imagem normal"))] {
+        let (a, rx) = app(Painel { sala: na_do_amigo(), transmissoes: vec![t(tem, leve)], ..Default::default() });
+        let mut h = janela([1120.0, 720.0], a);
+        h.hover_at(egui::pos2(700.0, 300.0));
+        h.run_steps(3);
+        let Some(nome) = nome else {
+            assert!(h.query_by_label("Pedir a imagem mais leve").is_none());
+            continue;
+        };
+        clicar(&mut h, nome);
+        assert!(rx.try_iter().any(|e| matches!(e, Evento::PedirLeve(id, sim) if id == "Bia" && sim != leve)));
+    }
 }
 
 #[test]
@@ -1282,6 +1307,8 @@ fn imagens() {
         ("rabisco", Painel { transmissoes: vec![Transmissao { rabiscavel: true, riscos: rabiscada(), ..ligada("Bia") }], ..visita.clone() }, Sala, false, g),
         ("p-rabisco", Painel { transmissoes: vec![Transmissao { rabiscavel: true, riscos: rabiscada(), ..ligada("Bia") }], ..visita.clone() }, Sala, false, p),
         ("controles-rabisco", Painel { transmissoes: vec![Transmissao { rabiscavel: true, ..ligada("Bia") }], ..visita.clone() }, Sala, false, g),
+        ("controles-leve", Painel { transmissoes: vec![Transmissao { rabiscavel: true, tem_leve: true, leve: true, ..ligada("Bia") }], ..visita.clone() }, Sala, false, g),
+        ("p-controles-leve", Painel { transmissoes: vec![Transmissao { rabiscavel: true, tem_leve: true, ..ligada("Bia") }], ..visita.clone() }, Sala, false, p),
         ("escolher", Painel { transmissoes: vec![fonte("Bia", "Bia", false), fonte("Caio", "Caio", false)], ..visita.clone() }, Sala, false, g),
         ("vendo", vendo.clone(), Sala, false, g),
         ("insistindo", insistindo(), Sala, false, g),

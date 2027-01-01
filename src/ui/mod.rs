@@ -50,6 +50,8 @@ pub const LATERAL_MIN: f32 = 252.0;
 const LATERAL_MAX: f32 = 340.0;
 /// O que sobra ao lado da lateral na menor janela em que ela aparece inteira.
 const CONTEUDO_MIN: f32 = 608.0;
+const PEDIR_LEVE: &str = "Pedir a imagem mais leve";
+const LARGAR_LEVE: &str = "Voltar à imagem normal";
 const CLIPE: &str = "Clipar últimos 30 segundos";
 const PERFIL: &str = "Mudar o nome, a foto e a cor";
 
@@ -572,6 +574,7 @@ impl App {
                     } else {
                         "na sala".into()
                     };
+                    let t = if x.assistindo && x.leve { format!("{t}, qualidade leve") } else { t };
                     let amiga = relacao(&self.cfg.pessoas, &x.chave) == Some(Relacao::Amiga);
                     let t = if amiga { format!("de amigos, {t}") } else { t };
                     if let Some(a) = ao_vivo {
@@ -629,6 +632,9 @@ impl App {
                     ui.add_space(8.0);
                     self.regua_do_volume(ui, t, 160.0);
                 });
+                if t.tem_leve && opcao_do_menu(ui, Icone::Leve, if t.leve { LARGAR_LEVE } else { PEDIR_LEVE }) {
+                    let _ = self.tx.send(Evento::PedirLeve(t.id.clone(), !t.leve));
+                }
                 if opcao_do_menu(ui, Icone::Nivel, if self.cfg.nivelar { "Parar de nivelar o volume" } else { "Nivelar o volume" }) {
                     self.cfg.nivelar = !self.cfg.nivelar;
                     crate::nivelador::LIGADO.store(self.cfg.nivelar, Ordering::Relaxed);
@@ -1466,6 +1472,10 @@ impl App {
                 }
                 if t.rabiscavel && so_icone(ui, Icone::Caneta, "Rabiscar nesta tela", false).clicked() {
                     self.pegar_a_caneta(t);
+                }
+                // Na janela estreita não cabem as duas; no menu ela está sempre.
+                if t.tem_leve && !(estreita && t.rabiscavel) && so_icone(ui, Icone::Leve, if t.leve { LARGAR_LEVE } else { PEDIR_LEVE }, t.leve).clicked() {
+                    let _ = self.tx.send(Evento::PedirLeve(t.id.clone(), !t.leve));
                 }
                 if !minha {
                     self.volume(ui, t, estreita);

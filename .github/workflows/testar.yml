@@ -336,6 +336,9 @@ jobs:
       - name: Rabiscar na tela de quem transmite
         if: matrix.parte == 'pagina'
         run: node testes/rabiscos.mjs "$(command -v google-chrome)" squashfs-root/AppRun
+      - name: Segunda qualidade para quem tem a conexão ruim
+        if: matrix.parte == 'pagina'
+        run: node testes/leve.mjs "$(command -v google-chrome)" squashfs-root/AppRun
       - name: Identidade, com as mesmas contas no app e na página
         if: matrix.parte == 'pagina'
         run: node testes/identidade.mjs

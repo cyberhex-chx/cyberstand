@@ -18,6 +18,7 @@ use crate::{
     assistir::{Espelho, Imagem, Recepcao},
     config::{Config, Destino},
     latencia::Medidor,
+    leve::{self, Faixa, Juiz, Leve},
     camada::{Camada, Tamanho},
     mesa::{Fonte, Mesa},
     riscos::Lousa,
@@ -51,7 +52,11 @@ pub enum Evento {
     Conexao(String, u64, Pc),
     Recebendo(String, u64, Pc),
     FalhaAoReceber(String, u64, String),
-    QuadroChave,
+    QuadroChave(Faixa),
+    /// A segunda codificação não funcionou; a transmissão segue.
+    LeveFalhou(u64, String),
+    /// Codificar também uma versão leve para quem tem a conexão lenta.
+    OferecerLeve(bool),
     Fim(u64, String),
     /// A captura precisa ser montada de novo com as mesmas escolhas.
     Refazer,
@@ -79,6 +84,8 @@ pub enum Evento {
     Rosto(Option<Arc<Retrato>>, Option<Cor>),
     Entrar(Destino),
     Assistir(String, bool),
+    /// Receber de alguém a versão leve, se ele a oferece.
+    PedirLeve(String, bool),
     /// Ver ou não a nossa própria transmissão.
     VerMinha(bool),
     /// `None` quando vale tentar com outro decodificador.
@@ -118,6 +125,8 @@ pub struct Pessoa {
     pub chave: String,
     /// Não deixamos que nos assista.
     pub recusada: bool,
+    /// Recebe de nós a versão leve.
+    pub leve: bool,
 }
 
 /// Alguém esperando uma resposta nossa.
@@ -157,6 +166,9 @@ pub struct Transmissao {
     /// Quem transmite deixa rabiscar na tela dele.
     pub rabiscavel: bool,
     pub riscos: Lousa,
+    /// Quem transmite oferece a versão leve, e se a pedimos.
+    pub tem_leve: bool,
+    pub leve: bool,
 }
 
 /// O que aconteceu com o último pedido de clipe.
@@ -237,6 +249,9 @@ struct Presente {
     antigo: bool,
     /// Quantos rabiscos mandou neste segundo.
     ritmo: (Instant, u32),
+    /// Pediu a versão leve; sem pedir, a conexão decide.
+    pediu_leve: bool,
+    juiz: Juiz,
 }
 
 /// Tentativas seguidas de ligar duas pessoas, até conectar ou alguém desistir.
@@ -312,6 +327,8 @@ struct Outro {
     resumido: u64,
     rabiscavel: bool,
     riscos: Lousa,
+    tem_leve: bool,
+    leve: bool,
 }
 
 impl Outro {
@@ -328,7 +345,7 @@ fn limpo(v: &Value, max: usize) -> String {
 
 /// Encoders deslocam os carimbos (o NVENC soma 1000 h) e compensam no segmento,
 /// que não atravessa para outro pipeline. Aqui o tempo vira absoluto.
-fn em_tempo_corrido(s: gst::Sample) -> Option<gst::Sample> {
+pub fn em_tempo_corrido(s: gst::Sample) -> Option<gst::Sample> {
     let seg = s.segment()?.downcast_ref::<gst::ClockTime>()?;
     let b = s.buffer()?;
     let pts = seg.to_running_time(b.pts()?)?;
@@ -383,7 +400,7 @@ const ENVIAR_AVATAR: Duration = Duration::from_secs(4);
 /// Uma sala cheia não se pede de uma vez.
 const PEDIDOS_MAX: usize = 8;
 
-type Plateia = Arc<RwLock<Vec<Arc<Espectador>>>>;
+pub type Plateia = Arc<RwLock<Vec<Arc<Espectador>>>>;
 type Reflexo = Arc<RwLock<Option<Arc<Espelho>>>>;
 
 const CAMERA_OCUPADA: &str = "a câmera parou ou não abriu; veja se ela está ligada e se outro programa a está usando";
@@ -444,19 +461,16 @@ impl Captura {
                         if let Some((l, a)) = s.caps().and_then(|c| c.structure(0)).and_then(|s| Some((s.get::<i32>("width").ok()?, s.get::<i32>("height").ok()?))) {
                             tm.guardar(l as u32, a as u32);
                         }
-                        if let Some(d) = s.buffer().and_then(|b| b.pts()).and_then(|p| rl.time().checked_sub(base + p)) {
-                            let antes = dm.load(Ordering::Relaxed);
-                            dm.store(if antes == 0 { d.useconds() } else { (antes * 15 + d.useconds()) / 16 }, Ordering::Relaxed);
-                        }
+                        medir_demora(&dm, &s, &rl, base);
                         let mut falta = gv.video(&s);
                         for e in pl.read().unwrap().iter() {
-                            falta |= !e.enviar_video(&s);
+                            falta |= !e.enviar_video(Faixa::Cheia, &s);
                         }
                         if let Some(e) = &*rf.read().unwrap() {
                             falta |= !e.enviar(&s);
                         }
                         if falta {
-                            let _ = t.send(Evento::QuadroChave);
+                            let _ = t.send(Evento::QuadroChave(Faixa::Cheia));
                         }
                         Ok(gst::FlowSuccess::Ok)
                     })
@@ -511,16 +525,31 @@ impl Captura {
 
     fn ajustar(&mut self, kbps: u32) {
         let Some(e) = &self.encoder else { return };
-        if kbps == self.kbps || e.find_property("bitrate").is_none() {
-            return;
+        if kbps != self.kbps && ajustar_encoder(e, kbps, self.q.fps) {
+            self.kbps = kbps;
         }
-        self.kbps = kbps;
-        // O openh264enc é o único que mede em bits por segundo.
-        let unidade = if e.factory().is_some_and(|f| f.name() == "openh264enc") { 1000 } else { 1 };
-        e.set_property("bitrate", kbps * unidade);
-        if e.find_property("vbv-buffer-size").is_some() {
-            e.set_property("vbv-buffer-size", kbps * 5 / 2 / self.q.fps);
-        }
+    }
+}
+
+/// Muda o bitrate com o codificador correndo; falso se ele não deixa.
+pub fn ajustar_encoder(e: &gst::Element, kbps: u32, fps: u32) -> bool {
+    if e.find_property("bitrate").is_none() {
+        return false;
+    }
+    // O openh264enc é o único que mede em bits por segundo.
+    let unidade = if e.factory().is_some_and(|f| f.name() == "openh264enc") { 1000 } else { 1 };
+    e.set_property("bitrate", kbps * unidade);
+    if e.find_property("vbv-buffer-size").is_some() {
+        e.set_property("vbv-buffer-size", kbps * 5 / 2 / fps);
+    }
+    true
+}
+
+/// Média da captura ao envio, em microssegundos.
+pub fn medir_demora(media: &AtomicU64, s: &gst::Sample, relogio: &gst::Clock, base: gst::ClockTime) {
+    if let Some(d) = s.buffer().and_then(|b| b.pts()).and_then(|p| relogio.time().checked_sub(base + p)) {
+        let antes = media.load(Ordering::Relaxed);
+        media.store(if antes == 0 { d.useconds() } else { (antes * 15 + d.useconds()) / 16 }, Ordering::Relaxed);
     }
 }
 
@@ -738,11 +767,17 @@ struct Motor {
     camada: Option<Camada>,
     riscos: Lousa,
     regulador: Regulador,
+    /// Só existe enquanto alguém a assiste.
+    leve: Option<Leve>,
+    /// Não funcionou nesta transmissão: não insiste.
+    leve_falhou: bool,
+    regulador_leve: Regulador,
     geracao: u64,
     relogio: gst::Clock,
     base: gst::ClockTime,
-    quer_chave: bool,
-    ultima_chave: Instant,
+    /// De cada `Faixa`.
+    quer_chave: [bool; 2],
+    ultima_chave: [Instant; 2],
     ultimo_resumo: Instant,
     ultima_rede: Instant,
     tocar: fn(Aviso),
@@ -818,8 +853,11 @@ impl Motor {
             geracao: 0,
             relogio,
             base,
-            quer_chave: false,
-            ultima_chave: Instant::now(),
+            quer_chave: [false; 2],
+            ultima_chave: [Instant::now(); 2],
+            leve: None,
+            leve_falhou: false,
+            regulador_leve: Regulador::novo(0),
             ultimo_resumo: Instant::now(),
             ultima_rede: Instant::now(),
             tocar: crate::avisos::tocar,
@@ -840,11 +878,15 @@ impl Motor {
                 Err(RecvTimeoutError::Timeout) => {}
             }
             // Vários pedidos juntos viram um só: quadro-chave é caro na rede.
-            if self.quer_chave && self.ultima_chave.elapsed() > Duration::from_millis(300) {
-                self.quer_chave = false;
-                self.ultima_chave = Instant::now();
-                if let Some(c) = &self.captura {
-                    c.pedir_chave();
+            for f in [Faixa::Cheia, Faixa::Leve] {
+                let i = f as usize;
+                if !self.quer_chave[i] || self.ultima_chave[i].elapsed() <= Duration::from_millis(300) {
+                    continue;
+                }
+                (self.quer_chave[i], self.ultima_chave[i]) = (false, Instant::now());
+                match f {
+                    Faixa::Cheia => self.captura.iter().for_each(Captura::pedir_chave),
+                    Faixa::Leve => self.leve.iter().for_each(Leve::pedir_chave),
                 }
             }
             if segundo.elapsed() >= Duration::from_secs(1) {
@@ -874,7 +916,7 @@ impl Motor {
                     Pc::Connected => {
                         p.ligado = true;
                         p.insistencia.terminou("conectou com");
-                        self.quer_chave = true;
+                        self.quer_chave = [true; 2];
                     }
                     Pc::Failed | Pc::Closed => self.soltar(&id),
                     _ => {}
@@ -965,7 +1007,31 @@ impl Motor {
                 }
                 self.mostrar_transmissoes();
             }
-            Evento::QuadroChave => self.quer_chave = true,
+            Evento::QuadroChave(f) => self.quer_chave[f as usize] = true,
+            Evento::LeveFalhou(n, motivo) if n == self.geracao => {
+                anotar!("qualidade leve falhou: {motivo}");
+                self.leve_falhou = true;
+                self.largar_leve();
+                self.painel.lock().unwrap().aviso = Some("a segunda qualidade não funcionou neste computador; todos seguem na principal".into());
+                self.anunciar_mudanca();
+                (self.avisar)();
+            }
+            Evento::LeveFalhou(..) => {}
+            Evento::OferecerLeve(sim) => {
+                self.cfg.leve = sim;
+                self.leve_falhou = false;
+                if !sim {
+                    self.largar_leve();
+                }
+                self.anunciar_mudanca();
+            }
+            Evento::PedirLeve(de, sim) => {
+                if let Some(o) = self.outros.get_mut(&de) {
+                    o.leve = sim;
+                }
+                self.oi();
+                self.mostrar_transmissoes();
+            }
             Evento::Fim(n, motivo) if n == self.geracao => {
                 anotar!("transmissão encerrada: {motivo}");
                 self.parar();
@@ -1010,7 +1076,7 @@ impl Motor {
                     anotar!("{}", if sim { "transmissão pausada" } else { "transmissão retomada" });
                     self.mesa.pausar(sim);
                     self.painel.lock().unwrap().pausada = sim;
-                    self.quer_chave = true;
+                    self.quer_chave = [true; 2];
                     self.anunciar_mudanca();
                     (self.avisar)();
                 }
@@ -1144,6 +1210,8 @@ impl Motor {
             return self.esperar(j, q);
         }
         self.desistir();
+        self.largar_leve();
+        self.leve_falhou = false;
         let estava = self.captura.take().is_some();
         // Quem troca o que transmite quer que o novo apareça.
         if self.painel.lock().unwrap().no_ar.as_ref().is_some_and(|a| a.id != j.id) {
@@ -1155,6 +1223,7 @@ impl Motor {
         }
         self.geracao += 1;
         self.regulador = Regulador::novo(q.kbps);
+        self.regulador_leve = Regulador::novo(leve::qualidade(q).kbps);
         let r = Captura::nova(&j, q, self.geracao, &self.relogio, self.base, &self.plateia, &self.reflexo, &self.mesa, &self.tx);
         let mut p = self.painel.lock().unwrap();
         match r {
@@ -1196,6 +1265,7 @@ impl Motor {
 
     fn parar(&mut self) {
         anotar!("transmissão parada");
+        self.largar_leve();
         if self.captura.take().is_some() {
             (self.tocar)(Aviso::Encerrei);
         }
@@ -1207,6 +1277,60 @@ impl Motor {
         self.cuidar_da_camada();
         self.refletir();
         self.anunciar_mudanca();
+    }
+
+    /// Todos voltam à principal no próximo quadro-chave dela.
+    fn largar_leve(&mut self) {
+        self.leve = None;
+        for c in self.presentes.values().filter_map(|p| p.conexao.as_ref()) {
+            c.mirar(Faixa::Cheia);
+        }
+        self.quer_chave[Faixa::Cheia as usize] = true;
+    }
+
+    fn oferece_leve(&self) -> bool {
+        self.cfg.leve && !self.leve_falhou && self.captura.is_some()
+    }
+
+    /// Quem recebe qual, e as perdas de cada grupo. Quem começou a perder agora não
+    /// conta contra os outros: em segundos ou passa, ou ele muda de grupo.
+    fn repartir(&mut self) -> [f64; 2] {
+        let (mut piores, mut usada, mut mudou) = ([0f64; 2], false, [false; 2]);
+        let oferece = self.oferece_leve();
+        for (id, p) in &mut self.presentes {
+            let Some(c) = p.conexao.as_ref().filter(|_| p.ligado) else { continue };
+            let perda = c.medicao.lock().unwrap().perda;
+            let quer = oferece && (p.juiz.passo(perda) || p.pediu_leve);
+            let alvo = if quer { Faixa::Leve } else { Faixa::Cheia };
+            if c.mirar(alvo) {
+                anotar!("enviando a {}: qualidade {alvo:?}{}", curto(id), if p.pediu_leve { ", a pedido" } else { "" });
+                mudou[alvo as usize] = true;
+            }
+            let atual = c.faixa();
+            usada |= quer || (atual == Faixa::Leve && self.leve.is_some());
+            if atual == alvo && !(oferece && p.juiz.em_duvida()) {
+                piores[atual as usize] = piores[atual as usize].max(perda);
+            }
+        }
+        for (q, m) in self.quer_chave.iter_mut().zip(mudou) {
+            *q |= m;
+        }
+        if !usada && self.leve.take().is_some() {
+            anotar!("qualidade leve desligada: ninguém a assiste");
+        }
+        if let (true, None, Some(c)) = (usada, &self.leve, &self.captura) {
+            let entrada = c.encoder.as_ref().and_then(|e| e.static_pad("sink"));
+            match entrada.ok_or_else(|| anyhow!("sem codificador")).and_then(|e| Leve::nova(e, c.q, self.geracao, &self.relogio, self.base, &self.plateia, &self.tx)) {
+                Ok(l) => {
+                    self.leve = Some(l);
+                    self.regulador_leve = Regulador::novo(leve::qualidade(c.q).kbps);
+                }
+                Err(e) => {
+                    let _ = self.tx.send(Evento::LeveFalhou(self.geracao, format!("{e:#}")));
+                }
+            }
+        }
+        piores
     }
 
     /// A camada por cima da tela existe só enquanto se permite rabiscar e há o que
@@ -1297,7 +1421,7 @@ impl Motor {
         let regra = if para.is_empty() { self.regra.clone() } else { Value::Null };
         self.falar(
             para,
-            json!({"t": "sala", "v": 4, "dh": self.sinal.sessao.dh(), "regra": regra, "c": self.copia, "quem": self.nome(), "av": eu.avatar, "cor": eu.cor_em_texto(), "vendo": self.quem_me_ve(), "no_ar": app, "pausa": pausa, "nome_sala": sala.nome, "cara": {"av": sala.rosto.avatar, "cor": sala.rosto.cor_em_texto(), "v": sala.cara}, "rab": self.cfg.rabiscos.then_some(self.cfg.rabiscos_somem), "dono": sala.minha, "certa": sala.minha || self.ouvidos.dono, "gente": self.presentes.len(), "stun": crate::endereco::stun(&self.cfg.stun), "turn": turn}),
+            json!({"t": "sala", "v": 4, "dh": self.sinal.sessao.dh(), "regra": regra, "c": self.copia, "quem": self.nome(), "av": eu.avatar, "cor": eu.cor_em_texto(), "vendo": self.quem_me_ve(), "no_ar": app, "pausa": pausa, "leve": self.oferece_leve(), "nome_sala": sala.nome, "cara": {"av": sala.rosto.avatar, "cor": sala.rosto.cor_em_texto(), "v": sala.cara}, "rab": self.cfg.rabiscos.then_some(self.cfg.rabiscos_somem), "dono": sala.minha, "certa": sala.minha || self.ouvidos.dono, "gente": self.presentes.len(), "stun": crate::endereco::stun(&self.cfg.stun), "turn": turn}),
         );
     }
 
@@ -1415,8 +1539,9 @@ impl Motor {
     fn oi(&mut self) {
         self.ultimo_oi = Instant::now();
         let ver: Vec<&String> = self.outros.iter().filter(|(_, o)| o.escolha == Some(true)).map(|(i, _)| i).collect();
+        let leve: Vec<&String> = self.outros.iter().filter(|(_, o)| o.leve && o.escolha == Some(true)).map(|(i, _)| i).collect();
         let eu = self.meu_rosto();
-        self.pedir("", json!({"t": "oi", "nome": self.nome(), "av": eu.avatar, "cor": eu.cor_em_texto(), "ver": ver, "c": self.copia, "dh": self.sinal.sessao.dh()}));
+        self.pedir("", json!({"t": "oi", "nome": self.nome(), "av": eu.avatar, "cor": eu.cor_em_texto(), "ver": ver, "leve": leve, "c": self.copia, "dh": self.sinal.sessao.dh()}));
     }
 
     fn despedir(&self) {
@@ -1936,7 +2061,10 @@ impl Motor {
                     quer,
                     antigo: v["ver"].is_null(),
                     ritmo: (agora, 0),
+                    pediu_leve: false,
+                    juiz: Juiz::default(),
                 });
+                p.pediu_leve = v["leve"].as_array().is_some_and(|l| l.iter().any(|x| x.as_str() == Some(&self.eu)));
                 (p.nome, p.visto, p.quer, p.hora) = (nome, agora, quer, v["h"].as_u64().unwrap_or(0));
                 (p.rosto, p.vendo) = (Rosto::da_sala(&v), vendo);
                 if !quer {
@@ -2063,11 +2191,13 @@ impl Motor {
                     resumido: 0,
                     rabiscavel: false,
                     riscos: Lousa::default(),
+                    tem_leve: false,
+                    leve: false,
                 });
                 o.visto = agora;
                 let herdou = anterior.as_ref().is_some_and(|a| o.escolha.is_none() && a.escolha.is_some());
                 if let Some(a) = anterior.filter(|_| herdou) {
-                    (o.escolha, o.volume, o.mudo) = (a.escolha, a.volume, a.mudo);
+                    (o.escolha, o.volume, o.mudo, o.leve) = (a.escolha, a.volume, a.mudo, a.leve);
                 }
                 let no_ar = v["no_ar"].as_str().is_some();
                 if no_ar != o.no_ar.is_some() {
@@ -2089,6 +2219,7 @@ impl Motor {
                 }
                 let dura = v["rab"].as_u64().filter(|_| no_ar);
                 o.rabiscavel = dura.is_some();
+                o.tem_leve = no_ar && v["leve"] == true;
                 {
                     let mut q = o.riscos.lock().unwrap();
                     match dura {
@@ -2229,7 +2360,7 @@ impl Motor {
         let v = self.outros.remove(&velho).unwrap();
         let n = self.outros.get_mut(&novo).unwrap();
         if n.escolha.is_none() && n.no_ar.is_some() {
-            (n.escolha, n.volume, n.mudo) = (v.escolha, v.volume, v.mudo);
+            (n.escolha, n.volume, n.mudo, n.leve) = (v.escolha, v.volume, v.mudo, v.leve);
         }
         self.oi();
         true
@@ -2307,6 +2438,8 @@ impl Motor {
                     tentativa: o.insistencia.vezes,
                     rabiscavel: o.rabiscavel,
                     riscos: o.riscos.clone(),
+                    tem_leve: o.tem_leve,
+                    leve: o.leve,
                 })
             })
             .collect();
@@ -2346,7 +2479,7 @@ impl Motor {
                 p.ligado = false;
                 p.insistencia.tentou();
                 p.desde = Instant::now();
-                self.quer_chave = true;
+                self.quer_chave = [true; 2];
             }
             Err(e) => self.painel.lock().unwrap().aviso = Some(format!("falha ao conectar {}: {e:#}", p.nome)),
         }
@@ -2411,7 +2544,7 @@ impl Motor {
                 .iter()
                 .filter_map(|(id, p)| {
                     let m = *p.conexao.as_ref()?.medicao.lock().unwrap();
-                    Some(format!("{} {} {:.0} ms {:.1}% de perda", curto(id), if p.ligado { "ligado" } else { "conectando" }, m.rtt_ms, m.perda * 100.0))
+                    Some(format!("{} {} {:.0} ms {:.1}% de perda, {:?}", curto(id), if p.ligado { "ligado" } else { "conectando" }, m.rtt_ms, m.perda * 100.0, p.conexao.as_ref()?.faixa()))
                 })
                 .collect();
             anotar!("no ar: {fps:.0} fps {kbps} kbps, sinal {}, assistindo [{}]", self.sinal.conectados(), quem.join("; "));
@@ -2494,24 +2627,25 @@ impl Motor {
         if voltou || self.outros.len() != antes {
             self.mostrar_transmissoes();
         }
-        let mut pior = 0f64;
+        let [pior, pior_leve] = self.repartir();
         let mut pessoas = vec![];
         for (id, p) in &self.presentes {
-            let mut m = Medicao::default();
+            let (mut m, mut leve) = (Medicao::default(), false);
             if let Some(c) = p.conexao.as_ref().filter(|_| p.ligado) {
                 m = *c.medicao.lock().unwrap();
-                pior = pior.max(m.perda);
+                leve = c.faixa() == Faixa::Leve;
                 c.medir();
             }
             let chave = chave_de(&p.pessoa, &p.copia);
-            pessoas.push(Pessoa { id: id.clone(), nome: p.nome.clone(), rosto: p.rosto.clone(), assistindo: p.ligado, vendo: p.vendo.clone(), medicao: m, recusada: self.decididos.get(self.quem_e(id, &chave)) == Some(&false), pessoa: p.pessoa.clone(), chave });
+            pessoas.push(Pessoa { id: id.clone(), nome: p.nome.clone(), rosto: p.rosto.clone(), assistindo: p.ligado, vendo: p.vendo.clone(), medicao: m, recusada: self.decididos.get(self.quem_e(id, &chave)) == Some(&false), leve, pessoa: p.pessoa.clone(), chave });
         }
         pessoas.sort_by(|a, b| a.nome.cmp(&b.nome));
         // Poucos bytes, e sem isto quem assiste não teria como saber a parte de cá.
         if let (Some(c), true) = (&self.captura, self.ultima_rede.elapsed() > Duration::from_secs(3)) {
             self.ultima_rede = Instant::now();
-            let captura = c.demora.load(Ordering::Relaxed) as f64 / 1000.0;
+            let demora = |d: &AtomicU64| d.load(Ordering::Relaxed) as f64 / 1000.0;
             for x in pessoas.iter().filter(|x| x.assistindo && x.medicao.rtt_ms > 0.0) {
+                let captura = demora(self.leve.as_ref().filter(|_| x.leve).map_or(&c.demora, |l| &l.demora));
                 self.falar(&x.id, json!({"t": "rede", "volta": x.medicao.rtt_ms, "captura": captura}));
             }
         }
@@ -2530,6 +2664,9 @@ impl Motor {
         painel.kbps = 0;
         if let Some(c) = &mut self.captura {
             c.ajustar(self.regulador.passo(pior));
+            if let Some(l) = &mut self.leve {
+                l.ajustar(self.regulador_leve.passo(pior_leve));
+            }
             painel.fps = c.quadros.swap(0, Ordering::Relaxed) as f32 / dt;
             painel.kbps = c.kbps;
         }
@@ -2660,7 +2797,7 @@ mod testes {
         let quadros = |m: &Motor| m.painel.lock().unwrap().minha.as_ref().and_then(|t| t.imagem.as_ref()).map_or(0, |i| i.numero.load(Ordering::Relaxed));
         while quadros(&m) < 20 && comeco.elapsed() < Duration::from_secs(20) {
             if let Ok(e) = rx.recv_timeout(Duration::from_millis(20)) {
-                let chave = matches!(e, Evento::QuadroChave);
+                let chave = matches!(e, Evento::QuadroChave(_));
                 m.tratar(e);
                 if let (true, Some(c)) = (chave, &m.captura) {
                     c.pedir_chave();

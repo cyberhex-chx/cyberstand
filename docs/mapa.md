@@ -12,6 +12,7 @@ Nomes em vez de números de linha, que mudam. Para achar: `grep -n 'fn transmiti
 | Amigos, bloqueio, quem pode assistir | `pessoas.rs`; em `Motor`: `pode_ver`, `perguntar`, `decidir`, `mudar_pessoas` | `podeVer`, `decidir`, `mudarRelacao`, `aplicarQuemVe` |
 | Sala fechada, aprovar, expulsar, trocar código | `Motor`: `mudar_regras`, `aprovar`, `expulsar`, `contar_o_codigo` | `aprenderRegras`, `mudarDeCodigo`; nas salas criadas no Android: `mudarEntrada`, `bater`, `aprovar`, `trocarCodigo` |
 | Transmitir | `Motor::transmitir`, `Captura` (em `sala.rs`), `espectador.rs` | `camera` (só câmera) |
+| Segunda qualidade, e quem recebe qual | `leve.rs`: `Leve`, `Juiz`; `Motor::repartir`; `Espectador::enviar_video` | `pedirLeve` |
 | Bitrate que recua | `sala.rs`: `Regulador` | `camera` |
 | Assistir, decodificar, desenhar | `assistir.rs`, `palco.rs` | `Fonte` |
 | Insistir na conexão bloqueada | `Motor::insistir`, `Insistencia`; IP público em `endereco.rs` | `Fonte`, `PRAZO` |
