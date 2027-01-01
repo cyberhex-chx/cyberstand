@@ -26,7 +26,16 @@ Variáveis de teste: `CYBERSTAND_CONFIG` (sempre, com arquivo temporário), `CYB
 `CYBERSTAND_SENHA`.
 
 No GitHub, `testar.yml` roda 13 trabalhos em push para `main` ou ramos `v*`. Outros ramos e pull
-requests não disparam nada sozinhos: use `workflow_dispatch`.
+requests não disparam nada sozinhos: use `workflow_dispatch`, dizendo em `assunto` o que a rodada
+testa. Ele vira o título dela na lista:
+
+    gh api repos/cyberhex-chx/cyberstand/actions/workflows/testar.yml/dispatches \
+      -f ref=<ramo> -f 'inputs[assunto]=Segunda qualidade: troca automática na página (PR 4)'
+
+Diga a mudança e, se for repetição, o que mudou desde a anterior. "Testar" ou "correções" não servem.
+
+Em push, o título é o do commit. Ao juntar um PR, use o título dele no commit de junção
+(`commit_title`), e não "Merge pull request #N from ...".
 
 ## Publicar uma versão
 

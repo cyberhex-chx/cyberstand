@@ -2,10 +2,17 @@
 # publicar aquele commit (veja release.yml), então nenhum teste daqui pode ser
 # opcional.
 name: Testar
+# O título na lista de rodadas. Num push fica vazio, e o GitHub usa o do commit.
+run-name: ${{ inputs.assunto }}
 on:
   push:
     branches: [main, 'v[0-9]*']
   workflow_dispatch:
+    inputs:
+      assunto:
+        description: 'O que esta rodada testa (vira o título dela na lista)'
+        required: true
+        type: string
   workflow_call:
 permissions:
   contents: read
