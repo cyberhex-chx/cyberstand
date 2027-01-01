@@ -64,8 +64,9 @@ ate 20 "serviço desligado" nao servico
 
 # A sala ficou guardada: um toque entra, sem perguntar nada nem assistir sozinho.
 abrir
-ate 30 "sala guardada" tocar 'Dona'
-ate 30 "de volta à sala" achar 'Pessoas \(2\)'
+# O nome dela também estava na tela da sala, que às vezes ainda aparece: só vale o toque na lista.
+da_lista() { achar 'Pessoas \(2\)' || { achar 'Criar uma sala' && tocar 'Dona'; return 1; }; }
+ate 60 "de volta à sala" da_lista
 nao assistindo
 # Fechar a janelinha no X é parar de assistir, e não só de ver.
 tocar 'Assistir'; ate 30 "imagem de novo" assistindo
@@ -75,7 +76,10 @@ fechar_no_x() {
   flutua || return 0
   read -r x1 y1 x2 y2 < <(adb shell dumpsys activity activities | grep -oE 'mBounds=Rect\([0-9]+, [0-9]+ - [0-9]+, [0-9]+\)' | grep -v 'Rect(0, 0' | head -n 1 | tr -c '0-9\n' ' ')
   adb shell "input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2)); sleep 1.2; input tap $((x2 - 64)) $((y1 + 64))"
-  sleep 3; nao flutua
+  sleep 3
+  # O toque no meio pode abrir o app em tela cheia, que também não é flutuar: fechada é não estar na frente.
+  if na_frente && nao flutua; then adb shell input keyevent HOME; sleep 2; return 1; fi
+  nao flutua
 }
 ate 60 "fechada no X" fechar_no_x
 ate 20 "fechada, para de assistir" nao assistindo
