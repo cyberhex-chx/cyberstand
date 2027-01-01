@@ -10,7 +10,7 @@ Nomes em vez de números de linha, que mudam. Para achar: `grep -n 'fn transmiti
 | Mensagens cifradas, brokers MQTT, código e senha | `sinal.rs`: `Sinal`, `Cofre`, `Horas` | `Mqtt`, `preparar`, `cifrar`, `repetida` |
 | Identidade, assinatura, código de segurança | `identidade.rs`: `Identidade`, `Sessao`, `Par`, `conferir` | `fazerSessao`, `assinar`, `conferir`, `codigoDeSeguranca` |
 | Amigos, bloqueio, quem pode assistir | `pessoas.rs`; em `Motor`: `pode_ver`, `perguntar`, `decidir`, `mudar_pessoas` | `podeVer`, `decidir`, `mudarRelacao`, `aplicarQuemVe` |
-| Sala fechada, aprovar, expulsar, trocar código | `Motor`: `mudar_regras`, `aprovar`, `expulsar`, `contar_o_codigo` | `aprenderRegras`, `mudarDeCodigo` |
+| Sala fechada, aprovar, expulsar, trocar código | `Motor`: `mudar_regras`, `aprovar`, `expulsar`, `contar_o_codigo` | `aprenderRegras`, `mudarDeCodigo`; nas salas criadas no Android: `mudarEntrada`, `bater`, `aprovar`, `trocarCodigo` |
 | Transmitir | `Motor::transmitir`, `Captura` (em `sala.rs`), `espectador.rs` | `camera` (só câmera) |
 | Bitrate que recua | `sala.rs`: `Regulador` | `camera` |
 | Assistir, decodificar, desenhar | `assistir.rs`, `palco.rs` | `Fonte` |
@@ -24,7 +24,7 @@ Nomes em vez de números de linha, que mudam. Para achar: `grep -n 'fn transmiti
 | Nivelador e volume guardado | `nivelador.rs`; `pessoas.rs`: `guardar_volume` | `nivelar`, `guardarVolume` |
 | Rabiscos | `riscos.rs`, `ui/rabiscos.rs`; por cima da tela, `camada/` | `Lousa` |
 | Clipes de 30 segundos | `clipe.rs` | |
-| Foto e cor de pessoa e de sala | `retrato.rs`, `ui/rosto.rs` | `receberFoto`, `rosto`, `recorte` |
+| Foto e cor de pessoa e de sala | `retrato.rs`, `ui/rosto.rs` | `receberFoto`, `rosto`, `recorte`, `mudarCara` |
 | Cor do app | `ui/pecas.rs`; `App::vestir_a_cor` | `tons`, `pintarTema` |
 | Jogo aberto sugerido | `jogos.rs`, `ui/jogo.rs`, `plataforma/nomes.rs` | |
 | Sons de aviso | `avisos.rs` | `NOTAS`, `avisar` |

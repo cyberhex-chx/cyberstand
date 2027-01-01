@@ -28,7 +28,7 @@ Limites conhecidos:
 - No Linux só transmite no Hyprland. No Windows, falta ver em placas NVIDIA e Intel de verdade.
 - Sem servidor de repasse: NAT dos dois lados sem IPv6 pode não conectar, salvo com `turn` próprio.
 - Cada pessoa assistindo soma um bitrate inteiro ao upload de quem transmite.
-- No Android, sala criada lá não fecha a entrada, não troca o código nem a foto. Não transmite a tela.
+- No Android não dá para tirar uma pessoa da sala, só trocar o código para todos. Não transmite a tela.
 - Na página comum não há amigos nem bloqueados.
 
 ## Decisões, e por quê

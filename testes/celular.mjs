@@ -157,11 +157,53 @@ await js(`tratar({t: 'sala', de: 'x', quem: 'Intruso', dono: true, nome_sala: 'T
 assert.equal(await js('nomeSala'), 'Cinema', 'a sala é nossa');
 await ate('quem está pela página aparece', () => js(`turma().some(x => x.n === 'Leo')`));
 
+// A foto e a cor da sala chegam a quem está nela.
+await js(`$('opcoesdasala').click()`); await cel.imagem('opcoes-da-sala');
+await js(`${menu('Mudar foto e cor')}; (async () => { const c = new OffscreenCanvas(400, 300), g = c.getContext('2d'); g.fillStyle = '#1f6b75'; g.fillRect(0, 0, 400, 300); g.fillStyle = '#f2d05c'; g.fillRect(120, 70, 160, 160); await recorte.abrir(await c.convertToBlob()); await recorte.usar(); })()`);
+await js(botao('#cores', 'Verde'));
+assert(await js(`$('perfiltitulo').textContent === 'Foto e cor da sala' && $('meunome').hidden && !minha.av && !minha.cor && !!estaSala().img`), 'muda a sala, e não a pessoa');
+await cel.imagem('foto-da-sala');
+await js(`$('pronto').click()`);
+await ate('foto e cor da sala na outra página', () => web.js(`cara.cor === '7fd88a' && !!foto(cara.av)`));
+await js(`abrirPerfil()`);
+assert(await js(`$('perfiltitulo').textContent === 'Seu perfil' && !$('meunome').hidden && $('tirar').hidden`), 'o perfil da pessoa continua dela');
+await js(`$('pronto').click()`);
+
+// Fechar a entrada: quem está fica, quem chega espera a resposta.
+await ate('Bia ainda aqui', () => js(`turma().some(x => x.n === 'Bia')`));
+await js(`sumirCom('x')`);
+await js(`mudarSala(estaSala()); $('mudarfechada').click()`); await cel.imagem('mudar-sala');
+await js(`$('mudarform').requestSubmit()`);
+await ate('a outra página recebe as regras', () => web.js(`regras.fechada && !deFora && regras.dentro.length === 2`));
+assert(await js(`regras.fechada && ['Bia', 'Leo'].every(n => turma().some(x => x.n === n)) && estaSala().regras.dentro.length === 2`), 'quem está continua');
+const fechado = await js('convite(estaSala())');
+assert(fechado.endsWith('&d=' + await js('minhasChaves.pessoa')), 'o link diz quem criou a sala');
+rodar('Duda', ['--assistir', fechado], 'maçã');
+await ate('Duda pede para entrar', () => js(`/^Duda.?quer entrar na sua sala/.test(document.querySelector('.pedido .duas')?.textContent)`));
+await cel.imagem('pedido-de-entrada');
+await ate('Duda sabe que espera', () => /esperando aprovação/.test(saidas.Duda));
+assert(await js(`!turma().some(x => x.n === 'Duda')`), 'de fora não aparece na sala');
+await js(botao('#pedidos', 'Deixar: Duda'));
+await ate('Duda entra', () => js(`turma().some(x => x.n === 'Duda') && !document.querySelector('.pedido')`));
+// Outra identidade é outra pessoa: ouve que não, e não pergunta de novo.
+await web.js(`new Promise(r => { const a = indexedDB.deleteDatabase('cyberspace'); a.onsuccess = a.onerror = r; })`);
+await web.ir(fechado); await web.js(`$('senha').value = 'maçã'; $('nome').value = 'Eva'; $('entrar').requestSubmit()`);
+await ate('Eva pede para entrar', () => js(`/^Eva/.test(document.querySelector('.pedido .duas')?.textContent)`));
+await ate('Eva vê que espera', () => web.js(`$('titulo').textContent === 'Esperando aprovação'`));
+await js(botao('#pedidos', 'Não: Eva')); await dorme(9000);
+assert(await js(`!document.querySelector('.pedido') && !turma().some(x => x.n === 'Eva')`), 'quem ouviu não fica de fora, calada');
+// Aberta de novo, entra quem tem o link.
+await js(`mudarSala(estaSala()); $('mudarfechada').click(); $('mudarform').requestSubmit()`);
+await ate('Eva entra na sala aberta', () => js(`turma().some(x => x.n === 'Eva')`));
+await js(`mudarSala(estaSala()); $('mudarfechada').click(); $('mudarform').requestSubmit()`);
+await ate('fechada com a Eva dentro', () => web.js(`regras.fechada && !deFora && regras.dentro.length === 4`));
+
 // Mudar a senha desconecta os outros e nos mantém dentro.
 await js(`window.velha = true; mudarSala(estaSala()); $('mudarsenha').value = 'pera'; $('mudarform').requestSubmit()`);
 await ate('a página pede a senha nova', () => web.js(`$('titulo').textContent === 'A senha não confere'`));
 await ate('de volta sem perguntar nada', () => js(`!window.velha && !!chave && senha === 'pera' && camera.linhas.some(l => l.pronto)`).catch(() => false));
-filhos.Bia.kill();
+assert(await js(`regras.fechada && regras.dentro.length === 4 && !!regra && !!cara.img && cara.cor === '7fd88a'`), 'as regras e a foto ficam guardadas');
+filhos.Bia.kill(); filhos.Duda.kill();
 rodar('Ana', ['--transmitir', 'teste']);
 const daAna = base + '#' + (await ate('link da Ana', () => /https?:\S+#\S+/.exec(saidas.Ana)?.[0])).split('#')[1];
 
@@ -179,7 +221,7 @@ await ate('recusa outro código', () => js(`ditas.includes('Este código QR não
 await ate('entra na sala do código', () => js(`segredo === 'k7m2p-9xq4t' && !!chave`).catch(() => false));
 await cel.recarrega('voltar()');
 await js(`salas.esquecer(salas.achar('k7m2p-9xq4t')); listarSalas()`);
-assert.deepEqual(await js(`[$('lar').hidden, salas.lista.length, document.querySelector('.sala b').textContent, document.querySelector('.sala small').textContent]`), [false, 1, 'Cinema', 'Criada por você, com senha, há pouco']);
+assert.deepEqual(await js(`[$('lar').hidden, salas.lista.length, document.querySelector('.sala b').textContent, document.querySelector('.sala small').textContent]`), [false, 1, 'Cinema', 'Criada por você, com senha, só aprovados, há pouco']);
 await ate('Ana no ar', () => /sinal true/.test(saidas.Ana));
 await cel.recarrega(`$('codigo').value = ${JSON.stringify(daAna)}; $('porcodigo').requestSubmit()`);
 await ate('a transmissão da Ana aparece', () => js(`!!document.querySelector('#escolha button')`));
@@ -221,6 +263,16 @@ await js(`$('mudarform').requestSubmit()`);
 assert.deepEqual(await js(`[salas.lista.length, JSON.parse(localStorage.salas).length]`), [1, 1]);
 await cel.recarrega(`document.querySelector('.sala .ir').click()`);
 await ate('de volta à nossa, com a senha', () => js(`!!chave && senha === 'pera' && nomeSala === 'Cinema' && dono`));
+
+// Trocar o código: o link antigo fica para trás, e a sala segue a mesma.
+const velhoCodigo = await js('segredo');
+await js(`window.velha = true; $('opcoesdasala').click(); ${menu('Trocar o código')}`); await cel.imagem('trocar-o-codigo');
+await js(`$('mudarform').requestSubmit()`);
+await ate('de volta com outro código', () => js(`!window.velha && !!chave && segredo !== '${velhoCodigo}' && camera.linhas.some(l => l.pronto)`).catch(() => false));
+assert.deepEqual(await js(`[nomeSala, senha, dono, regras.fechada, regras.dentro.length, !!cara.img, salas.lista.length, !!salas.achar('${velhoCodigo}')]`), ['Cinema', 'pera', true, true, 4, true, 1, false]);
+rodar('Bia', ['--assistir', await js('convite(estaSala())')], 'pera');
+await ate('Bia, já aprovada, entra pelo link novo sem pedir', () => js(`turma().some(x => x.n === 'Bia')`));
+assert(await js(`!document.querySelector('.pedido') && !tocados.includes('entrou')`));
 
 // Quem tem um app antigo, sem a ponte, fica sabendo da versão nova; dispensar vale até a próxima.
 const velho = await pagina('cyberstand-android', false);
