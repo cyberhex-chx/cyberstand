@@ -8,7 +8,7 @@ Em 1/1/2027. Versão publicada: **2.1.1** (31/12/2026). Detalhe de cada versão:
   10 Mbps, até 8 pessoas. Som só do jogo, mais programas, aparelho, aba ou microfone. Câmera no canto,
   pausa, clipe de 30 s, rabiscos, atalhos globais, sugestão do jogo aberto.
 - **Assistir:** várias ao mesmo tempo, volume guardado por pessoa e por transmissão, nivelador, três
-  arranjos de tela, latência à mostra.
+  arranjos de tela, latência à mostra, zoom (já na página; no app, a partir da próxima versão).
 - **Salas:** nome, senha, foto e cor; código QR; só para aprovados; expulsar trocando o código.
 - **Pessoas:** identidade assinada, amigos, bloqueio, quem pode assistir, código de segurança.
 - **Android:** salas guardadas, janela flutuante, som com a tela apagada, câmera para até 4 pessoas.
