@@ -34,6 +34,7 @@ Nomes em vez de números de linha, que mudam. Para achar: `grep -n 'fn transmiti
 | Salas guardadas | `config.rs`: `Guardada`; `ui/salas.rs` | `salas`, `listarSalas` (só Android) |
 | Ajustes | `config.rs`: `Config` e seus padrões; `ui/ajustes.rs` | `ajuste`, `mostrarAjustes` |
 | Arranjo das transmissões na tela | `ui/arranjo.rs` | `grade`, `destaque`, `arrumar` |
+| Transmissão em janela própria | `ui/soltas.rs`; `App::soltar`, `recolher`, `desenhar_solta` | |
 | Atualização assinada | `atualizar.rs`, `linux/assinar-release.sh` | |
 | Discord, bandeja, atalhos | `discord.rs`, `bandeja*.rs`, `atalhos.rs` | |
 | Registro para mandar quando falha | `registro.rs` | |
@@ -46,9 +47,9 @@ Nomes em vez de números de linha, que mudam. Para achar: `grep -n 'fn transmiti
 
 ## Telas do app (`src/ui/`)
 
-`mod.rs` tem o `App`: `lateral`, `barra`, `conteudo`, `pagina_sala`, `palco`, `controles`, `meu_painel`.
+`mod.rs` tem o `App`, e `Casa`, que o entrega ao eframe: `lateral`, `barra`, `conteudo`, `pagina_sala`, `palco`, `controles`, `meu_painel`.
 `seletor.rs` escolhe o que transmitir, `gente.rs` traz pessoas e pedidos, `icones.rs` os ícones,
-`testes.rs` os testes das telas. Como elas são: `docs/telas/` (imagens da 1.6, antes do nome novo;
+`soltas.rs` as transmissões em janela própria, `testes.rs` os testes das telas. Como elas são: `docs/telas/` (imagens da 1.6, antes do nome novo;
 abra só a que interessa).
 
 ## Android (`android/`)

@@ -262,7 +262,7 @@ fn executar() -> Result<()> {
             println!("{}", cfg.link(porta));
             let q = Qualidade { altura_max: cfg.altura_max, fps: cfg.fps, kbps: cfg.kbps };
             let onde = cfg.destino(&cfg.segredo, None)?;
-            let sala = Sala::abrir(cfg, Some(onde), std::sync::Arc::new(|| {}))?;
+            let sala = Sala::abrir(cfg, Some(onde), std::sync::Arc::new(|| {}), std::sync::Arc::new(|_| {}))?;
             sala.tx.send(Evento::Transmitir(j.clone(), q))?;
             let (ordens, linhas) = channel();
             let mut clipe = None;
@@ -298,7 +298,7 @@ fn executar() -> Result<()> {
             let cfg = Config::carregar()?;
             let q = Qualidade { altura_max: cfg.altura_max, fps: cfg.fps, kbps: cfg.kbps };
             let onde = cfg.destino(&link, std::env::var("CYBERSTAND_SENHA").ok().as_deref())?;
-            let sala = Sala::abrir(cfg, Some(onde), std::sync::Arc::new(|| {}))?;
+            let sala = Sala::abrir(cfg, Some(onde), std::sync::Arc::new(|| {}), std::sync::Arc::new(|_| {}))?;
             if let Some(alvo) = args.get(2) {
                 sala.tx.send(Evento::Transmitir(achar(alvo)?, q))?;
             }

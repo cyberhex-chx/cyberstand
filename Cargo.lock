@@ -727,6 +727,7 @@ dependencies = [
  "wayland-protocols-hyprland",
  "wayland-protocols-wlr",
  "windows",
+ "winit",
  "winresource",
 ]
 

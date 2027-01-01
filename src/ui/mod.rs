@@ -11,6 +11,7 @@ mod rabiscos;
 mod rosto;
 mod salas;
 mod seletor;
+mod soltas;
 pub mod zoom;
 #[cfg(test)]
 mod testes;
@@ -52,6 +53,9 @@ const LATERAL_MAX: f32 = 340.0;
 const CONTEUDO_MIN: f32 = 608.0;
 const PEDIR_LEVE: &str = "Pedir a imagem mais leve";
 const LARGAR_LEVE: &str = "Voltar à imagem normal";
+const SOLTAR: &str = "Abrir em janela separada";
+const RECOLHER: &str = "Trazer para a janela principal";
+const MOSTRAR_JANELA: &str = "Mostrar a janela";
 const CLIPE: &str = "Clipar últimos 30 segundos";
 const PERFIL: &str = "Mudar o nome, a foto e a cor";
 
@@ -98,6 +102,11 @@ struct App {
     pintor: Arc<Mutex<Pintor>>,
     /// Transmissão que ocupa o palco inteiro.
     ampliada: Option<String>,
+    /// As que a pessoa pôs em janela própria.
+    soltas: HashMap<String, soltas::Solta>,
+    quais_soltas: soltas::Quais,
+    /// Desenhando uma dessas janelas, e não a principal.
+    na_solta: bool,
     /// A grande no arranjo de destaque.
     grande: Option<String>,
     /// As que a pessoa aproximou, só na tela dela.
@@ -143,14 +152,22 @@ struct App {
 
 pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> {
     let tela: Arc<OnceLock<egui::Context>> = Default::default();
+    let quais_soltas = soltas::Quais::default();
     let sala = {
         // A janela só existe depois; até lá não há o que redesenhar.
-        let t = tela.clone();
-        Sala::abrir(cfg.clone(), None, Arc::new(move || {
+        let (t, q) = (tela.clone(), quais_soltas.clone());
+        let (t2, q2) = (tela.clone(), quais_soltas.clone());
+        let avisar = move || {
             if let Some(c) = t.get() {
-                c.request_repaint();
+                soltas::redesenhar_tudo(c, &q);
             }
-        }))?
+        };
+        let ha_quadro = move |id: &str| {
+            if let Some(c) = t2.get() {
+                soltas::redesenhar(c, &q2, id);
+            }
+        };
+        Sala::abrir(cfg.clone(), None, Arc::new(avisar), Arc::new(ha_quadro))?
     };
     let vitrine: Arc<Mutex<Vitrine>> = Default::default();
     seletor::vigiar(vitrine.clone(), tela.clone());
@@ -161,7 +178,7 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
     let t = tela.clone();
     crate::jogos::vigiar(jogo.clone(), sala.painel.clone(), move || {
         if let Some(c) = t.get() {
-            c.request_repaint();
+            c.request_repaint_of(egui::ViewportId::ROOT);
         }
     });
     let atualiza_sozinho = Arc::new(AtomicBool::new(cfg.atualizar));
@@ -175,7 +192,7 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
             },
             move || {
                 if let Some(c) = t.get() {
-                    c.request_repaint();
+                    c.request_repaint_of(egui::ViewportId::ROOT);
                 }
             },
         )
@@ -204,6 +221,7 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
         jogo,
         consulta,
         mesa: sala.mesa.clone(),
+        quais_soltas,
         _sala: Some(sala),
         ..App::novo(cfg, porta, tx, painel)
     };
@@ -223,7 +241,7 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
                 crate::anotar!("placa: {placa}; OpenGL {versao}");
             }
             let _ = tela.set(cc.egui_ctx.clone());
-            Ok(Box::new(app))
+            Ok(Box::new(Casa(Arc::new(Mutex::new(app)))))
         }),
     )
     .map_err(|e| anyhow!("interface: {e}"))?;
@@ -283,13 +301,22 @@ fn escolha_do_discord(cfg: &Config, porta: u16) -> discord::Escolha {
     discord::Escolha { mostrar: cfg.discord, link: cfg.discord_entrar.then(|| crate::convite::que_prefere_o_app(&cfg.link_de(porta, "{sala}"))) }
 }
 
-impl eframe::App for App {
+/// As janelas das transmissões também mexem no app.
+struct Casa(Arc<Mutex<App>>);
+
+impl eframe::App for Casa {
     fn ui(&mut self, ui: &mut Ui, quadro: &mut eframe::Frame) {
-        self.desenhar(ui);
+        let mut a = self.0.lock().unwrap();
+        a.desenhar(ui);
         if let Some(gl) = quadro.gl() {
-            let p = self.painel.lock().unwrap();
+            let p = a.painel.lock().unwrap();
             let vivas: Vec<&str> = p.transmissoes.iter().chain(&p.minha).filter(|t| t.imagem.is_some()).map(|t| t.id.as_str()).collect();
-            palco::limpar(gl, &self.pintor, &vivas);
+            palco::limpar(gl, &a.pintor, &vivas);
+        }
+        let abertas = a.soltas_abertas();
+        drop(a);
+        for (id, titulo) in abertas {
+            soltas::manter(ui.ctx(), Arc::downgrade(&self.0), id, titulo);
         }
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
@@ -326,6 +353,9 @@ impl App {
             registro_salvo: None,
             pintor: Default::default(),
             ampliada: None,
+            soltas: HashMap::new(),
+            quais_soltas: Default::default(),
+            na_solta: false,
             grande: None,
             painel_oculto: false,
             rostos: Default::default(),
@@ -404,9 +434,12 @@ impl App {
         if self.pagina == Pagina::Sala && p.sala.is_none() && self.indo.is_none() {
             self.pagina = Pagina::Salas;
         }
-        let vendo: Vec<&Transmissao> = p.transmissoes.iter().filter(|t| t.vendo).chain(&p.minha).collect();
+        self.cuidar_das_soltas(&p);
+        let todas: Vec<&Transmissao> = p.transmissoes.iter().filter(|t| t.vendo).chain(&p.minha).collect();
+        self.zooms.retain(|id, _| todas.iter().any(|t| t.id == *id));
+        // Daqui em diante, só o que aparece nesta janela.
+        let vendo: Vec<&Transmissao> = todas.iter().copied().filter(|t| !self.solta(t)).collect();
         self.ampliada.take_if(|a| !vendo.iter().any(|t| t.id == *a));
-        self.zooms.retain(|id, _| vendo.iter().any(|t| t.id == *id));
         if vendo.is_empty() == self.assistia {
             self.assistia = !vendo.is_empty();
             if !self.assistia {
@@ -418,7 +451,7 @@ impl App {
             self.pagina = Pagina::Sala;
             self.cheia(ui, !self.tela_cheia);
         }
-        self.cuidar_da_caneta(ui, &vendo);
+        self.cuidar_da_caneta(ui, &todas);
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.tela_cheia {
             self.cheia(ui, false);
         }
@@ -581,7 +614,7 @@ impl App {
                         let r = ao_vivo_na_lateral(ui, larga, x, a, &t, &self.rostos, &self.plateia_de(p, a));
                         self.menu_da_transmissao(&r, a, p);
                         if r.clicked() {
-                            self.abrir_transmissao(a, p);
+                            self.abrir_transmissao(ui, a, p);
                         }
                         continue;
                     }
@@ -616,7 +649,7 @@ impl App {
             let ver = |sim| if minha { Evento::VerMinha(sim) } else { Evento::Assistir(t.id.clone(), sim) };
             if !t.vendo {
                 if opcao_do_menu(ui, Icone::Sala, "Assistir") {
-                    self.abrir_transmissao(t, p);
+                    self.abrir_transmissao(ui, t, p);
                 }
                 if let Some(x) = p.pessoas.iter().find(|x| x.id == t.id) {
                     ui.separator();
@@ -642,22 +675,36 @@ impl App {
                 }
                 ui.separator();
             }
-            let varias = p.transmissoes.iter().filter(|t| t.vendo).chain(&p.minha).count() > 1;
+            let solta = self.solta(t);
+            if solta && !self.na_solta && opcao_do_menu(ui, Icone::Janela, MOSTRAR_JANELA) {
+                self.mostrar_solta(ui.ctx(), &t.id);
+            }
+            if solta && opcao_do_menu(ui, Icone::Recolher, RECOLHER) {
+                self.recolher(ui.ctx(), &t.id);
+            }
+            if !solta && !minha && opcao_do_menu(ui, Icone::Soltar, SOLTAR) {
+                self.soltar(t);
+            }
+            // O que mexe na imagem se faz na janela em que ela está.
+            let aqui = solta == self.na_solta;
+            let varias = !solta && p.transmissoes.iter().filter(|t| t.vendo && !self.solta(t)).chain(&p.minha).count() > 1;
             let ampliada = self.ampliada.as_ref() == Some(&t.id);
             if varias && opcao_do_menu(ui, Icone::Ampliar, if ampliada { "Mostrar todas" } else { "Ampliar esta" }) {
                 self.ampliada = (!ampliada).then(|| t.id.clone());
                 self.pagina = Pagina::Sala;
             }
-            if opcao_do_menu(ui, Icone::Cheia, if self.tela_cheia { "Sair da tela cheia" } else { "Tela cheia" }) {
-                self.pagina = Pagina::Sala;
+            if aqui && opcao_do_menu(ui, Icone::Cheia, if self.tela_cheia { "Sair da tela cheia" } else { "Tela cheia" }) {
+                self.ir_ao_palco();
                 if !self.tela_cheia && varias {
                     self.ampliada = Some(t.id.clone());
                 }
                 self.cheia(ui, !self.tela_cheia);
             }
-            if t.ligada && opcao_do_menu(ui, Icone::Aproximar, "Aproximar (roda do mouse)") {
-                self.pagina = Pagina::Sala;
-                self.grande = Some(t.id.clone());
+            if aqui && t.ligada && opcao_do_menu(ui, Icone::Aproximar, "Aproximar (roda do mouse)") {
+                self.ir_ao_palco();
+                if !solta {
+                    self.grande = Some(t.id.clone());
+                }
                 let z = self.zooms.entry(t.id.clone()).or_default();
                 z.vezes = (z.vezes * zoom::PASSO).min(zoom::MAXIMO);
             }
@@ -667,15 +714,16 @@ impl App {
             if self.cfg.clipes && opcao_do_menu(ui, Icone::Clipe, CLIPE) {
                 let _ = self.tx.send(if minha { Evento::Clipe(None) } else { Evento::ClipeDe(t.id.clone()) });
             }
-            if t.rabiscavel && opcao_do_menu(ui, Icone::Caneta, "Rabiscar nesta tela") {
-                self.pagina = Pagina::Sala;
+            if aqui && t.rabiscavel && opcao_do_menu(ui, Icone::Caneta, "Rabiscar nesta tela") {
+                self.ir_ao_palco();
                 self.pegar_a_caneta(t);
             }
             ui.separator();
             if opcao_do_menu(ui, Icone::Fechar, "Parar de ver") {
                 let _ = self.tx.send(ver(false));
             }
-            if let Some(x) = p.pessoas.iter().find(|x| x.id == t.id) {
+            // O que elas abrem aparece na janela principal.
+            if let Some(x) = p.pessoas.iter().find(|x| x.id == t.id && !self.na_solta) {
                 ui.separator();
                 self.opcoes_da_pessoa(ui, x, p);
             }
@@ -691,12 +739,22 @@ impl App {
         });
     }
 
-    fn abrir_transmissao(&mut self, t: &Transmissao, p: &Painel) {
+    /// A página da sala, se o que se pediu acontece na janela principal.
+    fn ir_ao_palco(&mut self) {
+        if !self.na_solta {
+            self.pagina = Pagina::Sala;
+        }
+    }
+
+    fn abrir_transmissao(&mut self, ui: &Ui, t: &Transmissao, p: &Painel) {
+        if self.solta(t) {
+            return self.mostrar_solta(ui.ctx(), &t.id);
+        }
         self.pagina = Pagina::Sala;
         // Entre várias já abertas, clicar destaca a da pessoa.
         self.ampliada = None;
         self.grande = Some(t.id.clone());
-        if self.cfg.modo != Modo::Destaque && t.vendo && p.transmissoes.iter().filter(|t| t.vendo).count() > 1 {
+        if self.cfg.modo != Modo::Destaque && t.vendo && p.transmissoes.iter().filter(|t| t.vendo && !self.solta(t)).count() > 1 {
             self.ampliada = Some(t.id.clone());
         }
         if !t.vendo {
@@ -1138,7 +1196,14 @@ impl App {
                                         });
                                     });
                                     ui.horizontal(|ui| {
-                                        if principal(ui, Some(Icone::Sala), "Assistir").clicked() {
+                                        if self.solta(t) {
+                                            if secundario(ui, Some(Icone::Janela), MOSTRAR_JANELA).clicked() {
+                                                self.mostrar_solta(ui.ctx(), &t.id);
+                                            }
+                                            if so_icone(ui, Icone::Recolher, RECOLHER, false).clicked() {
+                                                self.recolher(ui.ctx(), &t.id);
+                                            }
+                                        } else if principal(ui, Some(Icone::Sala), "Assistir").clicked() {
                                             let _ = self.tx.send(Evento::Assistir(t.id.clone(), true));
                                         }
                                         self.rostos.plateia(ui, &self.plateia_de(p, t), 13.0, 4, CARVAO);
@@ -1460,11 +1525,18 @@ impl App {
                 if so_icone(ui, Icone::Cheia, "Tela cheia (F11 ou dois cliques)", self.tela_cheia).clicked() {
                     self.cheia(ui, !self.tela_cheia);
                 }
-                if !self.tela_cheia && so_icone(ui, Icone::SoVideo, "Só vídeo", self.painel_oculto).clicked() {
+                if self.na_solta && so_icone(ui, Icone::Recolher, RECOLHER, false).clicked() {
+                    self.recolher(ui.ctx(), &t.id);
+                }
+                // Com menos largura não cabe; no menu está sempre.
+                if !self.na_solta && !minha && r.width() >= 600.0 && so_icone(ui, Icone::Soltar, SOLTAR, false).clicked() {
+                    self.soltar(t);
+                }
+                if !self.na_solta && !self.tela_cheia && so_icone(ui, Icone::SoVideo, "Só vídeo", self.painel_oculto).clicked() {
                     self.painel_oculto = !self.painel_oculto;
                 }
                 let ampliada = self.ampliada.is_some();
-                if so_icone(ui, Icone::Ampliar, "Ampliar esta", ampliada).clicked() {
+                if !self.na_solta && so_icone(ui, Icone::Ampliar, "Ampliar esta", ampliada).clicked() {
                     self.ampliada = (!ampliada).then(|| t.id.clone());
                 }
                 if self.cfg.clipes && so_icone(ui, Icone::Clipe, CLIPE, false).clicked() {

@@ -206,6 +206,30 @@ pub fn desenhar(ui: &egui::Ui, r: Rect, parte: Rect, id: &str, imagem: &Arc<Imag
     ui.painter().add(egui::PaintCallback { rect: r, callback: Arc::new(f) });
 }
 
+/// Troca a janela que `ui` desenha para não esperar o monitor a cada quadro.
+#[cfg(windows)]
+pub fn sem_esperar_o_monitor(ui: &egui::Ui, feito: &Arc<std::sync::atomic::AtomicBool>) {
+    use windows::{core::{s, BOOL}, Win32::Graphics::OpenGL::wglGetProcAddress};
+    if feito.load(Ordering::Relaxed) {
+        return;
+    }
+    let feito = feito.clone();
+    // Vale para a janela do contexto atual, e só durante a pintura ele é o dela.
+    let f = egui_glow::CallbackFn::new(move |_, _| {
+        if feito.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        // Seguro: é a assinatura da extensão, e sem ela (ou sem WGL) não vem endereço.
+        unsafe {
+            if let Some(f) = wglGetProcAddress(s!("wglSwapIntervalEXT")).filter(|f| !matches!(*f as usize as isize, -1..=3)) {
+                let trocar: unsafe extern "system" fn(i32) -> BOOL = std::mem::transmute(f);
+                let _ = trocar(0);
+            }
+        }
+    });
+    ui.painter().add(egui::PaintCallback { rect: ui.max_rect(), callback: Arc::new(f) });
+}
+
 /// Libera as texturas de quem parou de ser visto.
 pub fn limpar(gl: &glow::Context, pintor: &Mutex<Pintor>, vivas: &[&str]) {
     let mut p = pintor.lock().unwrap();

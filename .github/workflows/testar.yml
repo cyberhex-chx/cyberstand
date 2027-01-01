@@ -215,6 +215,8 @@ jobs:
           "$RUNNER_TEMP/cargo-deny" --locked check advisories licenses
       - name: Rabiscos por cima da tela
         run: bash testes/camada.sh
+      - name: Transmissão em janela separada
+        run: bash testes/janelas.sh
 
   linux-uso:
     strategy:

@@ -71,11 +71,12 @@ pub fn trazer_para_frente() {
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
         return;
     }
-    let janela = format!("pid:{}", std::process::id());
+    // Pelo título, e não pelo processo: as transmissões em janela separada também são dele.
+    let janela = "title:^cyberspace[.]$";
     std::thread::spawn(move || {
         let pedir = |a: &[&str]| std::process::Command::new("hyprctl").arg("dispatch").args(a).output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "ok");
         // Quem configura em Lua usa a primeira forma.
-        let _ = pedir(&[&format!("hl.dsp.focus({{ window = \"{janela}\" }})")]) || pedir(&["focuswindow", &janela]);
+        let _ = pedir(&[&format!("hl.dsp.focus({{ window = \"{janela}\" }})")]) || pedir(&["focuswindow", janela]);
     });
 }
 

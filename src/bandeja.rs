@@ -126,13 +126,13 @@ impl Bandeja {
             (Pedido::Abrir, Some(c)) => {
                 c.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Minimized(false));
                 c.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
-                c.request_repaint();
+                c.request_repaint_of(ViewportId::ROOT);
                 sistema::trazer_para_frente();
             }
             (Pedido::Sair, c) => {
                 if let Some(c) = c {
                     c.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
-                    c.request_repaint();
+                    c.request_repaint_of(ViewportId::ROOT);
                 }
                 // Escondida em outra área de trabalho, a janela pode não
                 // responder. Se ela fechou, `fim` já vale e nada disto acontece.

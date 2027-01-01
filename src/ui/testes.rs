@@ -948,6 +948,102 @@ fn cada_transmissao_tem_os_proprios_controles() {
     assert!(matches!(rx.try_recv(), Ok(Evento::Assistir(id, false)) if id == "a"));
 }
 
+/// Só a janela separada de `id`.
+fn janela_solta(a: App, tam: [f32; 2], id: &'static str) -> Harness<'static, App> {
+    let mut vestida = false;
+    let mut h = Harness::builder().with_size(tam).build_ui_state(
+        move |ui, a: &mut App| {
+            if std::mem::replace(&mut vestida, true) {
+                a.desenhar_solta(ui, id);
+            } else {
+                vestir(ui.ctx());
+            }
+        },
+        a,
+    );
+    h.run_steps(4);
+    h
+}
+
+fn duas_abertas() -> Painel {
+    let ligada = |id: &str, quem: &str| Transmissao { ligada: true, rabiscavel: true, ..fonte(id, quem, true) };
+    Painel { transmissoes: vec![ligada("a", "Ana"), ligada("b", "Bia")], ..Default::default() }
+}
+
+#[test]
+fn janela_separada_so_quando_a_pessoa_pede() {
+    let (a, rx) = app(duas_abertas());
+    let mut h = janela([1120.0, 720.0], a);
+    assert!(h.state().soltas_abertas().is_empty(), "sem pedir, tudo fica numa janela só");
+    let (esquerda, direita) = (egui::pos2(450.0, 300.0), egui::pos2(900.0, 300.0));
+    let lado_a_lado = h.state().cfg.modo == Modo::Grade;
+    assert!(lado_a_lado);
+    botao_direito(&mut h, esquerda);
+    opcao(&mut h, SOLTAR);
+    assert_eq!(h.state().soltas_abertas(), [("a".to_string(), "Ana: Elden Ring - cyberspace.".to_string())]);
+    // A outra fica com o espaço todo, e a separada não aparece mais aqui.
+    h.hover_at(esquerda);
+    h.run_steps(4);
+    clicar(&mut h, "Parar de ver");
+    assert!(matches!(rx.try_recv(), Ok(Evento::Assistir(id, false)) if id == "b"));
+    // Com todas separadas, a página da sala diz onde elas estão.
+    h.hover_at(direita);
+    h.run_steps(4);
+    clicar(&mut h, SOLTAR);
+    assert_eq!(h.state().soltas_abertas().len(), 2);
+    assert_eq!(h.get_all_by_role_and_label(Button, MOSTRAR_JANELA).count(), 2);
+    assert!(h.query_by_role_and_label(Button, "Assistir").is_none());
+    let lateral = h.get_by_label("Mostrar Ana, ao vivo: Elden Ring").rect().left_center() + vec2(60.0, 0.0);
+    botao_direito(&mut h, lateral);
+    let item = egui::accesskit::Role::MenuItem;
+    for t in ["Tela cheia", "Aproximar (roda do mouse)", "Rabiscar nesta tela", "Ampliar esta", SOLTAR] {
+        assert!(h.query_by_role_and_label(item, t).is_none(), "{t} é coisa da janela em que ela está");
+    }
+    opcao(&mut h, RECOLHER);
+    assert_eq!(h.state().soltas_abertas().len(), 1);
+    // Quem para de transmitir leva a janela junto, e ao voltar abre na principal.
+    h.state().painel.lock().unwrap().transmissoes[1].vendo = false;
+    h.run_steps(2);
+    h.state().painel.lock().unwrap().transmissoes[1].vendo = true;
+    h.run_steps(2);
+    assert!(h.state().soltas_abertas().is_empty() && h.state().quais_soltas.lock().unwrap().is_empty());
+    assert!(rx.try_recv().is_err(), "nada disso para ou recomeça a transmissão");
+}
+
+#[test]
+fn janela_separada_tem_os_proprios_controles() {
+    let (mut a, rx) = app(duas_abertas());
+    a.pagina = Pagina::Ajustes;
+    a.ampliada = Some("b".into());
+    a.soltar(&fonte("a", "Ana", true));
+    let mut h = janela_solta(a, [960.0, 540.0], "a");
+    h.hover_at(egui::pos2(400.0, 200.0));
+    h.run_steps(4);
+    for t in [SOLTAR, "Só vídeo", "Ampliar esta"] {
+        assert!(h.query_by_role_and_label(Button, t).is_none(), "{t}");
+    }
+    clicar(&mut h, "Silenciar");
+    assert!(matches!(rx.try_recv(), Ok(Evento::Mudo(id, true)) if id == "a"));
+    // Tela cheia, caneta e zoom são desta janela; a principal segue como estava.
+    h.key_press(egui::Key::F11);
+    h.run_steps(4);
+    assert!(h.query_by_role_and_label(Button, "Tela cheia (F11 ou dois cliques)").is_some());
+    botao_direito(&mut h, egui::pos2(400.0, 200.0));
+    opcao(&mut h, "Sair da tela cheia");
+    botao_direito(&mut h, egui::pos2(400.0, 200.0));
+    opcao(&mut h, "Aproximar (roda do mouse)");
+    assert!(h.state().zooms["a"].vezes > 1.0);
+    clicar(&mut h, "Rabiscar nesta tela");
+    assert_eq!(h.state().caneta.em.as_deref(), Some("a"));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.state().caneta.em.is_none());
+    let s = h.state();
+    assert!(!s.tela_cheia && !s.na_solta && s.pagina == Pagina::Ajustes && s.ampliada.as_deref() == Some("b") && s.grande.is_none());
+    clicar(&mut h, RECOLHER);
+    assert!(h.state().soltas.is_empty() && rx.try_recv().is_err(), "volta à principal sem parar de assistir");
+}
+
 #[test]
 fn escolhe_a_janela_e_transmite() {
     let (a, rx) = app(Painel::default());
@@ -1314,6 +1410,7 @@ fn imagens() {
         ("insistindo", insistindo(), Sala, false, g),
         ("p-insistindo", insistindo(), Sala, false, p),
         ("destaque", tres.clone(), Sala, false, g),
+        ("todas-separadas", tres.clone(), Sala, false, g),
         ("livre", tres, Sala, false, g),
         ("janelas", parado.clone(), Sala, true, g),
         ("navegador", parado.clone(), Sala, true, g),
@@ -1395,6 +1492,10 @@ fn imagens() {
             ..Default::default()
         };
         a.cfg.salas = vec![r("x", true, "", "", &[], 1), r("y", true, "Jogatina de sexta", "abacate", &[], 50), r(SALA, false, "", "", &["Bia", "Caio", "Duda"], 0), r("b", false, "Cinema do Edu", "x", &["Edu"], 30), r("c", false, "", "", &[], 200)];
+        if nome == "todas-separadas" {
+            let t = a.painel.lock().unwrap().transmissoes.clone();
+            t.iter().for_each(|t| a.soltar(t));
+        }
         match nome {
             "sala-com-cara" | "salas-com-cara" | "perfil-da-sala" => {
                 let g = &mut a.cfg.salas[2];
