@@ -4,7 +4,7 @@
 //! Cada janela se redesenha sozinha, sem passar pela principal: assim ela continua
 //! andando, e se fecha, com a principal minimizada ou em outra área de trabalho.
 
-use super::{App, Painel, Transmissao};
+use super::{App, NOME, Painel, Transmissao};
 use eframe::egui::{Context, Key, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
 use std::{
     collections::HashSet,
@@ -29,14 +29,16 @@ pub(super) fn janela_de(id: &str) -> ViewportId {
 
 /// Chegou um quadro de `id`: só a janela em que ela está precisa mudar.
 pub(super) fn redesenhar(ctx: &Context, quais: &Quais, id: &str) {
-    let solta = quais.lock().unwrap().contains(id);
-    ctx.request_repaint_of(if solta { janela_de(id) } else { ViewportId::ROOT });
+    // Com `quais` preso: pedir o desenho de uma janela que acabou de fechar criaria outra,
+    // vazia, e com ela minimizada o eframe cai, chamando a si mesmo sem parar. Quem fecha a
+    // tira daqui antes.
+    let quais = quais.lock().unwrap();
+    ctx.request_repaint_of(if quais.contains(id) { janela_de(id) } else { ViewportId::ROOT });
 }
 
 pub(super) fn redesenhar_tudo(ctx: &Context, quais: &Quais) {
     ctx.request_repaint_of(ViewportId::ROOT);
-    let v: Vec<ViewportId> = quais.lock().unwrap().iter().map(|id| janela_de(id)).collect();
-    v.into_iter().for_each(|j| ctx.request_repaint_of(j));
+    quais.lock().unwrap().iter().for_each(|id| ctx.request_repaint_of(janela_de(id)));
 }
 
 /// Abre a janela ou, se já existe, a mantém aberta por mais um quadro.
@@ -68,6 +70,13 @@ fn pedir(ctx: &Context, app: Weak<Mutex<App>>, id: String, titulo: String, dona_
     });
 }
 
+/// No Wayland um programa não põe as próprias janelas na frente; só o Hyprland aceita
+/// pedidos.
+pub(super) fn da_para_trazer() -> bool {
+    let tem = |v| std::env::var_os(v).is_some_and(|v| !v.is_empty());
+    cfg!(windows) || !(tem("WAYLAND_DISPLAY") || tem("WAYLAND_SOCKET")) || tem("HYPRLAND_INSTANCE_SIGNATURE")
+}
+
 fn titulo(t: &Transmissao) -> String {
     format!("{}: {} - cyberspace.", t.quem, t.app)
 }
@@ -79,28 +88,47 @@ impl App {
 
     pub(super) fn soltar(&mut self, t: &Transmissao) {
         self.quais_soltas.lock().unwrap().insert(t.id.clone());
+        self.saindo.remove(&t.id);
         self.soltas.insert(t.id.clone(), Solta { tela_cheia: false, mexeu: Instant::now(), sem_espera: Default::default() });
     }
 
     /// De volta à janela principal, sem parar de assistir.
     pub(super) fn recolher(&mut self, ctx: &Context, id: &str) {
-        self.soltas.remove(id);
+        if self.soltas.remove(id).is_none() {
+            return;
+        }
         self.quais_soltas.lock().unwrap().remove(id);
+        self.saindo.insert(id.into(), false);
         ctx.request_repaint_of(janela_de(id));
         ctx.request_repaint_of(ViewportId::ROOT);
     }
 
-    pub(super) fn mostrar_solta(&self, ctx: &Context, id: &str) {
+    pub(super) fn mostrar_solta(&self, ctx: &Context, t: &Transmissao) {
         for c in [ViewportCommand::Minimized(false), ViewportCommand::Focus] {
-            ctx.send_viewport_cmd_to(janela_de(id), c);
+            ctx.send_viewport_cmd_to(janela_de(&t.id), c);
         }
+        ctx.request_repaint_of(janela_de(&t.id));
+        crate::bandeja::trazer_para_frente(&titulo(t));
     }
 
-    /// Quem parou de transmitir, ou que se deixou de ver, perde a janela.
-    pub(super) fn cuidar_das_soltas(&mut self, p: &Painel) {
-        let vale = |id: &String| p.transmissoes.iter().any(|t| t.vendo && t.id == *id);
-        self.soltas.retain(|id, _| vale(id));
-        self.quais_soltas.lock().unwrap().retain(vale);
+    /// Quem parou de transmitir, ou que se deixou de ver, perde a janela. E a que foi
+    /// fechada minimizada, pela barra de tarefas, não se desenha para perceber.
+    pub(super) fn cuidar_das_soltas(&mut self, ctx: &Context, p: &Painel) {
+        let fechada = |id: &str| ctx.input(|i| i.raw.viewports.get(&janela_de(id)).is_some_and(|j| j.close_requested()));
+        let vale = |id: &str| p.transmissoes.iter().any(|t| t.vendo && t.id == id);
+        let sair: Vec<String> = self.soltas.keys().filter(|id| !vale(id) || fechada(id)).cloned().collect();
+        sair.iter().for_each(|id| self.recolher(ctx, id));
+    }
+
+    /// Minimizada, a janela não se desenha, e por isso não se fecha sozinha. A principal
+    /// a toma para si num quadro, e no seguinte deixa de pedi-la. Devolve as do primeiro.
+    pub(super) fn fechar_as_que_saem(&mut self, ctx: &Context) -> Vec<(String, String)> {
+        let existe = |id: &str| ctx.input(|i| i.raw.viewports.contains_key(&janela_de(id)));
+        self.saindo.retain(|id, tomada| !*tomada && existe(id));
+        self.saindo.iter_mut().map(|(id, tomada)| {
+            *tomada = true;
+            (id.clone(), NOME.to_string())
+        }).collect()
     }
 
     /// As que devem estar abertas agora: id e título.
@@ -162,7 +190,7 @@ mod testes {
     use super::*;
     use crate::{assistir::Imagem, config::Config, sala::Onde, ui::{pecas::vestir, Casa}};
     use std::{process::Command, sync::{atomic::{AtomicBool, Ordering}, mpsc::channel, OnceLock}};
-    use winit::platform::wayland::EventLoopBuilderExtWayland;
+    use winit::platform::{wayland, x11};
 
     /// Um quadro de uma cor só, em NV12.
     fn quadro(y: u8, u: u8, v: u8) -> Arc<Imagem> {
@@ -209,25 +237,10 @@ mod testes {
     #[ignore]
     fn janela_separada_vive_com_a_principal_escondida() {
         assert!(std::env::var("CYBERSTAND_COMPOSITOR_DE_TESTE").is_ok(), "rode por testes/janelas.sh");
-        const ANA: &str = "Ana: Elden Ring - cyberspace.";
-        const BIA: &str = "Bia: Elden Ring - cyberspace.";
-        let t = |id: &str, quem: &str, imagem| Transmissao { id: id.into(), quem: quem.into(), app: "Elden Ring".into(), vendo: true, ligada: true, volume: 1.0, imagem: Some(imagem), ..Default::default() };
-        // Vermelho e azul, para saber o que cada janela mostra.
-        let transmissoes = vec![t("a", "Ana", quadro(63, 102, 240)), t("b", "Bia", quadro(32, 240, 118))];
-        let painel = Painel { sala: Some(Onde::default()), transmissoes, ..Default::default() };
-        let (tx, _rx) = channel();
-        let app = Arc::new(Mutex::new(App::novo(Config::default(), 1, tx, Arc::new(Mutex::new(painel)))));
-        let (fraca, tela) = (Arc::downgrade(&app), Arc::new(OnceLock::<Context>::new()));
-        let (acabou, a, c) = (Arc::new(AtomicBool::new(false)), fraca.clone(), tela.clone());
-        let fim = acabou.clone();
-        let roteiro = std::thread::spawn(move || {
-            let _encerrar = Encerrar;
-            ate("principal", || aberta("cyberspace.") && c.get().is_some());
-            let (app, ctx) = (a.upgrade().unwrap(), c.get().unwrap());
-            let quais = app.lock().unwrap().quais_soltas.clone();
+        rodar(move |app, ctx, quais, fim| {
             let mudar = |f: &dyn Fn(&mut App)| {
                 f(&mut app.lock().unwrap());
-                redesenhar_tudo(ctx, &quais);
+                redesenhar_tudo(ctx, quais);
             };
             let soltar = |i: usize| mudar(&|a| {
                 let t = a.painel.lock().unwrap().transmissoes[i].clone();
@@ -256,7 +269,7 @@ mod testes {
             let passos = || ctx.cumulative_pass_nr_for(janela_de("a"));
             let antes = passos();
             for _ in 0..30 {
-                redesenhar(ctx, &quais, "a");
+                redesenhar(ctx, quais, "a");
                 std::thread::sleep(Duration::from_millis(33));
             }
             println!("{} desenhos em 30 quadros, com a principal escondida", passos() - antes);
@@ -294,10 +307,100 @@ mod testes {
             sway("[title=\"^cyberspace[.]$\"] kill");
             ate("fim do app", || fim.load(Ordering::Relaxed));
         });
+    }
+
+    /// Minimizada, o eframe não desenha a janela, e ela não notaria que é para fechar.
+    /// O gerenciador é o openbox: no Wayland não se sabe quem está minimizada.
+    #[test]
+    #[ignore]
+    fn janela_separada_minimizada_se_fecha() {
+        assert!(std::env::var("CYBERSTAND_X11_DE_TESTE").is_ok(), "rode por testes/janelas.sh");
+        rodar(move |app, ctx, quais, fim| {
+            let ha = |quem: &str| Command::new("xdotool").args(["search", "--name", &format!("^{quem}")]).output().unwrap().status.success();
+            let comando = |j: ViewportId, c: ViewportCommand| {
+                ctx.send_viewport_cmd_to(j, c);
+                redesenhar_tudo(ctx, quais);
+            };
+            // Quadros chegando o tempo todo, também enquanto as janelas abrem e fecham.
+            let (c, q) = (ctx.clone(), quais.clone());
+            std::thread::spawn(move || loop {
+                ["a", "b"].iter().for_each(|id| redesenhar(&c, &q, id));
+                std::thread::sleep(Duration::from_millis(2));
+            });
+            let (principal, ana) = (ViewportId::ROOT, janela_de("a"));
+            let minimizada = |j: ViewportId| ctx.input_for(principal, |i| i.raw.viewports.get(&j).is_some_and(|v| v.minimized == Some(true)));
+            let soltar = |i: usize, quem: &str| {
+                let mut a = app.lock().unwrap();
+                let t = a.painel.lock().unwrap().transmissoes[i].clone();
+                a.soltar(&t);
+                drop(a);
+                redesenhar_tudo(ctx, quais);
+                ate("abrir", || ha(quem));
+            };
+            // Fechada pela barra de tarefas, com a principal à vista e depois sem ela.
+            for esconder in [false, true] {
+                soltar(0, ANA);
+                comando(ana, ViewportCommand::Minimized(true));
+                ate("minimizar a da Ana", || minimizada(ana));
+                if esconder {
+                    comando(principal, ViewportCommand::Minimized(true));
+                    ate("minimizar a principal", || minimizada(principal));
+                }
+                comando(ana, ViewportCommand::Close);
+                ate("fechar a minimizada", || !ha(ANA));
+                assert!(app.lock().unwrap().soltas.is_empty());
+                comando(principal, ViewportCommand::Minimized(false));
+                ate("a principal de volta", || !minimizada(principal));
+            }
+            // As duas minimizadas, e quem transmitia parou.
+            soltar(1, BIA);
+            comando(janela_de("b"), ViewportCommand::Minimized(true));
+            ate("minimizar a da Bia", || minimizada(janela_de("b")));
+            comando(principal, ViewportCommand::Minimized(true));
+            ate("minimizar a principal", || minimizada(principal));
+            app.lock().unwrap().painel.lock().unwrap().transmissoes.pop();
+            redesenhar_tudo(ctx, quais);
+            ate("fim da Bia", || !ha(BIA));
+            // "Sair", na bandeja, com as duas minimizadas.
+            comando(principal, ViewportCommand::Minimized(false));
+            ate("a principal de volta", || !minimizada(principal));
+            soltar(0, ANA);
+            for j in [ana, principal] {
+                comando(j, ViewportCommand::Minimized(true));
+                ate("minimizar as duas", || minimizada(j));
+            }
+            drop(app);
+            comando(principal, ViewportCommand::Close);
+            ate("fim do app", || fim.load(Ordering::Relaxed));
+        });
+    }
+
+    const ANA: &str = "Ana: Elden Ring - cyberspace.";
+    const BIA: &str = "Bia: Elden Ring - cyberspace.";
+
+    /// Abre o app de verdade, assistindo a Ana e a Bia, e segue o roteiro noutra thread.
+    fn rodar(roteiro: impl FnOnce(Arc<Mutex<App>>, &Context, &Quais, &AtomicBool) + Send + 'static) {
+        let t = |id: &str, quem: &str, imagem| Transmissao { id: id.into(), quem: quem.into(), app: "Elden Ring".into(), vendo: true, ligada: true, volume: 1.0, imagem: Some(imagem), ..Default::default() };
+        // Vermelho e azul, para saber o que cada janela mostra.
+        let transmissoes = vec![t("a", "Ana", quadro(63, 102, 240)), t("b", "Bia", quadro(32, 240, 118))];
+        let painel = Painel { sala: Some(Onde::default()), transmissoes, ..Default::default() };
+        let (tx, _rx) = channel();
+        let app = Arc::new(Mutex::new(App::novo(Config::default(), 1, tx, Arc::new(Mutex::new(painel)))));
+        let (fraca, tela) = (Arc::downgrade(&app), Arc::new(OnceLock::<Context>::new()));
+        let (acabou, a, c) = (Arc::new(AtomicBool::new(false)), fraca.clone(), tela.clone());
+        let fim = acabou.clone();
+        let fio = std::thread::spawn(move || {
+            let _encerrar = Encerrar;
+            ate("principal", || c.get().is_some());
+            let (app, ctx) = (a.upgrade().unwrap(), c.get().unwrap());
+            let quais = app.lock().unwrap().quais_soltas.clone();
+            roteiro(app, ctx, &quais, &fim);
+        });
         let opcoes = eframe::NativeOptions {
             viewport: ViewportBuilder::default().with_inner_size([1120.0, 720.0]),
             event_loop_builder: Some(Box::new(|b| {
-                b.with_any_thread(true);
+                wayland::EventLoopBuilderExtWayland::with_any_thread(b, true);
+                x11::EventLoopBuilderExtX11::with_any_thread(b, true);
             })),
             ..Default::default()
         };
@@ -307,7 +410,7 @@ mod testes {
             Ok(Box::new(Casa(app)))
         })).unwrap();
         acabou.store(true, Ordering::Relaxed);
-        roteiro.join().unwrap();
+        fio.join().unwrap();
         assert!(fraca.upgrade().is_none(), "nada pode segurar o app: a sala se encerra com ele");
     }
 }

@@ -18,6 +18,7 @@ use std::{
 #[cfg_attr(windows, path = "bandeja_windows.rs")]
 #[cfg_attr(target_os = "linux", path = "bandeja_linux.rs")]
 mod sistema;
+pub use sistema::trazer_para_frente;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Pedido {
@@ -127,7 +128,7 @@ impl Bandeja {
                 c.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Minimized(false));
                 c.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
                 c.request_repaint_of(ViewportId::ROOT);
-                sistema::trazer_para_frente();
+                sistema::trazer_para_frente(crate::ui::NOME);
             }
             (Pedido::Sair, c) => {
                 if let Some(c) = c {

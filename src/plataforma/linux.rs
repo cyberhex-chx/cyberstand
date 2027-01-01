@@ -335,6 +335,15 @@ fn endereco(c: &serde_json::Value) -> Option<u64> {
     u64::from_str_radix(c["address"].as_str()?.trim_start_matches("0x"), 16).ok()
 }
 
+/// O endereço, no Hyprland, da janela deste programa com um título.
+pub fn nossa_janela(titulo: &str) -> Option<u64> {
+    achar_janela(&perguntar_ao_hyprland("clients").ok()?, std::process::id(), titulo)
+}
+
+fn achar_janela(clientes: &[serde_json::Value], pid: u32, titulo: &str) -> Option<u64> {
+    clientes.iter().find(|c| c["pid"] == pid && c["title"] == titulo).and_then(endereco)
+}
+
 /// Endereço da janela no Hyprland → PID do dono.
 fn pids_do_hyprland() -> Result<HashMap<u64, u32>> {
     Ok(perguntar_ao_hyprland("clients")?.iter().filter_map(|c| Some((endereco(c)?, c["pid"].as_u64()? as u32))).collect())
@@ -854,6 +863,15 @@ mod testes {
 
     /// O trecho de verdade, na GPU: sem câmera a imagem passa intacta; com ela, o
     /// verde aparece só no canto escolhido.
+    #[test]
+    fn janela_nossa_se_acha_pelo_titulo_e_pelo_processo() {
+        let c = |pid: u32, t: &str, e: &str| serde_json::json!({"pid": pid, "title": t, "address": e});
+        let v = [c(7, "cyberspace.", "0xa1"), c(9, "Bia: Jogo - cyberspace.", "0xb2"), c(9, "cyberspace.", "0xc3")];
+        assert_eq!(achar_janela(&v, 9, "cyberspace."), Some(0xc3));
+        assert_eq!(achar_janela(&v, 9, "Bia: Jogo - cyberspace."), Some(0xb2));
+        assert_eq!(achar_janela(&v, 7, "Bia: Jogo - cyberspace."), None);
+    }
+
     #[test]
     fn janela_so_tem_lugar_quando_esta_a_vista() {
         use serde_json::json;

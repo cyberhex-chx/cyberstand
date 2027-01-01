@@ -53,6 +53,8 @@ const LATERAL_MAX: f32 = 340.0;
 const CONTEUDO_MIN: f32 = 608.0;
 const PEDIR_LEVE: &str = "Pedir a imagem mais leve";
 const LARGAR_LEVE: &str = "Voltar à imagem normal";
+/// O título da janela principal.
+pub const NOME: &str = "cyberspace.";
 const SOLTAR: &str = "Abrir em janela separada";
 const RECOLHER: &str = "Trazer para a janela principal";
 const MOSTRAR_JANELA: &str = "Mostrar a janela";
@@ -105,6 +107,10 @@ struct App {
     /// As que a pessoa pôs em janela própria.
     soltas: HashMap<String, soltas::Solta>,
     quais_soltas: soltas::Quais,
+    /// As que estão para fechar; veja `fechar_as_que_saem`.
+    saindo: HashMap<String, bool>,
+    /// Se dá para pôr uma delas na frente.
+    traz_janela: bool,
     /// Desenhando uma dessas janelas, e não a principal.
     na_solta: bool,
     /// A grande no arranjo de destaque.
@@ -222,6 +228,7 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
         consulta,
         mesa: sala.mesa.clone(),
         quais_soltas,
+        traz_janela: soltas::da_para_trazer(),
         _sala: Some(sala),
         ..App::novo(cfg, porta, tx, painel)
     };
@@ -231,7 +238,7 @@ pub fn abrir(cfg: Config, porta: u16, convites: Receiver<String>) -> Result<()> 
         ..Default::default()
     };
     eframe::run_native(
-        "cyberspace.",
+        NOME,
         opcoes,
         Box::new(move |cc| {
             vestir(&cc.egui_ctx);
@@ -305,6 +312,20 @@ fn escolha_do_discord(cfg: &Config, porta: u16) -> discord::Escolha {
 struct Casa(Arc<Mutex<App>>);
 
 impl eframe::App for Casa {
+    /// Roda também com a janela minimizada, quando `ui` não roda.
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let mut a = self.0.lock().unwrap();
+        if !a.saindo.is_empty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint();
+        }
+        if !a.soltas.is_empty() {
+            let p = a.painel.lock().unwrap().clone();
+            a.cuidar_das_soltas(ctx, &p);
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, quadro: &mut eframe::Frame) {
         let mut a = self.0.lock().unwrap();
         a.desenhar(ui);
@@ -313,7 +334,8 @@ impl eframe::App for Casa {
             let vivas: Vec<&str> = p.transmissoes.iter().chain(&p.minha).filter(|t| t.imagem.is_some()).map(|t| t.id.as_str()).collect();
             palco::limpar(gl, &a.pintor, &vivas);
         }
-        let abertas = a.soltas_abertas();
+        let mut abertas = a.soltas_abertas();
+        abertas.extend(a.fechar_as_que_saem(ui.ctx()));
         drop(a);
         for (id, titulo) in abertas {
             soltas::manter(ui.ctx(), Arc::downgrade(&self.0), id, titulo);
@@ -355,6 +377,8 @@ impl App {
             ampliada: None,
             soltas: HashMap::new(),
             quais_soltas: Default::default(),
+            saindo: HashMap::new(),
+            traz_janela: true,
             na_solta: false,
             grande: None,
             painel_oculto: false,
@@ -434,7 +458,7 @@ impl App {
         if self.pagina == Pagina::Sala && p.sala.is_none() && self.indo.is_none() {
             self.pagina = Pagina::Salas;
         }
-        self.cuidar_das_soltas(&p);
+        self.cuidar_das_soltas(ui.ctx(), &p);
         let todas: Vec<&Transmissao> = p.transmissoes.iter().filter(|t| t.vendo).chain(&p.minha).collect();
         self.zooms.retain(|id, _| todas.iter().any(|t| t.id == *id));
         // Daqui em diante, só o que aparece nesta janela.
@@ -676,8 +700,8 @@ impl App {
                 ui.separator();
             }
             let solta = self.solta(t);
-            if solta && !self.na_solta && opcao_do_menu(ui, Icone::Janela, MOSTRAR_JANELA) {
-                self.mostrar_solta(ui.ctx(), &t.id);
+            if solta && !self.na_solta && self.traz_janela && opcao_do_menu(ui, Icone::Janela, MOSTRAR_JANELA) {
+                self.mostrar_solta(ui.ctx(), t);
             }
             if solta && opcao_do_menu(ui, Icone::Recolher, RECOLHER) {
                 self.recolher(ui.ctx(), &t.id);
@@ -748,7 +772,10 @@ impl App {
 
     fn abrir_transmissao(&mut self, ui: &Ui, t: &Transmissao, p: &Painel) {
         if self.solta(t) {
-            return self.mostrar_solta(ui.ctx(), &t.id);
+            if self.traz_janela {
+                return self.mostrar_solta(ui.ctx(), t);
+            }
+            self.recolher(ui.ctx(), &t.id);
         }
         self.pagina = Pagina::Sala;
         // Entre várias já abertas, clicar destaca a da pessoa.
@@ -1196,9 +1223,13 @@ impl App {
                                         });
                                     });
                                     ui.horizontal(|ui| {
-                                        if self.solta(t) {
+                                        if self.solta(t) && !self.traz_janela {
+                                            if secundario(ui, Some(Icone::Recolher), RECOLHER).clicked() {
+                                                self.recolher(ui.ctx(), &t.id);
+                                            }
+                                        } else if self.solta(t) {
                                             if secundario(ui, Some(Icone::Janela), MOSTRAR_JANELA).clicked() {
-                                                self.mostrar_solta(ui.ctx(), &t.id);
+                                                self.mostrar_solta(ui.ctx(), t);
                                             }
                                             if so_icone(ui, Icone::Recolher, RECOLHER, false).clicked() {
                                                 self.recolher(ui.ctx(), &t.id);

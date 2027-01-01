@@ -1001,6 +1001,17 @@ fn janela_separada_so_quando_a_pessoa_pede() {
     }
     opcao(&mut h, RECOLHER);
     assert_eq!(h.state().soltas_abertas().len(), 1);
+    // Onde o sistema não deixa pôr uma janela na frente, não se oferece isso.
+    h.hover_at(direita);
+    h.run_steps(4);
+    clicar(&mut h, SOLTAR);
+    h.state_mut().traz_janela = false;
+    h.run_steps(4);
+    assert!(h.query_by_role_and_label(Button, MOSTRAR_JANELA).is_none());
+    assert_eq!(h.get_all_by_role_and_label(Button, RECOLHER).count(), 2);
+    h.get_by_label("Mostrar Ana, ao vivo: Elden Ring").click();
+    h.run_steps(4);
+    assert_eq!(h.state().soltas_abertas()[0].0, "b", "clicar na pessoa a traz para a principal");
     // Quem para de transmitir leva a janela junto, e ao voltar abre na principal.
     h.state().painel.lock().unwrap().transmissoes[1].vendo = false;
     h.run_steps(2);

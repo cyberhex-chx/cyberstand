@@ -67,16 +67,19 @@ pub fn rodar(ler: &Ler, agir: Agir, parar: &AtomicBool) -> Result<()> {
 }
 
 /// No Wayland um programa não pode se colocar na frente; o Hyprland aceita pedidos.
-pub fn trazer_para_frente() {
+pub fn trazer_para_frente(titulo: &str) {
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
         return;
     }
-    // Pelo título, e não pelo processo: as transmissões em janela separada também são dele.
-    let janela = "title:^cyberspace[.]$";
+    let titulo = titulo.to_string();
     std::thread::spawn(move || {
+        // Pelo endereço: o processo tem mais de uma janela, e o título delas traz texto
+        // de outra pessoa, que não pode ir num pedido.
+        let Some(e) = crate::plataforma::nossa_janela(&titulo) else { return };
+        let janela = format!("address:{e:#x}");
         let pedir = |a: &[&str]| std::process::Command::new("hyprctl").arg("dispatch").args(a).output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "ok");
         // Quem configura em Lua usa a primeira forma.
-        let _ = pedir(&[&format!("hl.dsp.focus({{ window = \"{janela}\" }})")]) || pedir(&["focuswindow", janela]);
+        let _ = pedir(&[&format!("hl.dsp.focus({{ window = \"{janela}\" }})")]) || pedir(&["focuswindow", &janela]);
     });
 }
 

@@ -59,4 +59,4 @@ egui_kittest = { version = "0.38", features = ["wgpu"] }
 
 # Só para abrir janelas de verdade fora da thread principal, em `ui/soltas.rs`.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-winit = { version = "0.30", default-features = false, features = ["wayland"] }
+winit = { version = "0.30", default-features = false, features = ["wayland", "x11"] }

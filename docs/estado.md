@@ -32,7 +32,9 @@ Limites conhecidos:
 - Sem servidor de repasse: NAT dos dois lados sem IPv6 pode não conectar, salvo com `turn` próprio.
 - Cada pessoa assistindo soma ao upload de quem transmite o bitrate inteiro da qualidade que recebe.
 - Janelas separadas com X11 e monitor de 60 Hz: falta medir se uma atrasa a outra, e falta vê-las num
-  Windows de verdade. No Wayland e no Windows só a principal espera o monitor.
+  Windows de verdade. No Windows só a principal espera o monitor; no Wayland, nenhuma.
+- No Wayland fora do Hyprland não dá para pôr uma janela separada na frente: lá, em vez de "Mostrar a
+  janela", o app oferece trazê-la para a principal.
 - No Android não dá para tirar uma pessoa da sala, só trocar o código para todos. Não transmite a tela.
 - Na página comum não há amigos nem bloqueados.
 
