@@ -8,9 +8,16 @@
 
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
-**Novidades da 2.1.1**
+**Novidades da 2.2**
 
-No Android, baixe de novo: o próprio app avisa.
+No Android não precisa baixar de novo: quem tem a 2.1.1 já recebeu o que mudou.
+
+- **Zoom no que você assiste:** roda do mouse ou pinça, até 8 vezes, onde o ponteiro está. Arraste para passear pela imagem e clique na porcentagem, no canto, para voltar. Só muda a sua tela.
+- **Segunda qualidade, para quem tem a conexão ruim:** quem perde pacotes passa sozinho para uma imagem mais leve, de até 720p e 30 fps, sem piorar a dos outros, e volta quando a conexão melhora. Quem assiste também pode pedi-la. Vem desligada, porque pesa mais no computador de quem transmite: liga-se em Ajustes, "Oferecer uma segunda qualidade, mais leve".
+- **Salas criadas no celular** já fecham a entrada, trocam o código e mudam a foto e a cor, no ⋯ da sala.
+- Limite: a segunda qualidade ainda não foi medida em placas de vídeo de verdade. Se o jogo ficar mais lento com ela, desligue.
+
+**Da 2.1.1**
 
 - **Convites abrem no app do Android**, e não mais no navegador. Se algum app insistir em abrir a página, ela traz um botão "Abrir no app".
 - **Entrar por código QR:** no celular, "Ler código QR" na lista de salas. Quem convida mostra o código no computador (na sala vazia ou com o botão direito nela) ou em "Convidar", no celular. A senha da sala nunca vai nele.
@@ -24,7 +31,6 @@ No Android, baixe de novo: o próprio app avisa.
 - **Som com a tela apagada:** a sala continua tocando, com uma notificação para voltar ou sair. As duas coisas se desligam em Ajustes.
 - **Pessoas:** quem está na sala, com amigos, bloqueados e código de segurança, e a escolha de quem pode assistir à sua câmera: todos, perguntar antes ou só amigos.
 - **Avisos sonoros e Ajustes**, com a cor do app, como no computador.
-- **Salas criadas no celular** já fecham a entrada, trocam o código e mudam a foto e a cor, no ⋯ da sala.
 - Limites: a câmera para com a tela apagada, por regra do Android. Alguns celulares fecham apps em segundo plano para poupar bateria; se o som parar, tire o cyberspace. dessa economia nos ajustes do aparelho.
 
 **Da 2.0**

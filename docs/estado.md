@@ -1,6 +1,6 @@
 # Estado e decisões
 
-Em 1/1/2027. Versão publicada: **2.1.1** (31/12/2026). Detalhe de cada versão: `marca/NOTAS.md`.
+Em 1/1/2027. Versão publicada: **2.2.0** (1/1/2027). Detalhe de cada versão: `marca/NOTAS.md`.
 
 ## O que existe
 
@@ -9,7 +9,7 @@ Em 1/1/2027. Versão publicada: **2.1.1** (31/12/2026). Detalhe de cada versão:
   pausa, clipe de 30 s, rabiscos, atalhos globais, sugestão do jogo aberto.
 - **Segunda qualidade:** até 720p, 30 fps e 2,5 Mbps, para quem perde pacotes ou a pede. Desligada por padrão.
 - **Assistir:** várias ao mesmo tempo, volume guardado por pessoa e por transmissão, nivelador, três
-  arranjos de tela, latência à mostra, zoom (já na página; no app, a partir da próxima versão).
+  arranjos de tela, latência à mostra, zoom.
 - **Salas:** nome, senha, foto e cor; código QR; só para aprovados; expulsar trocando o código.
 - **Pessoas:** identidade assinada, amigos, bloqueio, quem pode assistir, código de segurança.
 - **Android:** salas guardadas, janela flutuante, som com a tela apagada, câmera para até 4 pessoas.
