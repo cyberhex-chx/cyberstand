@@ -1,0 +1,43 @@
+# Testar e publicar
+
+## Testar
+
+    cargo test                            # unidade, telas e hash da página
+    cargo test <nome> -- --test-threads=1 # só o que mudou
+    ARQ_IMAGENS=/tmp cargo test imagens   # imagens das telas, sem abrir janela
+
+Para compilar numa Ubuntu 24.04: `linux/dependencias.sh`. Os roteiros de ponta a ponta estão em
+`testes/`, e cada um diz no começo o que confere e como se chama:
+
+| Mudou | Rode |
+|---|---|
+| pessoas, sala fechada, convivência com a 1.5.2 | `pessoas.mjs` |
+| identidade | `identidade.mjs` |
+| senha | `senha.mjs` |
+| foto, plateia, conexão que insiste | `avatar.mjs` |
+| rabiscos | `rabiscos.mjs`, `camada.sh` |
+| som, microfone, pausa, câmera no canto | `mesa.mjs`, `aba.mjs` |
+| câmera pela página | `camera.mjs` |
+| telas do Android | `celular.mjs`; num emulador, `android*.sh` |
+| arranjos, botão de baixar | `arranjos.mjs`, `baixar.mjs` |
+| atualização | `da-1.5.sh`, `windows/instalador.sh` |
+
+Variáveis de teste: `CYBERSTAND_CONFIG` (sempre, com arquivo temporário), `CYBERSTAND_SOM=fakesink`,
+`CYBERSTAND_SENHA`.
+
+No GitHub, `testar.yml` roda 13 trabalhos em push para `main` ou ramos `v*`. Outros ramos e pull
+requests não disparam nada sozinhos: use `workflow_dispatch`.
+
+## Publicar uma versão
+
+1. Suba a versão em `Cargo.toml` e `Cargo.lock`, e as novidades em `marca/NOTAS.md`. Mudou `android/`, também `APK_ATUAL`.
+2. Envie a um ramo `v*` e espere os 13 trabalhos. Um vermelho, não publica.
+3. Leve o mesmo commit a `main` e crie a tag `vX.Y.Z`, igual à do `Cargo.toml`. `release.yml` reaproveita
+   a rodada aprovada e faz um rascunho com 6 arquivos.
+4. `linux/assinar-release.sh vX.Y.Z` assina e publica. Só roda no computador do Pedro, onde está a chave.
+5. Confira as assinaturas, a página no ar e um dos pacotes baixado.
+
+Mudança só na página não precisa de versão: testes verdes e push em `main`.
+
+Combinado com o Pedro em 30/12/2026: com os testes verdes, a versão sai sem perguntar de novo, e ele
+interrompe se não for para sair. Vale só para publicar versões; apagar algo, por exemplo, ainda se pergunta.
