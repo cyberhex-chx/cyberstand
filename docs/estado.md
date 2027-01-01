@@ -1,6 +1,6 @@
 # Estado e decisões
 
-Em 1/1/2027. Versão publicada: **2.2.0** (1/1/2027). Detalhe de cada versão: `marca/NOTAS.md`.
+Em 1/1/2027. Versão publicada: **2.3.0** (1/1/2027). Detalhe de cada versão: `marca/NOTAS.md`.
 
 ## O que existe
 
@@ -10,7 +10,7 @@ Em 1/1/2027. Versão publicada: **2.2.0** (1/1/2027). Detalhe de cada versão: `
 - **Segunda qualidade:** até 720p, 30 fps e 2,5 Mbps, para quem perde pacotes ou a pede. Desligada por padrão.
 - **Assistir:** várias ao mesmo tempo, volume guardado por pessoa e por transmissão, nivelador, três
   arranjos de tela, latência à mostra, zoom. No computador, cada transmissão pode ir para uma janela
-  própria, se a pessoa pedir; feito depois da 2.2.0, ainda sem versão publicada.
+  própria, se a pessoa pedir.
 - **Salas:** nome, senha, foto e cor; código QR; só para aprovados; expulsar trocando o código.
 - **Pessoas:** identidade assinada, amigos, bloqueio, quem pode assistir, código de segurança.
 - **Android:** salas guardadas, janela flutuante, som com a tela apagada, câmera para até 4 pessoas.
@@ -19,7 +19,6 @@ Em 1/1/2027. Versão publicada: **2.2.0** (1/1/2027). Detalhe de cada versão: `
 
 Com o Pedro:
 - Trocar o nome do aplicativo para "cyberspace." no portal de desenvolvedor do Discord.
-- Próxima versão: `android/` mudou depois da 2.2.0 ("Sair" na notificação fecha a janela flutuante), então suba também `APK_ATUAL`.
 - Conferir num celular de verdade: som por 10 minutos com a tela apagada, Bluetooth, convite abrindo no app.
 - Conferir com amigos na 2.x: bloquear, pedir para assistir, sala fechada. E rabiscos sobre um jogo no Windows.
 

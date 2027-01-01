@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <!-- Só rodam o script desta página e os dois de qr/, sem mudar um byte. O teste `pagina_so_roda_o_proprio_script` diz o hash novo quando ele muda. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ho/19iJ2LfgN/I9qudFQGqVSWlWl115snabyOwJbt2o=' 'sha256-vEDIoVGWI2sjFNsIVvcsoLSZgM1UE7jIUqc0n1/uCFk=' 'sha256-eeyG+ChWAFsciHkFz8z8++w4Icphx/1alS+qX3ePeRw='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-VduxQHrBWDWoqj0SYyhjsN7YEZm82Dw1GHVmHOoQX4w=' 'sha256-vEDIoVGWI2sjFNsIVvcsoLSZgM1UE7jIUqc0n1/uCFk=' 'sha256-eeyG+ChWAFsciHkFz8z8++w4Icphx/1alS+qX3ePeRw='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
 <title>cyberspace.</title>
 <meta name="theme-color" content="#702090">
 <meta name="description" content="Entre na sala e assista ao vivo pelo navegador, sem instalar nada.">
@@ -1818,7 +1818,7 @@ const camera = {
 };
 /* ---- O app do Android: salas guardadas, pessoas, avisos e ajustes, como no computador ---- */
 /* A última versão em que o app, e não só esta página, mudou. */
-const APK_ATUAL = '2.1.1', versaoDoApp = /cyberstand-android\/([\d.]+)/.exec(navigator.userAgent)?.[1] || '';
+const APK_ATUAL = '2.3.0', versaoDoApp = /cyberstand-android\/([\d.]+)/.exec(navigator.userAgent)?.[1] || '';
 const maisNova = (a, b) => { const [x, y] = [a, b].map(v => v.split('.').map(Number)); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
 const lido = k => { try { const v = JSON.parse(guardado(k)); return Array.isArray(v) ? v : []; } catch { return []; } };
 const ajuste = k => k === 'nivelar' ? nivelando : guardado('ajuste:' + k) !== 'nao';

@@ -46,6 +46,8 @@ Em push, o título é o do commit. Ao juntar um PR, use o título dele no commit
 3. Pergunte se pode publicar. Com o sim, leve o mesmo commit a `main` e crie a tag `vX.Y.Z`, igual à do `Cargo.toml`. `release.yml` reaproveita
    a rodada aprovada e faz um rascunho com 6 arquivos.
 4. `linux/assinar-release.sh vX.Y.Z` assina e publica. Só roda no computador do Pedro, onde está a chave.
+   Mudou `APK_ATUAL`? Leve o commit a `main` só depois deste passo: a página vai ao ar na hora e anunciaria um
+   `.apk` que ainda não dá para baixar. A tag pode apontar para o commit do ramo.
 5. Confira as assinaturas, a página no ar e um dos pacotes baixado.
 
 Mudança só na página não precisa de versão: testes verdes e push em `main`, que já a publica.

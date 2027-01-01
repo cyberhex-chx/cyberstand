@@ -66,7 +66,7 @@ const web = await pagina('', false);
 await web.ir(base);
 assert(await web.js(`$('lar').hidden && !$('baixar').hidden && ['paraSalas', 'convidar', 'abrirAjustes', 'pessoasja', 'meunome'].every(b => $(b).hidden) && !document.body.classList.contains('nolar')`), 'nada do app no navegador');
 
-const cel = await pagina('cyberstand-android/2.1.1', true), {js} = cel;
+const cel = await pagina('cyberstand-android/2.3.0', true), {js} = cel;
 await cel.ir(base);
 assert(await js(`!$('lar').hidden && !salas.lista.length && $('novidade').hidden && !voltar()`), 'abre nas salas, vazias, e voltar sai do app');
 await js(`$('codigo').value = 'oi'; $('porcodigo').requestSubmit()`);

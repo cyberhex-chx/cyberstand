@@ -8,9 +8,15 @@
 
 Depois é clicar na janela do jogo (ou em "Tela inteira") e em "Convidar".
 
-**Novidades da 2.2**
+**Novidades da 2.3**
 
-No Android não precisa baixar de novo: quem tem a 2.1.1 já recebeu o que mudou.
+No Android, baixe de novo: o próprio app avisa.
+
+- **Transmissão em janela separada**, no computador: pelo botão no vídeo ou pelo botão direito, em "Abrir em janela separada", com volume, tela cheia, zoom e rabiscos. Fechar a janela devolve a imagem à principal, sem reconectar. Se você não pedir, tudo continua numa janela só.
+- **Android:** "Sair" na notificação agora fecha também a janela flutuante. Antes, ao reabrir, o app às vezes aparecia espremido e não respondia aos toques.
+- Limite: no Linux com Wayland, fora do Hyprland, o app não consegue pôr a janela separada na frente das outras; ele oferece trazê-la para a principal.
+
+**Da 2.2**
 
 - **Zoom no que você assiste:** roda do mouse ou pinça, até 8 vezes, onde o ponteiro está. Arraste para passear pela imagem e clique na porcentagem, no canto, para voltar. Só muda a sua tela.
 - **Segunda qualidade, para quem tem a conexão ruim:** quem perde pacotes passa sozinho para uma imagem mais leve, de até 720p e 30 fps, sem piorar a dos outros, e volta quando a conexão melhora. Quem assiste também pode pedi-la. Vem desligada, porque pesa mais no computador de quem transmite: liga-se em Ajustes, "Oferecer uma segunda qualidade, mais leve".
