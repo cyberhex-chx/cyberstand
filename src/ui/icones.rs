@@ -21,6 +21,9 @@ pub enum Icone {
     Fontes,
     Mudo,
     Ampliar,
+    /// Lupas, com mais e com menos.
+    Aproximar,
+    Afastar,
     Cheia,
     SoVideo,
     Olho,
@@ -155,6 +158,14 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
         Icone::Ampliar => {
             quadro(3.0, 5.0, 21.0, 19.0);
             p.rect_filled(Rect::from_min_max(em(6.0, 8.0), em(14.5, 16.0)), 1.0 * k, cor);
+        }
+        Icone::Aproximar | Icone::Afastar => {
+            arco((10.5, 10.5), 6.5, 0.0, 360.0);
+            linha(&[(15.2, 15.2), (20.5, 20.5)]);
+            linha(&[(7.5, 10.5), (13.5, 10.5)]);
+            if icone == Icone::Aproximar {
+                linha(&[(10.5, 7.5), (10.5, 13.5)]);
+            }
         }
         Icone::Cheia => {
             for (x, y, dx, dy) in [(4.0, 4.0, 1.0, 1.0), (20.0, 4.0, -1.0, 1.0), (20.0, 20.0, -1.0, -1.0), (4.0, 20.0, 1.0, -1.0)] {
