@@ -29,7 +29,7 @@ Limites conhecidos:
 - No Linux só transmite no Hyprland. No Windows, falta ver em placas NVIDIA e Intel de verdade.
 - A segunda qualidade só foi testada com codificação por software; falta medir o peso numa placa de verdade.
 - Sem servidor de repasse: NAT dos dois lados sem IPv6 pode não conectar, salvo com `turn` próprio.
-- Cada pessoa assistindo soma um bitrate inteiro ao upload de quem transmite.
+- Cada pessoa assistindo soma ao upload de quem transmite o bitrate inteiro da qualidade que recebe.
 - No Android não dá para tirar uma pessoa da sala, só trocar o código para todos. Não transmite a tela.
 - Na página comum não há amigos nem bloqueados.
 

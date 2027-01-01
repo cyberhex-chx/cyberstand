@@ -35,16 +35,20 @@ pub fn qualidade(q: Qualidade) -> Qualidade {
 pub struct Juiz {
     leve: bool,
     ruins: u32,
+    /// Há quantos segundos não se sabe se é um soluço.
+    duvida: u32,
     boas: u32,
     espera: u32,
 }
 
+/// Perda que vai e vem também conta: a dúvida não pode durar para sempre.
+const DUVIDA_MAX: u32 = 12;
 const ESPERA: u32 = 30;
 const ESPERA_MAX: u32 = 480;
 
 impl Default for Juiz {
     fn default() -> Self {
-        Self { leve: false, ruins: 0, boas: 0, espera: ESPERA }
+        Self { leve: false, ruins: 0, duvida: 0, boas: 0, espera: ESPERA }
     }
 }
 
@@ -56,16 +60,17 @@ impl Juiz {
                 (self.leve, self.ruins, self.boas) = (false, 0, 0);
                 self.espera = (self.espera * 2).min(ESPERA_MAX);
             }
-        } else if perda > 0.06 {
-            (self.ruins, self.boas) = (self.ruins + 1, 0);
-            if self.ruins >= 4 {
-                (self.leve, self.ruins) = (true, 0);
-            }
         } else {
-            self.ruins = self.ruins.saturating_sub(1);
-            self.boas += 1;
-            // A cheia se firmou: um tropeço futuro não paga pelos antigos.
-            if self.boas >= 120 {
+            if perda > 0.06 {
+                (self.ruins, self.boas) = (self.ruins + 1, 0);
+            } else {
+                (self.ruins, self.boas) = (self.ruins.saturating_sub(1), self.boas + 1);
+            }
+            self.duvida = if self.ruins > 0 { self.duvida + 1 } else { 0 };
+            if self.ruins >= 4 || self.duvida >= DUVIDA_MAX {
+                (self.leve, self.ruins, self.duvida, self.boas) = (true, 0, 0, 0);
+            } else if self.boas >= 120 {
+                // A cheia se firmou: um tropeço futuro não paga pelos antigos.
                 self.espera = ESPERA;
             }
         }
@@ -177,13 +182,21 @@ impl Leve {
             let falhou = t.clone();
             let montar = || -> Result<()> {
                 let (encoder, saida) = terminar(&pipeline, &bin, q, n, rl, base, dm, pl, t)?;
-                let mut lugar = p.lock().unwrap();
                 if pr.load(Ordering::Relaxed) {
                     return Ok(());
                 }
+                // Abrir o codificador demora em algumas placas: fora da trava, para a
+                // sala não esperar por ele.
                 if pipeline.set_state(gst::State::Playing).is_err() {
                     let _ = pipeline.set_state(gst::State::Null);
                     return Err(anyhow!("a segunda codificação não iniciou"));
+                }
+                let mut lugar = p.lock().unwrap();
+                // Largada enquanto abria.
+                if pr.load(Ordering::Relaxed) {
+                    drop(lugar);
+                    let _ = pipeline.set_state(gst::State::Null);
+                    return Ok(());
                 }
                 let nome = encoder.as_ref().and_then(|e| e.factory()).map(|f| f.name().to_string()).unwrap_or_default();
                 crate::anotar!("qualidade leve ligada, {}p {} fps {} kbps, {nome}", q.altura_max, q.fps, q.kbps);
@@ -372,6 +385,12 @@ mod testes {
         (0..120).for_each(|_| { j.passo(0.0); });
         (0..4).for_each(|_| { j.passo(0.2); });
         assert_eq!(ate_voltar(&mut j), 30);
+        // Perda que vai e vem acaba decidida, e não fica em dúvida para sempre.
+        let mut k = Juiz::default();
+        (0..4).for_each(|_| { k.passo(0.2); k.passo(0.2); k.passo(0.0); k.passo(0.0); });
+        assert!(!k.leve, "volta ao zero entre uma e outra");
+        k.passo(0.2);
+        assert!((0..12).any(|i| k.passo(if i % 2 == 0 { 0.2 } else { 0.0 })));
         // Um soluço não muda ninguém de qualidade.
         assert!(!(0..40).any(|i| j.passo(if i % 4 == 0 { 0.2 } else { 0.0 })));
     }
