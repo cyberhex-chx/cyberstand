@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <!-- Só rodam o script desta página e os dois de qr/, sem mudar um byte. O teste `pagina_so_roda_o_proprio_script` diz o hash novo quando ele muda. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ZcwBO2CukwMxJy8xvZLr8ixYau8T687uCffV96Uwd7M=' 'sha256-vEDIoVGWI2sjFNsIVvcsoLSZgM1UE7jIUqc0n1/uCFk=' 'sha256-eeyG+ChWAFsciHkFz8z8++w4Icphx/1alS+qX3ePeRw='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yAVVY0ibO5P9ouioiBCMV2JCTOydJO7R3VSyoEZLtHU=' 'sha256-vEDIoVGWI2sjFNsIVvcsoLSZgM1UE7jIUqc0n1/uCFk=' 'sha256-eeyG+ChWAFsciHkFz8z8++w4Icphx/1alS+qX3ePeRw='; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; media-src blob: mediastream:; connect-src wss: ws:; frame-src cyberstand:; base-uri 'none'; form-action 'none'">
 <title>cyberspace.</title>
 <meta name="theme-color" content="#702090">
 <meta name="description" content="Entre na sala e assista ao vivo pelo navegador, sem instalar nada.">
@@ -109,6 +109,9 @@ select{font:inherit;color:inherit;background:var(--grafite);border:1px solid #76
 .quieto #arranjos:not(:focus-within){opacity:0}
 video{width:100%;height:100%;object-fit:contain;display:block}
 .pausada{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);margin:0;padding:.5rem 1rem;border-radius:6px;background:rgba(0,0,0,.8);font-weight:700;pointer-events:none}
+/* O zoom é só de quem assiste: aumenta a imagem dentro do espaço dela. */
+.fonte:not(.mini){touch-action:none}.fonte video{transform-origin:0 0}.zoom{position:absolute;z-index:3;top:.6rem;left:.6rem;padding:.4rem .8rem;background:#000c;color:#fff;font-size:.875rem;font-variant-numeric:tabular-nums;line-height:1.3;transition:opacity .25s}.zoom:hover{background:var(--roxo);color:var(--sobre)}
+.zoom[hidden],.mini .zoom{display:none}.quieto .zoom:not(:focus-visible){opacity:0}.aproximada:not(.rabiscando){cursor:grab}.passeando:not(.rabiscando){cursor:grabbing}.quieto .aproximada{cursor:none}
 .lousa{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .rabiscando .lousa{pointer-events:auto;touch-action:none;cursor:crosshair}.rabiscando .barra{display:none}
 .estojo{position:absolute;z-index:3;left:50%;bottom:.8rem;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:.4rem;align-items:center;width:max-content;max-width:calc(100% - 1rem);padding:.4rem;border-radius:6px;background:#000d;cursor:default}
@@ -159,7 +162,7 @@ dialog .campo{width:100%;margin:.35rem 0}
 .pedido{padding:.8rem;background:var(--carvao);border:1px solid var(--lilas);border-radius:6px}.pedido .linha{margin-top:.6rem}.pedido .linha button{flex:1;padding:.6rem .5rem}.pedido .rosto{--t:36px}
 #torrada{position:fixed;z-index:12;left:50%;bottom:2rem;transform:translateX(-50%);padding:.7rem 1.1rem;border-radius:6px;background:var(--grafite);max-width:calc(100vw - 2rem)}
 /* Na janela flutuante do Android só cabe a imagem. */
-.flutuante :is(#sair,#mais,#arranjos,#minha,.barra,.estojo,#pedidos,#torrada,#menu,#som,.numeros){display:none!important}
+.flutuante :is(.zoom,#sair,#mais,#arranjos,#minha,.barra,.estojo,#pedidos,#torrada,#menu,#som,.numeros){display:none!important}
 /* Transmissões da sala que a pessoa ainda não está vendo. */
 .lista{display:flex;flex-direction:column;gap:.5rem;margin:0 0 1.4rem;padding:0;max-height:38vh;overflow:auto}
 .lista button{display:flex;align-items:center;gap:1rem;width:100%;text-align:left;background:var(--grafite);color:#fff;padding:.7rem 1rem}
@@ -339,6 +342,7 @@ dialog .campo{width:100%;margin:.35rem 0}
     <canvas class="lousa"></canvas>
     <div class="recado"><p>Conectando</p><button class="outro">Cancelar</button></div>
     <p class="pausada" hidden>Pausada</p>
+    <button class="zoom" title="Tirar o zoom" hidden></button>
     <div class="barra">
       <span class="dono"></span>
       <div class="titulo"><span class="plateia"></span><b></b><span class="numeros"></span></div>
@@ -872,11 +876,7 @@ class Lousa {
     this.estojo.hidden = !this.usando; const q = c => this.estojo.querySelector(c);
     q('.tinta').value = caneta.cor; q('.ponta').value = caneta.ponta; q('.borracha').setAttribute('aria-pressed', caneta.borracha);
   }
-  /* Onde a imagem fica, descontadas as faixas pretas. */
-  lugar() {
-    const v = this.f.v, l = this.tela.clientWidth, a = this.tela.clientHeight, p = v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : l / a || 1;
-    const w = Math.min(l, a * p), h = w / p; return [(l - w) / 2, (a - h) / 2, w, h];
-  }
+  lugar() { return this.f.zoom.lugar(); }
   passar(p) {
     const r = this.tela.getBoundingClientRect(), [x, y, w, h] = this.lugar(), em = v => Math.round(Math.min(Math.max(v, 0), 1) * CHEIO);
     const ponto = [em((p.clientX - r.left - x) / w), em((p.clientY - r.top - y) / h)];
@@ -940,6 +940,76 @@ class Lousa {
     this.pintar();
   }); }
 }
+/* Aproximar a imagem de quem se assiste, como o `src/ui/zoom.rs` do app: a roda do mouse
+   ou a pinça dão zoom onde o ponteiro está, e arrastar passeia por ela. */
+class Zoom {
+  constructor(f, e) {
+    Object.assign(this, {f, e, placa: e.querySelector('.zoom'), vezes: 1, meio: [.5, .5], dedos: new Map(), de: null});
+    this.placa.onclick = () => this.tirar();
+    f.v.addEventListener('resize', () => this.enquadrar());
+    e.addEventListener('wheel', p => {
+      // Com `ctrlKey` é a pinça do touchpad.
+      if (!this.pode || this.f.lousa.dedo != null) return; p.preventDefault();
+      this.aproximar(Math.exp(-p.deltaY * [1, 33, 400][p.deltaMode] * (p.ctrlKey ? .01 : .002)), this.onde(p));
+    }, {passive: false});
+    e.addEventListener('pointerdown', p => {
+      if (p.button || !this.pode || p.target.closest('.barra,.estojo,button')) return;
+      this.dedos.set(p.pointerId, this.onde(p)); this.de = this.onde(p); if (this.dedos.size > 1) this.segurar();
+    });
+    e.addEventListener('pointermove', p => {
+      if (!this.dedos.has(p.pointerId)) return;
+      const antes = [...this.dedos.values()], novo = this.onde(p);
+      if (antes.length === 1) {
+        if (!this.ligado) return void this.dedos.set(p.pointerId, novo);
+        // Um clique que treme não é arrastar, e capturado deixaria de ser clique.
+        if (!this.segura) { if (Math.hypot(novo[0] - this.de[0], novo[1] - this.de[1]) < 4) return; this.segurar(); }
+      }
+      this.dedos.set(p.pointerId, novo);
+      const agora = [...this.dedos.values()], meio = v => [0, 1].map(i => v.slice(0, 2).reduce((s, x) => s + x[i], 0) / Math.min(v.length, 2));
+      const vao = v => Math.max(Math.hypot(v[0][0] - v[1][0], v[0][1] - v[1][1]), 1), a = meio(antes), b = meio(agora);
+      const [x, y] = this.lugar(); this.guardar([x + b[0] - a[0], y + b[1] - a[1]]);
+      if (agora.length > 1) this.aproximar(vao(agora) / vao(antes), b); else this.enquadrar();
+    });
+    const soltar = p => { if (this.dedos.delete(p.pointerId) && !this.dedos.size) { this.segura = false; e.classList.remove('passeando'); } };
+    for (const fim of ['pointerup', 'pointercancel']) e.addEventListener(fim, soltar);
+    // Ao segurar um dedo, quem o perde é o vídeo: só conta quando somos nós.
+    e.addEventListener('lostpointercapture', p => { if (p.target === e) soltar(p); });
+  }
+  get ligado() { return this.vezes > 1.01; }
+  /* Numa pequena, e na janelinha do Android, a imagem aparece inteira. */
+  get pode() { return !this.e.classList.contains('mini') && !document.body.classList.contains('flutuante'); }
+  onde(p) { const r = this.e.getBoundingClientRect(); return [p.clientX - r.left, p.clientY - r.top]; }
+  segurar() { this.segura = true; this.e.classList.add('passeando'); for (const d of this.dedos.keys()) try { this.e.setPointerCapture(d); } catch {} }
+  /* Onde a imagem ficaria sem zoom, descontadas as faixas pretas. */
+  base() {
+    const v = this.f.v, l = this.e.clientWidth, a = this.e.clientHeight, p = v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : l / a || 1;
+    const w = Math.min(l, a * p), h = w / p; return [(l - w) / 2, (a - h) / 2, w, h];
+  }
+  /* E onde fica: sem passar da borda e, no lado em que cabe toda, no centro. */
+  lugar() {
+    const b = this.base(); if (!this.ligado || !this.pode) return b;
+    const area = [this.e.clientWidth, this.e.clientHeight], tam = [b[2] * this.vezes, b[3] * this.vezes];
+    const canto = [0, 1].map(i => { const m = area[i] / Math.max(tam[i], 1) / 2; return area[i] / 2 - (m >= .5 ? .5 : Math.min(Math.max(this.meio[i], m), 1 - m)) * tam[i]; });
+    return [...canto, ...tam];
+  }
+  /* O canto da imagem em `min`, ou o mais perto que dá: o que passou da borda não acumula. */
+  guardar(min) {
+    const b = this.base(), por = m => { this.meio = [0, 1].map(i => ([this.e.clientWidth, this.e.clientHeight][i] / 2 - m[i]) / Math.max(b[i + 2] * this.vezes, 1)); };
+    por(min); por(this.lugar());
+  }
+  aproximar(fator, em) {
+    const [x, y, w, h] = this.lugar(), b = this.base(); if (!w || !h) return;
+    this.vezes = Math.min(Math.max(this.vezes * fator, 1), 8);
+    this.guardar([em[0] - (em[0] - x) / w * b[2] * this.vezes, em[1] - (em[1] - y) / h * b[3] * this.vezes]); this.enquadrar();
+  }
+  tirar() { this.vezes = 1; this.meio = [.5, .5]; this.enquadrar(); }
+  enquadrar() {
+    const b = this.base(), r = this.lugar(), k = b[2] ? r[2] / b[2] : 1, sim = this.ligado && this.pode;
+    this.f.v.style.transform = sim ? `translate(${r[0] - b[0] * k}px,${r[1] - b[1] * k}px) scale(${k})` : '';
+    this.e.classList.toggle('aproximada', sim); this.placa.hidden = !sim; this.placa.textContent = `${Math.round(this.vezes * 100)}% ✕`;
+    this.placa.setAttribute('aria-label', `Zoom em ${Math.round(this.vezes * 100)}%. Tirar o zoom`); this.f.lousa?.pintar();
+  }
+}
 /* A página recarregada volta com outro id, mas quem transmite pode ainda ter os riscos da anterior. */
 addEventListener('keydown', k => { if (k.key === 'Escape') for (const f of fontes.values()) if (f.lousa.usando) f.lousa.usar(false); });
 const primeiro = Math.floor(Math.random() * 1e9);
@@ -973,7 +1043,7 @@ class Fonte {
     q('.cheia').onclick = () => alternar(e);
     e.oncontextmenu = c => abrirMenu(c, this.opcoes());
     this.v.ondblclick = () => { if (!e.classList.contains('mini')) alternar(e); };
-    this.lousa = new Lousa(this, e); mexer(this); mostrarNivelar(e);
+    this.zoom = new Zoom(this, e); this.lousa = new Lousa(this, e); mexer(this); mostrarNivelar(e);
   }
   get ligada() { return this.pc?.connectionState === 'connected'; }
   chegou(m) {
@@ -1011,6 +1081,8 @@ class Fonte {
     return [this.lousa.dura && !mini && ['Rabiscar', () => this.lousa.usar(true)], [this.mudo ? 'Ouvir' : 'Silenciar', () => this.el.querySelector('.mudo').click()],
       this.faixa.value !== '100' && ['Volume em 100%', () => { this.faixa.value = 100; this.faixa.oninput(); }],
       mini ? ['Destacar', () => this.el.click()] : [this.el.classList.contains('destaque') ? 'Voltar ao tamanho normal' : 'Ampliar', () => this.ampliar()],
+      !mini && this.ligada && this.zoom.vezes < 8 && ['Aproximar', () => this.zoom.aproximar(1.5, [this.el.clientWidth / 2, this.el.clientHeight / 2])],
+      !mini && this.zoom.ligado && ['Tirar o zoom', () => this.zoom.tirar()],
       [document.fullscreenElement ? 'Sair da tela cheia' : 'Tela cheia', () => alternar(this.el)],
       this.temLeve && [this.leve ? 'Voltar à imagem normal' : 'Pedir a imagem mais leve', () => this.pedirLeve(!this.leve)],
       document.pictureInPictureEnabled && this.ligada && ['Janela flutuante', () => v.requestPictureInPicture().catch(() => {})],
@@ -1028,7 +1100,7 @@ class Fonte {
   }
   ver(sim) {
     this.quero = sim; this.tentativas = 0; this.falhou = false; this.pedido = Date.now(); this.recado('Conectando');
-    if (!sim) { this.desligar(); this.el.classList.remove('destaque'); }
+    if (!sim) { this.desligar(); this.zoom.tirar(); this.el.classList.remove('destaque'); }
     oi(); desenhar();
   }
   /* Uma versão menor da mesma imagem, se quem transmite a oferece. */
@@ -1189,7 +1261,7 @@ async function tratar(m) {
     f.noAr = !!f.app; pessoas = Math.max(m.gente + (m.v >= 3 ? 1 : 0), 1);
     if (id === UNICA) f.quero = true;
     // A escolha dura o que durar a transmissão: a próxima não abre sozinha.
-    else if (!f.app && f.quero !== undefined) { f.quero = undefined; f.desligar(); f.el.classList.remove('destaque'); oi(); }
+    else if (!f.app && f.quero !== undefined) { f.quero = undefined; f.desligar(); f.zoom.tirar(); f.el.classList.remove('destaque'); oi(); }
     else if (f.quero && f.app && !f.pc) oi();
   }
   else if (m.t === 'avatar?') return mandarFoto(m, 'h', enviar);
@@ -1439,6 +1511,7 @@ function arrumar() {
     f.el.classList.toggle('estreita', (f.el.classList.contains('destaque') ? area[2] : lugares[i][2]) < 760);
     if (mini) { f.el.tabIndex = 0; f.el.setAttribute('role', 'button'); f.el.setAttribute('aria-label', 'Destacar ' + f.nome); }
     else for (const a of ['tabindex', 'role', 'aria-label']) f.el.removeAttribute(a);
+    f.zoom.enquadrar();
   });
   const velhas = [...g.querySelectorAll('.divisoria')];
   cortes.forEach((c, i) => {
@@ -1462,8 +1535,10 @@ function mexer(f) {
   const destacar = () => { grande = f.id; arrumar(); };
   e.addEventListener('click', () => { if (e.classList.contains('mini')) destacar(); });
   e.addEventListener('keydown', k => { if (e.classList.contains('mini') && (k.key === 'Enter' || k.key === ' ')) { k.preventDefault(); destacar(); } });
-  e.addEventListener('pointerdown', p => { if (modo === 'livre' && p.button === 0 && !p.target.closest('.barra') && !e.classList.contains('destaque') && abertas().length > 1) de = [p.clientX, p.clientY]; });
+  e.addEventListener('pointerdown', p => { if (modo === 'livre' && p.button === 0 && !f.zoom.ligado && !p.target.closest('.barra,.zoom') && !e.classList.contains('destaque') && abertas().length > 1) de = [p.clientX, p.clientY]; });
   e.addEventListener('pointermove', p => {
+    // Dois dedos são a pinça, não uma troca de lugar.
+    if (de && (f.zoom.dedos.size > 1 || f.zoom.ligado)) return soltar(false);
     if (!de || (!e.classList.contains('arrastada') && Math.hypot(p.clientX - de[0], p.clientY - de[1]) < 8)) return;
     e.setPointerCapture(p.pointerId); e.classList.add('arrastada');
     const novo = abertas().find(o => { const r = o.el.getBoundingClientRect(); return o !== f && p.clientX >= r.left && p.clientX < r.right && p.clientY >= r.top && p.clientY < r.bottom; });

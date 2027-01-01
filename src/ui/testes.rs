@@ -827,6 +827,60 @@ fn arranjos_de_tela_se_escolhem_e_se_mexem() {
     assert!(lugar(&h, "b").area() > x.area() * 1.3);
 }
 
+fn rodar_a_roda(h: &mut Harness<'static, App>, em: egui::Pos2, quanto: f32) {
+    h.hover_at(em);
+    h.run_steps(1);
+    h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, quanto), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Default::default() });
+    // Ela chega aos poucos.
+    h.run_steps(30);
+}
+
+#[test]
+fn zoom_pela_roda_arrasta_e_se_tira() {
+    let t = |id: &str, quem: &str| Transmissao { ligada: true, rabiscavel: true, ..fonte(id, quem, true) };
+    let ana = t("a", "Ana");
+    let (mut a, rx) = app(Painel { sinal_ok: true, sala: na_do_amigo(), transmissoes: vec![ana.clone(), t("b", "Bia")], ..Default::default() });
+    a.cfg.modo = Modo::Livre;
+    let mut h = janela([1120.0, 720.0], a);
+    // Ao lado da lateral, e dentro da margem da janela de teste.
+    let area = Rect::from_min_max(egui::pos2(260.0, 8.0), egui::pos2(1112.0, 712.0));
+    let v = [("a", "Ana"), ("b", "Bia")];
+    let lugar = |h: &Harness<'static, App>| h.state().cfg.livre.dividir(&v, area).0.into_iter().find(|x| x.0 == "a").unwrap().1;
+    let r = lugar(&h);
+    let onde = |h: &Harness<'static, App>| h.state().zooms["a"].lugar(r, r);
+    rodar_a_roda(&mut h, r.center(), 320.0);
+    let z = h.state().zooms["a"];
+    assert!(z.vezes > 2.0 && h.state().zooms.len() == 1, "{z:?}");
+    // Aproximada, arrastar passeia pela imagem, mesmo no arranjo livre.
+    let antes = onde(&h);
+    arrastar(&mut h, r.center(), r.center() + vec2(60.0, 0.0));
+    assert!((onde(&h).left() - antes.left() - 60.0).abs() < 1.0, "{antes:?} {:?}", onde(&h));
+    assert_eq!(lugar(&h), r, "ela não troca de lugar");
+    // O rabisco cai no ponto da imagem que está sob a caneta.
+    h.state_mut().pegar_a_caneta(&ana);
+    h.run_steps(2);
+    while rx.try_recv().is_ok() {}
+    let (de, img) = (r.center(), onde(&h));
+    arrastar(&mut h, de, de + vec2(40.0, 10.0));
+    let x = rx.try_iter().find_map(|e| match e { Evento::Pedir(_, v) => Some(v["x"].clone()), _ => None }).unwrap();
+    let certo = (de - img.min) / img.size() * 10000.0;
+    assert!((x[0].as_f64().unwrap() as f32 - certo.x).abs() < 60.0 && (x[1].as_f64().unwrap() as f32 - certo.y).abs() < 60.0, "{x} {certo:?}");
+    assert_eq!(onde(&h), img, "com a caneta, arrastar não passeia");
+    clicar(&mut h, "Pronto");
+    h.hover_at(r.center());
+    h.run_steps(2);
+    let placa = format!("{:.0}%", z.vezes * 100.0);
+    clicar(&mut h, &placa);
+    assert!(h.state().zooms.is_empty());
+    // Pelo botão direito também; quem sai da sala não deixa o zoom para trás.
+    botao_direito(&mut h, r.center());
+    opcao(&mut h, "Aproximar (roda do mouse)");
+    assert_eq!(h.state().zooms["a"].vezes, zoom::PASSO);
+    h.state().painel.lock().unwrap().transmissoes.remove(0);
+    h.run_steps(2);
+    assert!(h.state().zooms.is_empty());
+}
+
 #[test]
 fn som_de_uma_aba_so_se_oferece_em_navegador() {
     let (a, _rx) = app(Painel { sinal_ok: true, ..Default::default() });

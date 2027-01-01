@@ -34,9 +34,11 @@ pub struct Pintor {
 
 const VERTICE: &str = r#"
 out vec2 p;
+// O pedaço da imagem que aparece: canto e tamanho.
+uniform vec4 parte;
 void main() {
     vec2 c = vec2(float((gl_VertexID & 1) * 2), float((gl_VertexID & 2)));
-    p = vec2(c.x, 1.0 - c.y);
+    p = parte.xy + vec2(c.x, 1.0 - c.y) * parte.zw;
     gl_Position = vec4(c * 2.0 - 1.0, 0.0, 1.0);
 }"#;
 
@@ -147,7 +149,7 @@ impl Pintor {
         Ok(())
     }
 
-    fn pintar(&mut self, gl: &glow::Context, id: &str, imagem: &Imagem) -> Result<(), String> {
+    fn pintar(&mut self, gl: &glow::Context, id: &str, imagem: &Imagem, parte: Rect) -> Result<(), String> {
         let (prog, vao) = self.preparar(gl)?;
         self.enviar(gl, id, imagem)?;
         let Some(t) = self.texturas.get(id) else { return Ok(()) };
@@ -162,6 +164,7 @@ impl Pintor {
             }
             gl.uniform_4_f32_slice(gl.get_uniform_location(prog, "cor").as_ref(), &t.cor);
             gl.uniform_2_f32_slice(gl.get_uniform_location(prog, "k").as_ref(), &t.matriz);
+            gl.uniform_4_f32(gl.get_uniform_location(prog, "parte").as_ref(), parte.left(), parte.top(), parte.width(), parte.height());
             // Um triângulo que cobre o recorte inteiro.
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.active_texture(glow::TEXTURE0);
@@ -186,16 +189,15 @@ pub fn lugar(area: Rect, imagem: &Imagem) -> Rect {
     if l == 0 || a == 0 { area } else { encaixar(area, l as f32 / a as f32) }
 }
 
-/// Desenha o último quadro centralizado em `area`, sem distorcer.
-pub fn desenhar(ui: &egui::Ui, area: Rect, id: &str, imagem: &Arc<Imagem>, pintor: &Arc<Mutex<Pintor>>) {
+/// Desenha em `r` uma parte do último quadro, dada de 0 a 1.
+pub fn desenhar(ui: &egui::Ui, r: Rect, parte: Rect, id: &str, imagem: &Arc<Imagem>, pintor: &Arc<Mutex<Pintor>>) {
     if imagem.tamanho.lock().unwrap().0 == 0 {
         return;
     }
-    let r = lugar(area, imagem);
     let (id, imagem, pintor) = (id.to_string(), imagem.clone(), pintor.clone());
     let f = egui_glow::CallbackFn::new(move |_, p| {
         let mut pintor = pintor.lock().unwrap();
-        if let Err(e) = pintor.pintar(p.gl(), &id, &imagem) {
+        if let Err(e) = pintor.pintar(p.gl(), &id, &imagem, parte) {
             if !std::mem::replace(&mut pintor.falhou, true) {
                 crate::anotar!("desenhando a transmissão: {e}");
             }
