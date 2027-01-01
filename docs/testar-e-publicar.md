@@ -17,6 +17,7 @@ Para compilar numa Ubuntu 24.04: `linux/dependencias.sh`. Os roteiros de ponta a
 | foto, plateia, conexão que insiste | `avatar.mjs` |
 | rabiscos | `rabiscos.mjs`, `camada.sh` |
 | som, microfone, pausa, câmera no canto | `mesa.mjs`, `aba.mjs` |
+| segunda qualidade, troca de qualidade por pessoa | `leve.mjs` (usa `iptables`, com `sudo`) |
 | câmera pela página | `camera.mjs` |
 | telas do Android | `celular.mjs`; num emulador, `android*.sh` |
 | arranjos, botão de baixar | `arranjos.mjs`, `baixar.mjs` |
