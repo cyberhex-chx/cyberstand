@@ -30,7 +30,7 @@ Limites conhecidos:
 - A segunda qualidade só foi testada com codificação por software; falta medir o peso numa placa de verdade.
 - Sem servidor de repasse: NAT dos dois lados sem IPv6 pode não conectar, salvo com `turn` próprio.
 - Cada pessoa assistindo soma um bitrate inteiro ao upload de quem transmite.
-- No Android, sala criada lá não fecha a entrada, não troca o código nem a foto. Não transmite a tela.
+- No Android não dá para tirar uma pessoa da sala, só trocar o código para todos. Não transmite a tela.
 - Na página comum não há amigos nem bloqueados.
 
 ## Decisões, e por quê
