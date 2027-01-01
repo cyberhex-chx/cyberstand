@@ -1,0 +1,52 @@
+# Estado e decisões
+
+Em 1/1/2027. Versão publicada: **2.1.1** (31/12/2026). Detalhe de cada versão: `marca/NOTAS.md`.
+
+## O que existe
+
+- **Transmitir:** janela, tela inteira ou câmera; 720p a 2160p, 30, 60 ou 120 fps. Padrão: 1080p, 60 fps,
+  10 Mbps, até 8 pessoas. Som só do jogo, mais programas, aparelho, aba ou microfone. Câmera no canto,
+  pausa, clipe de 30 s, rabiscos, atalhos globais, sugestão do jogo aberto.
+- **Assistir:** várias ao mesmo tempo, volume guardado por pessoa e por transmissão, nivelador, três
+  arranjos de tela, latência à mostra.
+- **Salas:** nome, senha, foto e cor; código QR; só para aprovados; expulsar trocando o código.
+- **Pessoas:** identidade assinada, amigos, bloqueio, quem pode assistir, código de segurança.
+- **Android:** salas guardadas, janela flutuante, som com a tela apagada, câmera para até 4 pessoas.
+
+## O que falta
+
+Com o Pedro:
+- Trocar o nome do aplicativo para "cyberspace." no portal de desenvolvedor do Discord.
+- Conferir num celular de verdade: som por 10 minutos com a tela apagada, Bluetooth, convite abrindo no app.
+- Conferir com amigos na 2.x: bloquear, pedir para assistir, sala fechada. E rabiscos sobre um jogo no Windows.
+
+Ideias adiadas no plano da 2.0, sem data: convites que expiram, moderadores, repositório com o
+nome novo. Só se o app for divulgado: assinatura do Windows, servidor
+de sinal próprio, termos de uso, contato para abuso.
+
+Limites conhecidos:
+- No Linux só transmite no Hyprland. No Windows, falta ver em placas NVIDIA e Intel de verdade.
+- Sem servidor de repasse: NAT dos dois lados sem IPv6 pode não conectar, salvo com `turn` próprio.
+- Cada pessoa assistindo soma um bitrate inteiro ao upload de quem transmite.
+- No Android, sala criada lá não fecha a entrada, não troca o código nem a foto. Não transmite a tela.
+- Na página comum não há amigos nem bloqueados.
+
+## Decisões, e por quê
+
+| Decisão | Motivo |
+|---|---|
+| O repositório segue `cyberstand` | A 1.5.2 só aceita downloads deste endereço |
+| Cada release leva os arquivos com os dois nomes | As versões 1.x procuram `cyberstand-*` |
+| Rótulos internos da cifra e dos brokers não mudam | Versões diferentes deixariam de se encontrar |
+| `cyberhex-chx.github.io` precisa existir | O `assetlinks.json` dele faz o convite abrir no app do Android |
+| Aceitar a 1.5 em toda a 2.x, menos em sala fechada | A 1.x não assina nem segue as regras da sala |
+| Salas novas nascem abertas | Uso entre amigos; rever se o app for divulgado |
+| Bloqueado vê "lugares ocupados" | Não contar a ele que foi bloqueado |
+| Uma identidade para todas as salas | O bloqueio acompanha a pessoa; dá para criar outra |
+| Sem botão "denunciar" | Não há quem receba |
+| Sem servidor de repasse | O Pedro não pretende ter um; por isso o IP fica visível a quem está na sala |
+| GPL-3.0 | Versões derivadas continuam abertas |
+| Rabiscos desligados, e escolhidos junto do que transmitir | A camada por cima do jogo pode incomodar anti-cheat |
+| A cor escolhida é aplicada exata | O texto por cima é que vira branco ou preto |
+| Câmera do celular até 15 Mbps | Ele codifica uma vez por pessoa; o Pedro preferiu manter |
+| A senha não vai no link nem no QR | Quem acha o link não entra |
