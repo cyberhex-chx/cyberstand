@@ -85,6 +85,9 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
 - **Rede que bloqueia:** quem assiste insiste até conectar ou cancelar, com portas
   novas a cada 15 s no máximo. O registro dos dois lados diz como terminou:
   "conectou com 4 tentativas, em 38 s" ou "cancelada pela pessoa depois de…".
+- **Zoom** (`src/ui/zoom.rs`; na página, `Zoom`): a roda do mouse ou a pinça aproximam a
+  imagem onde o ponteiro está, até 8 vezes, e arrastar passeia por ela. Só muda a tela de
+  quem assiste; os rabiscos seguem presos à imagem.
 - **Latência:** quem transmite conta a demora da captura e a ida e volta; quem
   assiste compara os relógios pelos relatórios RTCP (`src/latencia.rs`). A imagem
   de teste traz a hora desenhada, e com ela os testes conferem a conta.

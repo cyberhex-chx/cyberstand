@@ -50,14 +50,14 @@ fn grossura(tamanho: u32) -> u16 {
     (tamanho as f32 / 1080.0 * CHEIO).round() as u16
 }
 
-/// Mostra os rabiscos sobre a imagem, que ocupa `r`.
-pub(super) fn mostrar(ui: &Ui, r: Rect, lousa: &Lousa) {
+/// Mostra os rabiscos sobre a imagem, que ocupa `r` e da qual se vê `a_vista`.
+pub(super) fn mostrar(ui: &Ui, r: Rect, a_vista: Rect, lousa: &Lousa) {
     let mut q = lousa.lock().unwrap();
     q.caducar();
     if q.riscos.is_empty() {
         return;
     }
-    let tinta = ui.painter().with_clip_rect(r);
+    let tinta = ui.painter().with_clip_rect(a_vista);
     for x in &q.riscos {
         let cor = cor32(x.cor).gamma_multiply(q.forca(x));
         let l = (x.grossura as f32 / CHEIO * r.height()).max(1.5);
@@ -91,9 +91,9 @@ impl App {
         }
     }
 
-    /// Recebe o ponteiro no lugar do vídeo, que ocupa `r`.
-    pub(super) fn rabiscar(&mut self, ui: &mut Ui, r: Rect, t: &Transmissao) {
-        let resp = ui.interact(r, egui::Id::unique(("rabisco", &t.id)), Sense::click_and_drag());
+    /// Recebe o ponteiro no lugar do vídeo, que ocupa `r` e do qual se vê `a_vista`.
+    pub(super) fn rabiscar(&mut self, ui: &mut Ui, r: Rect, a_vista: Rect, t: &Transmissao) {
+        let resp = ui.interact(a_vista, egui::Id::unique(("rabisco", &t.id)), Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, format!("Rabiscar na tela de {}", t.quem)));
         let pedir = |v| { let _ = self.tx.send(Evento::Pedir(t.id.clone(), v)); };
         let (cor, grossa, c) = (self.cfg.caneta, grossura(self.cfg.caneta_tamanho), &mut self.caneta);

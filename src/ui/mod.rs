@@ -11,6 +11,7 @@ mod rabiscos;
 mod rosto;
 mod salas;
 mod seletor;
+pub mod zoom;
 #[cfg(test)]
 mod testes;
 
@@ -97,6 +98,8 @@ struct App {
     ampliada: Option<String>,
     /// A grande no arranjo de destaque.
     grande: Option<String>,
+    /// As que a pessoa aproximou, só na tela dela.
+    zooms: HashMap<String, zoom::Zoom>,
     painel_oculto: bool,
     rostos: Rostos,
     caneta: rabiscos::Caneta,
@@ -335,6 +338,7 @@ impl App {
             outra_cor_do_tema: None,
             versao_dispensada: None,
             vai_reiniciar: None,
+            zooms: HashMap::new(),
             tela_cheia: false,
             mexeu: Instant::now(),
             assistia: false,
@@ -400,6 +404,7 @@ impl App {
         }
         let vendo: Vec<&Transmissao> = p.transmissoes.iter().filter(|t| t.vendo).chain(&p.minha).collect();
         self.ampliada.take_if(|a| !vendo.iter().any(|t| t.id == *a));
+        self.zooms.retain(|id, _| vendo.iter().any(|t| t.id == *id));
         if vendo.is_empty() == self.assistia {
             self.assistia = !vendo.is_empty();
             if !self.assistia {
@@ -643,6 +648,15 @@ impl App {
                     self.ampliada = Some(t.id.clone());
                 }
                 self.cheia(ui, !self.tela_cheia);
+            }
+            if t.ligada && opcao_do_menu(ui, Icone::Aproximar, "Aproximar (roda do mouse)") {
+                self.pagina = Pagina::Sala;
+                self.grande = Some(t.id.clone());
+                let z = self.zooms.entry(t.id.clone()).or_default();
+                z.vezes = (z.vezes * zoom::PASSO).min(zoom::MAXIMO);
+            }
+            if self.com_zoom(t) && opcao_do_menu(ui, Icone::Afastar, "Tirar o zoom") {
+                self.zooms.remove(&t.id);
             }
             if self.cfg.clipes && opcao_do_menu(ui, Icone::Clipe, CLIPE) {
                 let _ = self.tx.send(if minha { Evento::Clipe(None) } else { Evento::ClipeDe(t.id.clone()) });
@@ -1259,14 +1273,20 @@ impl App {
         for (i, (t, r)) in mostrar.iter().zip(&lugares).enumerate() {
             let r = *r;
             let ponteiro = ui.rect_contains_pointer(r);
-            let sentido = if modo == Modo::Livre { Sense::click_and_drag() } else { Sense::click() };
+            let pequena = modo == Modo::Destaque && i > 0;
+            let sentido = if modo == Modo::Livre || (!pequena && self.com_zoom(t)) { Sense::click_and_drag() } else { Sense::click() };
             let fundo = ui.interact(r, egui::Id::unique(("fonte", &t.id)), sentido);
             self.menu_da_transmissao(&fundo, t, p);
-            if let Some(i) = &t.imagem {
-                palco::desenhar(ui, r, &t.id, i, &self.pintor);
+            let mut imagem = t.imagem.as_ref().map_or(r, |i| palco::lugar(r, i));
+            // Numa pequena a roda não faz nada, e ela aparece inteira.
+            if t.ligada && !pequena {
+                imagem = self.cuidar_do_zoom(ui, &fundo, ponteiro, imagem, t);
             }
-            let imagem = t.imagem.as_ref().map_or(r, |i| palco::lugar(r, i));
-            rabiscos::mostrar(ui, imagem, &t.riscos);
+            let (a_vista, parte) = zoom::a_vista(r, imagem);
+            if let Some(i) = &t.imagem {
+                palco::desenhar(ui, a_vista, parte, &t.id, i, &self.pintor);
+            }
+            rabiscos::mostrar(ui, imagem, a_vista, &t.riscos);
             let esperando = t.esperando.then(|| format!("Esperando {} deixar você assistir", t.quem));
             if let Some(x) = t.problema.as_deref().or(esperando.as_deref()).or((!t.ligada).then_some("Conectando")) {
                 let x = match t.tentativa {
@@ -1297,7 +1317,7 @@ impl App {
             if self.cfg.latencia && t.id != MINHA && t.ligada {
                 latencia(ui, r, t);
             }
-            if modo == Modo::Destaque && i > 0 {
+            if pequena {
                 let nome = format!("Destacar {}", t.quem);
                 fundo.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &nome));
                 if fundo.clicked() {
@@ -1311,14 +1331,16 @@ impl App {
                 continue;
             }
             if self.rabiscando(t) {
-                self.rabiscar(ui, imagem, t);
+                self.rabiscar(ui, imagem, a_vista, t);
                 self.estojo(ui, r, t);
+                self.placa_do_zoom(ui, r, t);
                 continue;
             }
             if fundo.double_clicked() {
                 self.cheia(ui, !self.tela_cheia);
             }
-            if fundo.dragged() || fundo.drag_stopped() {
+            // Aproximada, arrastar passeia por ela em vez de trocá-la de lugar.
+            if !self.com_zoom(t) && (fundo.dragged() || fundo.drag_stopped()) {
                 ui.painter().rect_filled(r, 0, Color32::from_black_alpha(130));
                 let alvo = ui.ctx().pointer_interact_pos().and_then(|p| lugares.iter().position(|l| l.contains(p))).filter(|a| *a != i);
                 if let Some(a) = alvo {
@@ -1331,6 +1353,7 @@ impl App {
                 }
             } else if acordado && (ponteiro || !t.ligada || ui.memory(|m| m.focused().is_some())) {
                 self.controles(ui, r, t, p);
+                self.placa_do_zoom(ui, r, t);
             }
         }
         let mut mudou = trocar.is_some();
