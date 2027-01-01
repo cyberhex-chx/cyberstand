@@ -32,6 +32,7 @@ Ignore nas buscas: `terceiros/`, `web/qr/`, `Cargo.lock`, `docs/telas/`.
 - **Ao rodar o app em teste,** use sempre `CYBERSTAND_CONFIG=<arquivo temporário>`: sem isso ele entra
   nas salas de verdade da pessoa.
 - **No computador do Pedro,** avise antes de compilar ou rodar algo pesado.
-- **Push em `main` que toque em `web/`** publica a página na hora.
+- **Pergunte antes de publicar,** mesmo com os testes verdes. Push em `main` que toque em `web/`
+  publica a página na hora.
 
 Mudou a estrutura, uma decisão ou uma pendência? Atualize `docs/` no mesmo commit.

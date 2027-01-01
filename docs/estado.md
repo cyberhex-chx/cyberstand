@@ -20,8 +20,8 @@ Com o Pedro:
 - Conferir num celular de verdade: som por 10 minutos com a tela apagada, Bluetooth, convite abrindo no app.
 - Conferir com amigos na 2.x: bloquear, pedir para assistir, sala fechada. E rabiscos sobre um jogo no Windows.
 
-Ideias adiadas no plano da 2.0, sem data: convites que expiram, moderadores, esconder o IP (exige
-servidor pago), repositório com o nome novo. Só se o app for divulgado: assinatura do Windows, servidor
+Ideias adiadas no plano da 2.0, sem data: convites que expiram, moderadores, repositório com o
+nome novo. Só se o app for divulgado: assinatura do Windows, servidor
 de sinal próprio, termos de uso, contato para abuso.
 
 Limites conhecidos:
@@ -44,6 +44,7 @@ Limites conhecidos:
 | Bloqueado vê "lugares ocupados" | Não contar a ele que foi bloqueado |
 | Uma identidade para todas as salas | O bloqueio acompanha a pessoa; dá para criar outra |
 | Sem botão "denunciar" | Não há quem receba |
+| Sem servidor de repasse | O Pedro não pretende ter um; por isso o IP fica visível a quem está na sala |
 | GPL-3.0 | Versões derivadas continuam abertas |
 | Rabiscos desligados, e escolhidos junto do que transmitir | A camada por cima do jogo pode incomodar anti-cheat |
 | A cor escolhida é aplicada exata | O texto por cima é que vira branco ou preto |
