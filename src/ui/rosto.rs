@@ -285,7 +285,7 @@ impl Perfil {
         std::thread::spawn(move || {
             let escolher = || rfd::FileDialog::new().set_title("Escolha a foto").add_filter("Imagens", &["png", "jpg", "jpeg", "webp", "gif", "bmp"]).pick_file();
             let _ = tx.send(caminho.or_else(escolher).map(|p| retrato::abrir(&p)));
-            ctx.request_repaint();
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
         });
     }
 

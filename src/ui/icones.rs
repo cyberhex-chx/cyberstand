@@ -26,6 +26,9 @@ pub enum Icone {
     Afastar,
     Cheia,
     SoVideo,
+    /// Janela com a seta para fora, e para dentro.
+    Soltar,
+    Recolher,
     Olho,
     Camera,
     Grade,
@@ -178,6 +181,11 @@ pub fn desenhar(p: &Painter, r: Rect, icone: Icone, cor: Color32) {
             quadro(3.0, 5.0, 21.0, 19.0);
             linha(&[(9.0, 5.0), (9.0, 19.0)]);
             linha(&[(16.5, 9.5), (14.0, 12.0), (16.5, 14.5)]);
+        }
+        Icone::Soltar | Icone::Recolher => {
+            linha(&[(12.0, 5.0), (3.5, 5.0), (3.5, 20.0), (19.0, 20.0), (19.0, 12.5)]);
+            linha(&[(11.0, 12.5), (20.5, 3.5)]);
+            linha(&if icone == Icone::Soltar { [(15.0, 3.5), (20.5, 3.5), (20.5, 9.0)] } else { [(11.0, 7.0), (11.0, 12.5), (16.5, 12.5)] });
         }
         Icone::Camera => {
             quadro(2.5, 6.0, 15.5, 18.0);

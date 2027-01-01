@@ -57,7 +57,7 @@ pub fn vigiar(c: Arc<Mutex<Consulta>>, tela: Arc<OnceLock<egui::Context>>) {
                 }
             }
             if let Some(t) = tela.get() {
-                t.request_repaint();
+                t.request_repaint_of(egui::ViewportId::ROOT);
             }
             for _ in 0..20 {
                 if c.lock().unwrap().aberto != Some(aberto) {

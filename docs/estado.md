@@ -9,7 +9,8 @@ Em 1/1/2027. Versão publicada: **2.2.0** (1/1/2027). Detalhe de cada versão: `
   pausa, clipe de 30 s, rabiscos, atalhos globais, sugestão do jogo aberto.
 - **Segunda qualidade:** até 720p, 30 fps e 2,5 Mbps, para quem perde pacotes ou a pede. Desligada por padrão.
 - **Assistir:** várias ao mesmo tempo, volume guardado por pessoa e por transmissão, nivelador, três
-  arranjos de tela, latência à mostra, zoom.
+  arranjos de tela, latência à mostra, zoom. No computador, cada transmissão pode ir para uma janela
+  própria, se a pessoa pedir; feito depois da 2.2.0, ainda sem versão publicada.
 - **Salas:** nome, senha, foto e cor; código QR; só para aprovados; expulsar trocando o código.
 - **Pessoas:** identidade assinada, amigos, bloqueio, quem pode assistir, código de segurança.
 - **Android:** salas guardadas, janela flutuante, som com a tela apagada, câmera para até 4 pessoas.
@@ -30,6 +31,10 @@ Limites conhecidos:
 - A segunda qualidade só foi testada com codificação por software; falta medir o peso numa placa de verdade.
 - Sem servidor de repasse: NAT dos dois lados sem IPv6 pode não conectar, salvo com `turn` próprio.
 - Cada pessoa assistindo soma ao upload de quem transmite o bitrate inteiro da qualidade que recebe.
+- Janelas separadas com X11 e monitor de 60 Hz: falta medir se uma atrasa a outra, e falta vê-las num
+  Windows de verdade. No Windows só a principal espera o monitor; no Wayland, nenhuma.
+- No Wayland fora do Hyprland não dá para pôr uma janela separada na frente: lá, em vez de "Mostrar a
+  janela", o app oferece trazê-la para a principal.
 - No Android não dá para tirar uma pessoa da sala, só trocar o código para todos. Não transmite a tela.
 - Na página comum não há amigos nem bloqueados.
 
@@ -52,4 +57,6 @@ Limites conhecidos:
 | Rabiscos desligados, e escolhidos junto do que transmitir | A camada por cima do jogo pode incomodar anti-cheat |
 | A cor escolhida é aplicada exata | O texto por cima é que vira branco ou preto |
 | Câmera do celular até 15 Mbps | Ele codifica uma vez por pessoa; o Pedro preferiu manter |
+| Tudo abre na janela principal; separar é um pedido, a cada transmissão | O Pedro quis como opção, e não obrigatório |
+| Fechar a janela separada devolve a transmissão à principal | Não se perde a conexão nem o som por engano; "Parar de ver" é outro botão |
 | A senha não vai no link nem no QR | Quem acha o link não entra |

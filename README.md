@@ -94,6 +94,9 @@ Para aparecer no menu de aplicativos, ponha o binário no PATH e copie
 - **Zoom** (`src/ui/zoom.rs`; na página, `Zoom`): a roda do mouse ou a pinça aproximam a
   imagem onde o ponteiro está, até 8 vezes, e arrastar passeia por ela. Só muda a tela de
   quem assiste; os rabiscos seguem presos à imagem.
+- **Janela separada** (`src/ui/soltas.rs`): no app, quem assiste pode pôr uma transmissão em
+  janela própria, pelo botão no vídeo ou pelo botão direito. Ela se redesenha e se fecha sem
+  depender da principal, que pode ficar minimizada. Fechá-la devolve a imagem à principal.
 - **Latência:** quem transmite conta a demora da captura e a ida e volta; quem
   assiste compara os relógios pelos relatórios RTCP (`src/latencia.rs`). A imagem
   de teste traz a hora desenhada, e com ela os testes conferem a conta.

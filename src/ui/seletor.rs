@@ -55,7 +55,7 @@ pub fn vigiar(v: Arc<Mutex<Vitrine>>, tela: Arc<OnceLock<egui::Context>>) {
             }
             v.janelas = Some(lista.clone());
         }
-        ctx.request_repaint();
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
         let r = plataforma::miniaturas(&lista.unwrap_or_default(), LARGURA_DA_MINIATURA, |j, m| {
             let nova = m.map(|m| ctx.load_texture("miniatura", egui::ColorImage::from_rgb([m.largura, m.altura], &m.rgb), egui::TextureOptions::LINEAR));
             let mut v = v.lock().unwrap();
@@ -63,7 +63,7 @@ pub fn vigiar(v: Arc<Mutex<Vitrine>>, tela: Arc<OnceLock<egui::Context>>) {
             if nova.is_some() || !v.fotos.contains_key(&j.id) {
                 v.fotos.insert(j.id.clone(), nova);
             }
-            ctx.request_repaint();
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
             v.aberta
         });
         if let Err(e) = r {

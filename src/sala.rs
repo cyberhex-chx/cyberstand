@@ -642,8 +642,9 @@ pub struct Sala {
 }
 
 impl Sala {
-    /// `avisar` é chamado a cada quadro recebido, para a tela redesenhar.
-    pub fn abrir(cfg: Config, primeira: Option<Destino>, avisar: Arc<dyn Fn() + Send + Sync>) -> Result<Self> {
+    /// Para a tela redesenhar: `avisar` é chamado quando algo muda, e `ha_quadro`, a cada
+    /// quadro recebido, com a transmissão de que ele é.
+    pub fn abrir(cfg: Config, primeira: Option<Destino>, avisar: Arc<dyn Fn() + Send + Sync>, ha_quadro: Arc<dyn Fn(&str) + Send + Sync>) -> Result<Self> {
         let (tx, rx) = channel();
         let painel = Arc::new(Mutex::new(Painel::default()));
         plataforma::CURSOR.store(cfg.cursor, Ordering::Relaxed);
@@ -661,7 +662,7 @@ impl Sala {
         // Os testes não mexem na identidade da pessoa.
         let eu = if cfg!(test) { Identidade::passageira() } else { Identidade::carregar(&crate::config::arquivo_da_identidade()) };
         let (t, p, m) = (tx.clone(), painel.clone(), mesa.clone());
-        let fio = std::thread::Builder::new().name("sala".into()).spawn(move || Motor::novo(cfg, Sinal::mudo(Sessao::nova(eu.clone())), t, p, m, avisar).rodar(rx))?;
+        let fio = std::thread::Builder::new().name("sala".into()).spawn(move || Motor::novo(cfg, Sinal::mudo(Sessao::nova(eu.clone())), t, p, m, avisar, ha_quadro).rodar(rx))?;
         Ok(Self { tx, painel, mesa, fio: Some(fio) })
     }
 }
@@ -752,6 +753,7 @@ struct Motor {
     sessoes: u64,
     ultimo_oi: Instant,
     avisar: Arc<dyn Fn() + Send + Sync>,
+    ha_quadro: Arc<dyn Fn(&str) + Send + Sync>,
     sinal: Sinal,
     tx: Sender<Evento>,
     painel: Arc<Mutex<Painel>>,
@@ -800,7 +802,7 @@ struct Motor {
 }
 
 impl Motor {
-    fn novo(cfg: Config, sinal: Sinal, tx: Sender<Evento>, painel: Arc<Mutex<Painel>>, mesa: Arc<Mesa>, avisar: Arc<dyn Fn() + Send + Sync>) -> Self {
+    fn novo(cfg: Config, sinal: Sinal, tx: Sender<Evento>, painel: Arc<Mutex<Painel>>, mesa: Arc<Mesa>, avisar: Arc<dyn Fn() + Send + Sync>, ha_quadro: Arc<dyn Fn(&str) + Send + Sync>) -> Self {
         let relogio = gst::SystemClock::obtain();
         let base = relogio.time();
         let riscos = Lousa::default();
@@ -838,6 +840,7 @@ impl Motor {
             sessoes: 0,
             ultimo_oi: Instant::now(),
             avisar,
+            ha_quadro,
             sinal,
             tx,
             painel,
@@ -1384,7 +1387,9 @@ impl Motor {
         *self.reflexo.write().unwrap() = None;
         let minha = app.filter(|_| self.ver_minha && self.captura.is_some()).map(|app| {
             let (t, n) = (self.tx.clone(), self.geracao);
-            let e = Espelho::novo(&self.avisar, move |motivo| {
+            let q = self.ha_quadro.clone();
+            let avisar: Arc<dyn Fn() + Send + Sync> = Arc::new(move || q(MINHA));
+            let e = Espelho::novo(&avisar, move |motivo| {
                 let _ = t.send(Evento::MinhaFalhou(n, motivo));
             });
             let mut minha = Transmissao { id: MINHA.into(), quem: "Você".into(), app, vendo: true, ligada: true, riscos: self.riscos.clone(), ..Default::default() };
@@ -2313,7 +2318,7 @@ impl Motor {
             }
             "oferta" => {
                 let sessao = v["s"].as_u64().unwrap_or(0);
-                let (tx, avisar) = (self.tx.clone(), self.avisar.clone());
+                let (tx, ha_quadro, de) = (self.tx.clone(), self.ha_quadro.clone(), id.clone());
                 // Só de quem escolhemos: ninguém nos faz abrir conexão à força.
                 let Some(o) = self.outros.get_mut(&id).filter(|o| o.escolha == Some(true)) else { return };
                 o.sessao = sessao;
@@ -2324,7 +2329,7 @@ impl Motor {
                 if v["turn"].is_string() {
                     o.turn = limpo(&v["turn"], 300);
                 }
-                match Recepcao::nova(&id, sessao, &o.stun, &o.turn, v["sdp"].as_str().unwrap_or_default(), o.ganho(), tx, avisar) {
+                match Recepcao::nova(&id, sessao, &o.stun, &o.turn, v["sdp"].as_str().unwrap_or_default(), o.ganho(), tx, Arc::new(move || ha_quadro(&de))) {
                     Ok(r) => {
                         o.recepcao = Some(r);
                         (o.quadro, o.resumido) = ((0, Instant::now()), 0);
@@ -2711,7 +2716,7 @@ mod testes {
         let (tx, rx) = channel();
         let cfg = Config { stun: String::new(), brokers: vec![], ..Default::default() };
         let sinal = Sinal::mudo(Sessao::nova(Identidade::passageira()));
-        (Motor::novo(cfg, sinal, tx, Default::default(), Default::default(), Arc::new(|| {})), rx)
+        (Motor::novo(cfg, sinal, tx, Default::default(), Default::default(), Arc::new(|| {}), Arc::new(|_| {})), rx)
     }
 
     #[test]

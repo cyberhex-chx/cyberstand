@@ -120,7 +120,7 @@ pub fn rodar(ler: &Ler, agir: Agir, parar: &AtomicBool) -> Result<()> {
 }
 
 /// O clique na bandeja já dá ao app o direito de vir para a frente.
-pub fn trazer_para_frente() {}
+pub fn trazer_para_frente(_titulo: &str) {}
 
 #[cfg(test)]
 mod testes {
