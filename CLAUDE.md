@@ -16,6 +16,7 @@ Leia só o que a tarefa pede. Não abra por inteiro `src/sala.rs`, `src/ui/mod.r
 | entender como funciona por dentro, limites e segurança | `README.md` (por seção) |
 | saber o que mudou em cada versão | `marca/NOTAS.md` |
 | testar ou publicar | `docs/testar-e-publicar.md` |
+| revisar um PR | agente `revisor`, em `.claude/agents/revisor.md` |
 
 Ignore nas buscas: `terceiros/`, `web/qr/`, `Cargo.lock`, `docs/telas/`.
 
