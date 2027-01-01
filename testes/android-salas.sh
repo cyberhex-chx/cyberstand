@@ -56,11 +56,14 @@ echo "tela apagada: $(grep -c 'assistindo: true' sono.log) de $(wc -l < sono.log
 adb shell dumpsys deviceidle unforce > /dev/null; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard
 
 # "Sair" na notificação deixa a sala e desliga o serviço.
-adb shell cmd statusbar expand-notifications
-ate 30 "sair pela notificação" tocar 'Sair'
+# Logo depois de a tela acender, o Android pode ignorar o pedido de abrir as notificações.
+sair() { tocar 'Sair' || { adb shell cmd statusbar expand-notifications; return 1; }; }
+ate 30 "sair pela notificação" sair
 adb shell cmd statusbar collapse
 ate 20 "parou de assistir" nao assistindo
 ate 20 "serviço desligado" nao servico
+# Se ela ficasse, o app reaberto podia voltar espremido no lugar dela, sem receber toques.
+ate 20 "janela flutuante fechada" nao flutua
 
 # A sala ficou guardada: um toque entra, sem perguntar nada nem assistir sozinho.
 abrir
@@ -72,14 +75,15 @@ nao assistindo
 tocar 'Assistir'; ate 30 "imagem de novo" assistindo
 adb shell input keyevent HOME; ate 20 "janela flutuante de novo" flutua; sleep 2
 # Num servidor lento, os botões dela demoram e o toque pode não pegar.
+# O toque no meio pode abrir o app em tela cheia, que também não é flutuar: volta a flutuar antes de insistir.
+ampliada() { na_frente && nao flutua && { adb shell input keyevent HOME; ate 10 "flutua outra vez" flutua || true; }; }
 fechar_no_x() {
+  ampliada && return 1
   flutua || return 0
   read -r x1 y1 x2 y2 < <(adb shell dumpsys activity activities | grep -oE 'mBounds=Rect\([0-9]+, [0-9]+ - [0-9]+, [0-9]+\)' | grep -v 'Rect(0, 0' | head -n 1 | tr -c '0-9\n' ' ')
   adb shell "input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2)); sleep 1.2; input tap $((x2 - 64)) $((y1 + 64))"
   sleep 3
-  # O toque no meio pode abrir o app em tela cheia, que também não é flutuar: fechada é não estar na frente.
-  if na_frente && nao flutua; then adb shell input keyevent HOME; sleep 2; return 1; fi
-  nao flutua
+  nao ampliada && nao flutua
 }
 ate 60 "fechada no X" fechar_no_x
 ate 20 "fechada, para de assistir" nao assistindo

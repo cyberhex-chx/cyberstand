@@ -272,6 +272,15 @@ public class Principal extends Activity {
         if (!dentro && parada) pedir("pararTudo()");
     }
 
+    /**
+     * O "Sair" da notificação. Sem sala não há o que ver na janela flutuante, e ela se fecha. Aberta, o Android às
+     * vezes desenhava o app reaberto espremido no lugar dela, com o resto da tela preto e sem receber toques.
+     */
+    void sair() {
+        pedir("sairDaSala()");
+        if (isInPictureInPictureMode()) moveTaskToBack(true);
+    }
+
     void pedir(String js) { if (pagina != null) pagina.evaluateJavascript(js, null); }
 
     @Override
